@@ -1,0 +1,20 @@
+name: Check skill
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  libraries:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 .agents/skills/pixel-apk/scripts/check_family.py .
+      - run: python3 .agents/skills/pixel-apk/scripts/check_design.py .
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+      - run: sdkmanager 'platforms;android-37.1' 'build-tools;37.0.0'
+      - run: bash gradlew --init-script .agents/skills/pixel-apk/scripts/runtime-libraries.gradle checkRuntimeLibraries

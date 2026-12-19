@@ -1,0 +1,395 @@
+package ua.olex.pc
+
+import android.content.Context
+import android.graphics.ImageDecoder
+import android.net.ConnectivityManager
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import ua.olex.family.Messages
+
+enum class Via { HOME, TAILSCALE }
+
+/** Where the phone stands with the PC. */
+sealed interface Link {
+    data object Checking : Link
+    data class Online(val state: PcState, val via: Via, val address: String) : Link
+    data object Asleep : Link
+    /** The agent refused the token: the PC forgot this phone. */
+    data object Refused : Link
+}
+
+/** Everything the screens show; built by [Remote] in the app and by hand in the gallery. */
+data class Ui(
+    val paired: Paired?,
+    val link: Link,
+    val atHome: Boolean,
+    /** Seconds since Wake was sent, while the phone waits for the PC; null when not waking. */
+    val waking: Int? = null,
+    val pending: PairCode? = null,
+    val pairing: Boolean = false,
+    val pairError: String? = null,
+    val art: Map<String, ImageBitmap> = emptyMap(),
+)
+
+/** What the screens can ask for. */
+interface Actions {
+    fun scan()
+    fun scanned(text: String)
+    fun pair()
+    fun cancelPair()
+    fun wake()
+    fun power(action: PowerAction)
+    fun setTimer(action: TimerAction, dueUnix: Long)
+    fun cancelTimer()
+    fun extendTimer()
+    fun output(id: String)
+    fun volume(value: Int)
+    fun mute(muted: Boolean)
+    fun media(action: MediaAction, session: String?)
+    fun unpair()
+
+    object None : Actions {
+        override fun scan() {}
+        override fun scanned(text: String) {}
+        override fun pair() {}
+        override fun cancelPair() {}
+        override fun wake() {}
+        override fun power(action: PowerAction) {}
+        override fun setTimer(action: TimerAction, dueUnix: Long) {}
+        override fun cancelTimer() {}
+        override fun extendTimer() {}
+        override fun output(id: String) {}
+        override fun volume(value: Int) {}
+        override fun mute(muted: Boolean) {}
+        override fun media(action: MediaAction, session: String?) {}
+        override fun unpair() {}
+    }
+}
+
+/**
+ * The connection to the paired PC while the app is in front: finds it (the last address, the home address,
+ * DNS-SD, then Tailscale), follows its event stream, wakes it, and runs the controls. Nothing here runs once the
+ * app leaves the screen ([stop]); there is no background work.
+ */
+class Remote(private val context: Context, val messages: Messages, private val onScan: () -> Unit) : Actions {
+    private val store = Store(context)
+    private val main = Handler(Looper.getMainLooper())
+    private val work = Executors.newCachedThreadPool()
+    private val stream = AtomicReference<HttpURLConnection?>()
+    @Volatile private var generation = 0
+    @Volatile private var running = false
+
+    var ui by mutableStateOf(Ui(store.paired(), Link.Checking, atHome = false))
+        private set
+
+    private fun update(f: (Ui) -> Ui) = main.post { ui = f(ui) }
+
+    fun start() {
+        if (running) return
+        running = true
+        val g = ++generation
+        update { it.copy(paired = store.paired(), atHome = atHome(store.paired())) }
+        if (store.paired() != null) work.execute { follow(g) }
+    }
+
+    fun stop() {
+        running = false
+        generation++
+        stream.getAndSet(null)?.disconnect()
+    }
+
+    private fun live(g: Int) = running && g == generation
+
+    private fun agent(p: Paired, host: String) = Agent(host, p.port, p.fingerprint, store.token())
+
+    /** The addresses to try, in order, each with how it is reached. */
+    private fun candidates(p: Paired, home: Boolean): List<Pair<String, Via>> {
+        val out = ArrayList<Pair<String, Via>>()
+        if (home) {
+            p.last?.takeIf { it != p.tailscale }?.let { out += it to Via.HOME }
+            p.home?.let { out += it to Via.HOME }
+        }
+        p.tailscale?.let { out += it to Via.TAILSCALE }
+        if (!home) p.last?.takeIf { it != p.tailscale }?.let { out += it to Via.HOME }
+        return out.distinctBy { it.first }
+    }
+
+    /** One look for the PC: the first address that answers with a state, or null. */
+    private fun reach(p: Paired): Link {
+        val home = atHome(p)
+        update { it.copy(atHome = home) }
+        for ((host, via) in candidates(p, home)) {
+            try {
+                return Link.Online(agent(p, host).state(connectMs = if (via == Via.HOME) 1500 else 3000), via, host)
+            } catch (e: AgentError) {
+                if (e.status == 401) return Link.Refused
+            } catch (_: Exception) {
+            }
+        }
+        if (home) Finder(context).find(p.fingerprint.take(16), 2500)?.let { host ->
+            try {
+                return Link.Online(agent(p, host).state(connectMs = 1500), Via.HOME, host)
+            } catch (e: AgentError) {
+                if (e.status == 401) return Link.Refused
+            } catch (_: Exception) {
+            }
+        }
+        return Link.Asleep
+    }
+
+    private fun follow(g: Int) {
+        while (live(g)) {
+            val p = store.paired() ?: return
+            val link = reach(p)
+            if (!live(g)) return
+            if (link is Link.Online) {
+                store.seen(link.state, link.address)
+                online(link)
+                try {
+                    agent(store.paired() ?: return, link.address).events({ !live(g) }, { stream.set(it) }) { s ->
+                        online(link.copy(state = s))
+                    }
+                } catch (e: AgentError) {
+                    if (e.status == 401) { update { it.copy(link = Link.Refused) }; return }
+                } catch (_: Exception) {
+                }
+                stream.set(null)
+                // The stream ended: look again at once (the PC may be going to sleep, or the address changed).
+                continue
+            }
+            update { u -> u.copy(link = link, waking = u.waking) }
+            if (link == Link.Refused) return
+            // Asleep: look again now and then while the app is open, so a PC woken some other way shows up.
+            sleep(g, 5000)
+        }
+    }
+
+    private fun sleep(g: Int, ms: Long) {
+        var left = ms
+        while (left > 0 && live(g)) { Thread.sleep(250); left -= 250 }
+    }
+
+    private fun online(link: Link.Online) {
+        update { u ->
+            if (u.waking != null) messages.show("The PC is up")
+            u.copy(link = link, waking = null, paired = store.paired())
+        }
+        fetchArt(link)
+    }
+
+    private val artWanted = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    private fun fetchArt(link: Link.Online) {
+        val media = link.state.media ?: return
+        for (s in media.sessions) {
+            val key = s.art ?: continue
+            if (ui.art.containsKey(key) || !artWanted.add(key)) continue
+            work.execute {
+                val bitmap = runCatching {
+                    val bytes = agent(store.paired() ?: return@execute, link.address).art(s.id)
+                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(bytes)) { d, info, _ ->
+                        val side = maxOf(info.size.width, info.size.height).coerceAtLeast(1)
+                        val scale = (ART_PX.toFloat() / side).coerceAtMost(1f)
+                        d.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
+                    }.asImageBitmap()
+                }.getOrNull()
+                artWanted.remove(key)
+                if (bitmap != null) update { u -> u.copy(art = (u.art + (key to bitmap)).entries.toList().takeLast(8).associate { it.key to it.value }) }
+            }
+        }
+    }
+
+    /** Runs a control against the PC as it answers now, with a message when it fails. */
+    private fun control(what: String, call: (Agent) -> Unit) {
+        val link = ui.link as? Link.Online
+        val p = store.paired()
+        if (link == null || p == null) { messages.show("The PC is not answering"); return }
+        work.execute {
+            try {
+                call(agent(p, link.address))
+            } catch (e: AgentError) {
+                if (e.status == 401) update { it.copy(link = Link.Refused) } else messages.show(e.message)
+            } catch (_: Exception) {
+                messages.show("Could not $what: the PC is not answering")
+            }
+        }
+    }
+
+    override fun scan() = onScan()
+
+    override fun scanned(text: String) {
+        val code = PairCode.parse(text)
+        if (code == null) { messages.show("This is not a PC Agent code"); return }
+        update { it.copy(pending = code, pairError = null, pairing = false) }
+    }
+
+    override fun pair() {
+        val code = ui.pending ?: return
+        update { it.copy(pairing = true, pairError = null) }
+        work.execute {
+            val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+            var error = "The PC is not answering. Is the phone on the same network?"
+            for (host in listOfNotNull(code.home, code.tailscale)) {
+                try {
+                    val token = Agent(host, code.port, code.fingerprint, null).pair(code.secret, name)
+                    store.save(code, token, host)
+                    update { it.copy(pending = null, pairing = false, paired = store.paired(), link = Link.Checking) }
+                    messages.show("Paired with ${code.name}")
+                    stop(); main.post { start() }
+                    return@execute
+                } catch (e: AgentError) {
+                    error = e.message
+                    break
+                } catch (e: javax.net.ssl.SSLException) {
+                    error = "This is not the PC that showed the code"
+                    break
+                } catch (_: Exception) {
+                }
+            }
+            update { it.copy(pairing = false, pairError = error) }
+        }
+    }
+
+    override fun cancelPair() { update { it.copy(pending = null, pairing = false, pairError = null) } }
+
+    override fun wake() {
+        val p = store.paired() ?: return
+        if (!atHome(p)) { messages.show("Wake works only at home"); return }
+        if (p.mac.isEmpty()) { messages.show("The PC has no wired network for Wake"); return }
+        val g = generation
+        update { it.copy(waking = 0) }
+        work.execute {
+            runCatching { WakeOnLan.send(p.mac, listOfNotNull(p.broadcast, p.home, p.last).filter(PairCode::ipv4)) }
+            val start = System.currentTimeMillis()
+            while (live(g)) {
+                val s = ((System.currentTimeMillis() - start) / 1000).toInt()
+                if (ui.waking == null) return@execute
+                if (s >= WAKE_WAIT) {
+                    update { it.copy(waking = null) }
+                    messages.show("The PC did not wake. Wake needs a wired network and the BIOS setting.")
+                    return@execute
+                }
+                update { if (it.waking != null) it.copy(waking = s) else it }
+                Thread.sleep(1000)
+            }
+        }
+    }
+
+    override fun power(action: PowerAction) = control(action.name.lowercase()) { it.power(action) }
+    override fun setTimer(action: TimerAction, dueUnix: Long) = control("set the timer") { it.setTimer(action, dueUnix) }
+    override fun cancelTimer() = control("cancel the timer") { it.cancelTimer() }
+    override fun extendTimer() = control("add 15 minutes") { it.extendTimer(15) }
+    override fun output(id: String) = control("change the output") { it.output(id) }
+    override fun mute(muted: Boolean) = control("change mute") { it.mute(muted) }
+    override fun media(action: MediaAction, session: String?) = control("control media") { it.media(action, session) }
+
+    private val volumeWanted = java.util.concurrent.atomic.AtomicInteger(-1)
+
+    /** Sends only the newest value while a slider moves, one request at a time. */
+    override fun volume(value: Int) {
+        if (volumeWanted.getAndSet(value) != -1) return
+        control("change the volume") { a ->
+            while (true) {
+                val v = volumeWanted.get()
+                if (v == -1) break
+                try { a.volume(v) } finally { volumeWanted.compareAndSet(v, -1) }
+            }
+        }
+    }
+
+    override fun unpair() {
+        val link = ui.link as? Link.Online
+        val p = store.paired()
+        work.execute {
+            if (link != null && p != null) runCatching { agent(p, link.address).unpair() }
+            store.forget()
+            stop()
+            update { Ui(null, Link.Checking, atHome = false) }
+        }
+    }
+
+    /** True when one of the phone's networks (also the one under a VPN such as Tailscale) holds the PC's home address. */
+    private fun atHome(p: Paired?): Boolean {
+        val home = p?.home?.let { runCatching { InetAddress.getByName(it) }.getOrNull() } as? Inet4Address ?: return false
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        // Every network the phone has, so Wi-Fi counts while Tailscale's VPN is the active one.
+        @Suppress("DEPRECATION") val nets = cm.allNetworks
+        return nets.any { n ->
+            cm.getLinkProperties(n)?.linkAddresses.orEmpty().any { la ->
+                val a = la.address as? Inet4Address ?: return@any false
+                sameSubnet(a, home, la.prefixLength)
+            }
+        }
+    }
+
+    companion object {
+        const val WAKE_WAIT = 60
+        const val ART_PX = 384
+
+        fun sameSubnet(a: Inet4Address, b: Inet4Address, prefix: Int): Boolean {
+            if (prefix !in 1..32) return false
+            val x = java.nio.ByteBuffer.wrap(a.address).int
+            val y = java.nio.ByteBuffer.wrap(b.address).int
+            val mask = if (prefix == 32) -1 else (-1 shl (32 - prefix))
+            return (x and mask) == (y and mask)
+        }
+    }
+}
+
+/** Finds the paired agent on the home network by DNS-SD (`_pcagent._tcp`, TXT `fp` = start of its fingerprint). */
+class Finder(private val context: Context) {
+    fun find(fp: String, timeoutMs: Long): String? {
+        val nsd = context.getSystemService(NsdManager::class.java) ?: return null
+        val found = AtomicReference<String?>()
+        val done = CountDownLatch(1)
+        val exec = Executors.newSingleThreadExecutor()
+        val callbacks = ArrayList<NsdManager.ServiceInfoCallback>()
+        val discovery = object : NsdManager.DiscoveryListener {
+            override fun onServiceFound(info: NsdServiceInfo) {
+                val cb = object : NsdManager.ServiceInfoCallback {
+                    override fun onServiceUpdated(s: NsdServiceInfo) {
+                        val txt = s.attributes["fp"]?.let { String(it) }
+                        val host = s.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
+                        if (txt == fp && host != null && found.compareAndSet(null, host)) done.countDown()
+                    }
+                    override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {}
+                    override fun onServiceLost() {}
+                    override fun onServiceInfoCallbackUnregistered() {}
+                }
+                synchronized(callbacks) { callbacks += cb }
+                runCatching { nsd.registerServiceInfoCallback(info, exec, cb) }
+            }
+            override fun onDiscoveryStarted(serviceType: String) {}
+            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onServiceLost(info: NsdServiceInfo) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) { done.countDown() }
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+        }
+        try {
+            nsd.discoverServices("_pcagent._tcp", NsdManager.PROTOCOL_DNS_SD, discovery)
+            done.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+        } finally {
+            runCatching { nsd.stopServiceDiscovery(discovery) }
+            synchronized(callbacks) { callbacks.forEach { runCatching { nsd.unregisterServiceInfoCallback(it) } } }
+            exec.shutdown()
+        }
+        return found.get()
+    }
+}

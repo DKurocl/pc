@@ -1,0 +1,455 @@
+//! The API between the phone and the agent (SPEC.md section 3), and between the service and the tray helper.
+//! The JSON shapes are fixed by the files in `protocol/fixtures`, which the phone's tests read too.
+
+use serde::{Deserialize, Serialize};
+
+pub const PORT: u16 = 47600;
+pub const SERVICE_TYPE: &str = "_pcagent._tcp";
+pub const QR_SCHEME: &str = "pcagent";
+pub const QR_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub pc: PcInfo,
+    pub wake: WakeInfo,
+    pub addresses: Addresses,
+    pub timer: Option<Timer>,
+    pub sound: Option<Sound>,
+    pub media: Option<Media>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PcInfo {
+    pub name: String,
+    pub version: String,
+    /// Someone is signed in on the PC and the tray helper runs in their session.
+    pub signed_in: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct WakeInfo {
+    pub ready: bool,
+    /// What is not set up, in words for the phone ("Wake on Magic Packet is off").
+    pub missing: Vec<String>,
+    /// Ethernet MAC, 12 lower-case hex digits.
+    pub mac: String,
+    pub broadcast: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Addresses {
+    pub home: Option<String>,
+    pub tailscale: Option<String>,
+    pub port: u16,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TimerAction {
+    Sleep,
+    Shutdown,
+    Restart,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Timer {
+    pub action: TimerAction,
+    /// Seconds since 1970-01-01 UTC.
+    pub due_unix: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Sound {
+    pub outputs: Vec<Output>,
+    /// 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Output {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Media {
+    pub sessions: Vec<MediaSession>,
+    pub current: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaSession {
+    pub id: String,
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub playing: bool,
+    pub can_play_pause: bool,
+    pub can_next: bool,
+    pub can_previous: bool,
+    /// Changes whenever the artwork changes; `None` when the session has none.
+    pub art: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PowerAction {
+    Sleep,
+    Restart,
+    Shutdown,
+    Lock,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaAction {
+    Playpause,
+    Next,
+    Previous,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PairRequest {
+    pub secret: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PairResponse {
+    pub token: String,
+    pub phone_id: String,
+    pub state: State,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerRequest {
+    pub action: PowerAction,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtendRequest {
+    pub minutes: u32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OutputRequest {
+    pub id: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct VolumeRequest {
+    pub volume: u8,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MuteRequest {
+    pub muted: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaRequest {
+    pub action: MediaAction,
+    /// The session to control; the current one when absent.
+    pub session: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorBody {
+    /// A stable code the phone switches on.
+    pub error: String,
+    /// Words for the owner.
+    pub message: String,
+}
+
+/// What the pairing QR code holds (SPEC.md section 3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QrPayload {
+    pub name: String,
+    pub home: Option<String>,
+    pub port: u16,
+    pub tailscale: Option<String>,
+    pub mac: String,
+    pub broadcast: String,
+    pub fingerprint: String,
+    pub secret: String,
+}
+
+impl QrPayload {
+    pub fn to_uri(&self) -> String {
+        let mut s = format!("{QR_SCHEME}:{QR_VERSION}?n={}", pct(&self.name));
+        if let Some(h) = &self.home {
+            s += &format!("&h={}", pct(h));
+        }
+        s += &format!("&p={}", self.port);
+        if let Some(t) = &self.tailscale {
+            s += &format!("&t={}", pct(t));
+        }
+        s += &format!(
+            "&m={}&b={}&f={}&s={}",
+            pct(&self.mac),
+            pct(&self.broadcast),
+            pct(&self.fingerprint),
+            pct(&self.secret)
+        );
+        s
+    }
+
+    /// The phone parses the code; the agent uses this in its tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn parse(uri: &str) -> Option<QrPayload> {
+        let rest = uri.strip_prefix(QR_SCHEME)?.strip_prefix(':')?;
+        let (version, query) = rest.split_once('?')?;
+        if version != QR_VERSION.to_string() {
+            return None;
+        }
+        let mut q = QrPayload {
+            name: String::new(),
+            home: None,
+            port: 0,
+            tailscale: None,
+            mac: String::new(),
+            broadcast: String::new(),
+            fingerprint: String::new(),
+            secret: String::new(),
+        };
+        for pair in query.split('&') {
+            let (k, v) = pair.split_once('=')?;
+            let v = unpct(v)?;
+            match k {
+                "n" => q.name = v,
+                "h" => q.home = Some(v),
+                "p" => q.port = v.parse().ok()?,
+                "t" => q.tailscale = Some(v),
+                "m" => q.mac = v,
+                "b" => q.broadcast = v,
+                "f" => q.fingerprint = v,
+                "s" => q.secret = v,
+                _ => {}
+            }
+        }
+        let ok = !q.name.is_empty()
+            && q.port != 0
+            && is_hex(&q.fingerprint, 64)
+            && is_hex(&q.secret, 32)
+            && (q.mac.is_empty() || is_hex(&q.mac, 12));
+        ok.then_some(q)
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn is_hex(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Percent-encodes everything but RFC 3986 unreserved characters.
+pub fn pct(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out += &format!("%{b:02X}");
+        }
+    }
+    out
+}
+
+pub fn unpct(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = s.get(i + 1..i + 3)?;
+            out.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+pub fn hex(bytes: &[u8]) -> String {
+    const D: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push(D[(b >> 4) as usize] as char);
+        s.push(D[(b & 15) as usize] as char);
+    }
+    s
+}
+
+pub fn unhex(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+pub fn base64(bytes: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        s.push(A[(n >> 18) as usize & 63] as char);
+        s.push(A[(n >> 12) as usize & 63] as char);
+        s.push(if c.len() > 1 {
+            A[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        s.push(if c.len() > 2 {
+            A[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    s
+}
+
+pub fn unbase64(s: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u32> {
+        Some(match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        } as u32)
+    }
+    let b = s.as_bytes();
+    if !b.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(b.len() / 4 * 3);
+    for c in b.chunks(4) {
+        let pad = c.iter().rev().take_while(|&&x| x == b'=').count();
+        if pad > 2 {
+            return None;
+        }
+        let mut n = 0u32;
+        for (i, &x) in c.iter().enumerate() {
+            n = n << 6 | if i >= 4 - pad { 0 } else { val(x)? };
+        }
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> QrPayload {
+        QrPayload {
+            name: "DESKTOP 7800X3D".into(),
+            home: Some("192.168.31.166".into()),
+            port: PORT,
+            tailscale: Some("100.101.102.103".into()),
+            mac: "60cf8476588f".into(),
+            broadcast: "192.168.31.255".into(),
+            fingerprint: "ab".repeat(32),
+            secret: "0123456789abcdef0123456789abcdef".into(),
+        }
+    }
+
+    #[test]
+    fn qr_round_trip_matches_fixture() {
+        let fixture = include_str!("../../protocol/fixtures/qr.txt").trim();
+        assert_eq!(sample().to_uri(), fixture);
+        assert_eq!(QrPayload::parse(fixture), Some(sample()));
+    }
+
+    #[test]
+    fn qr_without_tailscale() {
+        let mut q = sample();
+        q.tailscale = None;
+        assert_eq!(QrPayload::parse(&q.to_uri()), Some(q));
+    }
+
+    #[test]
+    fn qr_refuses_bad_input() {
+        let good = sample().to_uri();
+        assert!(QrPayload::parse(&good.replace("pcagent:1", "pcagent:2")).is_none());
+        assert!(QrPayload::parse(&good.replace("&s=0123", "&s=zz23")).is_none());
+        assert!(QrPayload::parse("https://example.com").is_none());
+        assert!(QrPayload::parse("pcagent:1?n=x&p=1&f=00").is_none());
+    }
+
+    #[test]
+    fn hex_and_base64() {
+        assert_eq!(hex(&[0, 15, 255]), "000fff");
+        assert_eq!(unhex("000fff"), Some(vec![0, 15, 255]));
+        assert_eq!(unhex("0g"), None);
+        for (raw, enc) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(raw.as_bytes()), enc);
+            assert_eq!(unbase64(enc).unwrap(), raw.as_bytes());
+        }
+        assert_eq!(unbase64("Zg="), None);
+    }
+
+    #[test]
+    fn state_matches_fixture() {
+        let text = include_str!("../../protocol/fixtures/state.json");
+        let state: State = serde_json::from_str(text).unwrap();
+        assert_eq!(state.timer.as_ref().unwrap().action, TimerAction::Shutdown);
+        assert_eq!(state.sound.as_ref().unwrap().outputs.len(), 3);
+        let again: serde_json::Value = serde_json::to_value(&state).unwrap();
+        let original: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(again, original);
+    }
+
+    #[test]
+    fn requests_match_fixtures() {
+        let r: PowerRequest = serde_json::from_str(r#"{"action":"shutdown"}"#).unwrap();
+        assert_eq!(r.action, PowerAction::Shutdown);
+        let m: MediaRequest =
+            serde_json::from_str(include_str!("../../protocol/fixtures/media-request.json"))
+                .unwrap();
+        assert_eq!(m.action, MediaAction::Playpause);
+        let t: Timer =
+            serde_json::from_str(include_str!("../../protocol/fixtures/timer-request.json"))
+                .unwrap();
+        assert_eq!(t.action, TimerAction::Sleep);
+    }
+}

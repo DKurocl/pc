@@ -1,0 +1,22 @@
+{
+  "recording": "Contacts 122444, settled search entry",
+  "pts_s": [
+    0.0,
+    0.758311,
+    1.157922
+  ],
+  "density": 3,
+  "tolerance_dp": 1.0,
+  "geometry_dp": {
+    "left_gutter": 16.0,
+    "right_gutter": 16.0,
+    "height": 48.0,
+    "corner_inset_quarter_height": 3.333,
+    "icon_left": 19.0,
+    "icon_width": 18.0,
+    "icon_height": 18.0,
+    "icon_center_y": 0.0,
+    "label_left": 52.333,
+    "label_top": 17.667
+  }
+}

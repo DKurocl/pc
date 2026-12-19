@@ -1,0 +1,8 @@
+{
+  "reference": "Design Lab unsigned release, default GITHUB_RUN_NUMBER=1, Windows Android SDK, offline release Gradle build",
+  "main_commit": "f1473fce036bb26cea7c9f2f44681bc26fcce2ff",
+  "measured_bytes": 3171739,
+  "computed_max_bytes": 3488912,
+  "computed_sha256": "89477bb033ae9d644a092da87b94d76295d838515305a0344449e7115c19a117",
+  "inferred_headroom_percent": 10
+}

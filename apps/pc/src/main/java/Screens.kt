@@ -1,0 +1,408 @@
+package ua.olex.pc
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import kotlinx.coroutines.delay
+import ua.olex.family.*
+
+/** The whole app: one root page (Pair or Home) and the pages under it. The same composable is the activity's and the gallery's. */
+@Composable
+fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Modifier, now: () -> Long = { System.currentTimeMillis() / 1000 }) {
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    val shown = when {
+        ui.pending != null -> "confirm"
+        ui.paired == null && page != "licences" -> null
+        else -> page
+    }
+    val back = { if (ui.pending != null) actions.cancelPair() else page = if (page == "licences" && ui.paired != null) "settings" else null }
+    Box(modifier.fillMaxSize()) {
+        PageHost(shown, { if (it == "licences" && ui.paired != null) "settings" else null }, { k -> when (k) { null -> 0; "licences" -> if (ui.paired != null) 2 else 1; else -> 1 } }, back) { key ->
+            when (key) {
+                "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }
+                "timer" -> TimerPage(actions, now, back)
+                "output" -> OutputPage(ui, actions, back)
+                "settings" -> SettingsPage(ui, actions, { page = "licences" }, back)
+                "licences" -> LicencesPage(back)
+                else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now) { page = it }
+            }
+        }
+        MessageHost(messages)
+    }
+}
+
+// ---- Pairing ----
+
+@Composable
+private fun PairPage(actions: Actions, licences: () -> Unit) {
+    PageScaffold("PC", null, actions = { HeaderAction(Glyph.INFO, "Licences", licences) }) {
+        EmptyState(Glyph.COMPUTER, "Pair with your PC",
+            "On the PC, open PC Agent in the tray, choose Pair a phone and scan the code it shows.",
+            action = "Scan the code", onAction = actions::scan)
+    }
+}
+
+@Composable
+private fun ConfirmPage(code: PairCode, ui: Ui, actions: Actions, back: () -> Unit) {
+    PageScaffold("Pair", back) {
+        HeroCard {
+            Text("Pair with ${code.name}?", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            Text("This phone will be able to wake, sleep, restart and shut down this PC, and control its sound and media.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        FamilyGroup("Check on the PC", listOf(
+            { place -> FamilyRow(place, "Home network", code.home?.let { "$it:${code.port}" } ?: "Not connected") },
+            { place -> FamilyRow(place, "Tailscale", code.tailscale ?: "Not on this PC") },
+            { place -> FamilyRow(place, "Certificate", code.fingerprint.take(16).chunked(4).joinToString(" ")) },
+        ))
+        if (ui.pairError != null) {
+            val bad = Status.bad()
+            HeroCard(container = bad.paper) { Text(ui.pairError, color = bad.ink, style = MaterialTheme.typography.bodyMedium) }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            FamilyButton("Cancel", back, kind = ButtonKind.TEXT)
+            FamilyButton("Pair", actions::pair, kind = ButtonKind.PRIMARY, glyph = Glyph.LINK, busy = ui.pairing)
+        }
+    }
+}
+
+// ---- Home ----
+
+private fun clock(unix: Long): String =
+    DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(Instant.ofEpochSecond(unix).atZone(ZoneId.systemDefault()))
+
+internal fun left(seconds: Long): String {
+    val m = ((seconds + 59) / 60).coerceAtLeast(0)
+    return when {
+        m < 1 -> "Now"
+        m < 60 -> "In $m min"
+        m % 60 == 0L -> "In ${m / 60} h"
+        else -> "In ${m / 60} h ${m % 60} min"
+    }
+}
+
+@Composable
+private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Long, open: (String) -> Unit) {
+    val paired = ui.paired ?: return
+    val link = ui.link
+    val state = (link as? Link.Online)?.state
+    PageScaffold(state?.name ?: paired.name, null, actions = { HeaderAction(Glyph.SETTINGS, "Settings", { open("settings") }) }) {
+        StatusCard(ui, actions)
+        if (state != null) {
+            if (!state.wake.ready && state.wake.missing.isNotEmpty()) {
+                val warn = Status.warn()
+                HeroCard(container = warn.paper) {
+                    Text("Wake is not set up on the PC", color = warn.ink, style = MaterialTheme.typography.titleMedium)
+                    for (line in state.wake.missing) Text(line, color = warn.ink, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            PowerGroup(state, actions)
+            TimerGroup(state.timer, actions, now, open)
+            SoundGroup(state, actions, open)
+            MediaGroup(state, ui, actions)
+        }
+    }
+}
+
+@Composable
+private fun StatusCard(ui: Ui, actions: Actions) {
+    when (val link = ui.link) {
+        Link.Checking -> HeroCard(container = Surfaces.card) {
+            Text("Checking", style = MaterialTheme.typography.titleLarge)
+            Text("Looking for the PC at home and through Tailscale.", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        is Link.Online -> {
+            val good = Status.good()
+            HeroCard(container = good.paper) {
+                Text(if (link.via == Via.HOME) "Online at home" else "Online through Tailscale", color = good.ink, style = MaterialTheme.typography.titleLarge)
+                Text(if (link.state.signedIn) "Someone is signed in" else "At the sign-in screen", color = good.ink, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        Link.Asleep -> {
+            val warn = Status.warn()
+            HeroCard(container = warn.paper) {
+                Text("Asleep or off", color = warn.ink, style = MaterialTheme.typography.titleLarge)
+                val waking = ui.waking
+                Text(when {
+                    waking != null -> "Waking the PC, $waking s"
+                    ui.atHome -> "Wake it from here."
+                    else -> "Wake works only at home, where the PC's network can hear it."
+                }, color = warn.ink, style = MaterialTheme.typography.bodyMedium)
+                FamilyButton(if (ui.atHome) "Wake" else "Only at home", actions::wake, Modifier.padding(top = 8.dp), kind = ButtonKind.PRIMARY,
+                    glyph = Glyph.POWER_SETTINGS_NEW, enabled = ui.atHome, busy = waking != null)
+            }
+        }
+        Link.Refused -> {
+            val bad = Status.bad()
+            HeroCard(container = bad.paper) {
+                Text("Not paired any more", color = bad.ink, style = MaterialTheme.typography.titleLarge)
+                Text("The PC forgot this phone. Pair again to control it.", color = bad.ink, style = MaterialTheme.typography.bodyMedium)
+                FamilyButton("Pair", actions::scan, Modifier.padding(top = 8.dp), kind = ButtonKind.PRIMARY, glyph = Glyph.QR_CODE)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PowerGroup(state: PcState, actions: Actions) {
+    var asking by remember { mutableStateOf<PowerAction?>(null) }
+    FamilyGroup("Power", listOf(
+        { place -> FamilyRow(place, "Sleep", null, leading = { EntryIcon(Glyph.BEDTIME) }) { actions.power(PowerAction.SLEEP) } },
+        { place -> FamilyRow(place, "Restart", null, leading = { EntryIcon(Glyph.REFRESH) }) { asking = PowerAction.RESTART } },
+        { place -> FamilyRow(place, "Shut down", null, leading = { EntryIcon(Glyph.POWER_SETTINGS_NEW) }) { asking = PowerAction.SHUTDOWN } },
+        { place -> FamilyRow(place, "Lock", if (state.signedIn) null else "Sign in on the PC", enabled = state.signedIn,
+            leading = { EntryIcon(Glyph.LOCK) }) { actions.power(PowerAction.LOCK) } },
+    ))
+    asking?.let { a ->
+        val verb = if (a == PowerAction.RESTART) "Restart" else "Shut down"
+        FamilyDialog("$verb the PC?", { asking = null },
+            confirmButton = { FamilyButton(verb, { asking = null; actions.power(a) }, kind = ButtonKind.TEXT) },
+            dismissButton = { FamilyButton("Cancel", { asking = null }, kind = ButtonKind.TEXT) }) {
+            Text("Open apps close without saving.")
+        }
+    }
+}
+
+@Composable
+private fun TimerGroup(timer: Timer?, actions: Actions, now: () -> Long, open: (String) -> Unit) {
+    if (timer == null) {
+        FamilyGroup("Timer", listOf(
+            { place -> FamilyRow(place, "Set a timer", "Sleep, shut down or restart later", leading = { EntryIcon(Glyph.TIMER) }) { open("timer") } },
+        ))
+        return
+    }
+    // The time left is shown in minutes: one look a minute is enough, and nothing runs when there is no timer.
+    var t by remember { mutableLongStateOf(now()) }
+    LaunchedEffect(timer) { while (true) { t = now(); delay(30_000) } }
+    FamilyGroup("Timer", listOf(
+        { place -> FamilyRow(place, "${timer.action.doing} at ${clock(timer.dueUnix)}", left(timer.dueUnix - t), leading = { EntryIcon(Glyph.TIMER) }) },
+    ))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+        FamilyButton("Cancel", actions::cancelTimer, kind = ButtonKind.OUTLINED)
+        FamilyButton("+15 min", actions::extendTimer, kind = ButtonKind.TONAL, glyph = Glyph.ADD)
+    }
+}
+
+@Composable
+private fun SoundGroup(state: PcState, actions: Actions, open: (String) -> Unit) {
+    val sound = state.sound
+    if (sound == null || !state.signedIn) {
+        FamilyGroup("Sound and media", listOf(
+            { place -> FamilyRow(place, "Sign in on the PC", "Sound and media belong to the signed-in user", leading = { EntryIcon(Glyph.PERSON) }) },
+        ))
+        return
+    }
+    // The slider follows the finger; the PC's own changes move it when the finger is off it.
+    var dragging by remember { mutableStateOf(false) }
+    var value by remember { mutableFloatStateOf(sound.volume.toFloat()) }
+    if (!dragging && value.toInt() != sound.volume) value = sound.volume.toFloat()
+    val output = sound.outputs.firstOrNull { it.isDefault }
+    FamilyGroup("Sound", listOf(
+        { place -> SliderRow(place, "Volume", "${value.toInt()} %", value, { dragging = true; value = it; actions.volume(it.toInt()) },
+            range = 0f..100f, onChangeFinished = { dragging = false }) },
+        { place -> SwitchRow(place, "Mute", null, sound.muted) { actions.mute(it) } },
+        { place -> FamilyRow(place, "Output", output?.name ?: "No output", leading = { EntryIcon(Glyph.SPEAKER) },
+            enabled = sound.outputs.isNotEmpty()) { open("output") } },
+    ))
+}
+
+@Composable
+private fun MediaGroup(state: PcState, ui: Ui, actions: Actions) {
+    val media = state.media ?: return
+    if (!state.signedIn) return
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    val session = media.sessions.firstOrNull { it.id == picked } ?: media.sessions.firstOrNull { it.id == media.current } ?: media.sessions.firstOrNull()
+    GroupTitle("Media")
+    if (media.sessions.size > 1) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (s in media.sessions) FamilyChip(s.app, s.id == session?.id, { picked = s.id }, glyph = Glyph.MUSIC_NOTE)
+        }
+    }
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(UiTokens.outerCorner), color = Surfaces.card) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            if (session == null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Cover(null)
+                    Text("Nothing playing", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                return@Column
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.semantics(mergeDescendants = true) {}) {
+                Cover(session.art?.let { ui.art[it] })
+                Column(Modifier.weight(1f)) {
+                    Text(session.title.ifEmpty { session.app }, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val by = listOf(session.artist, session.app).filter { it.isNotEmpty() }.distinct().joinToString(" \u00b7 ")
+                    Text(by, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            MediaTransport(session.playing,
+                { actions.media(MediaAction.PREVIOUS, session.id) }, { actions.media(MediaAction.PLAY_PAUSE, session.id) }, { actions.media(MediaAction.NEXT, session.id) },
+                canPrevious = session.canPrevious, canPlayPause = session.canPlayPause, canNext = session.canNext)
+        }
+    }
+}
+
+@Composable
+private fun Cover(art: androidx.compose.ui.graphics.ImageBitmap?) {
+    val shape = RoundedCornerShape(16.dp)
+    if (art != null) Image(art, null, Modifier.size(72.dp).clip(shape), contentScale = ContentScale.Crop)
+    else Box(Modifier.size(72.dp).clip(shape).background(Surfaces.control), contentAlignment = Alignment.Center) {
+        Symbol(Glyph.MUSIC_NOTE, size = 32.dp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// ---- Timer ----
+
+private val minuteChips = listOf(15, 30, 60, 90)
+
+@Composable
+private fun TimerPage(actions: Actions, now: () -> Long, back: () -> Unit) {
+    var action by rememberSaveable { mutableIntStateOf(1) }
+    var mode by rememberSaveable { mutableIntStateOf(0) }
+    var minutes by rememberSaveable { mutableIntStateOf(30) }
+    val zone = ZoneId.systemDefault()
+    val start = remember { Instant.ofEpochSecond(now()).atZone(zone).plusHours(1) }
+    var hour by rememberSaveable { mutableIntStateOf(start.hour) }
+    var minute by rememberSaveable { mutableIntStateOf(0) }
+    var picking by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val due = if (mode == 0) now() + minutes * 60L else {
+        val today = Instant.ofEpochSecond(now()).atZone(zone).withHour(hour).withMinute(minute).withSecond(0).withNano(0)
+        (if (today.toEpochSecond() <= now()) today.plusDays(1) else today).toEpochSecond()
+    }
+    val what = TimerAction.entries[action]
+    PageScaffold("Timer", back) {
+        GroupTitle("Action")
+        ConnectedChoice(TimerAction.entries.map { it.label }, action, { action = it })
+        GroupTitle("When")
+        ConnectedChoice(listOf("In minutes", "At a time"), mode, { mode = it })
+        ChoiceContent(mode) { index ->
+            if (index == 0) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (m in minuteChips) FamilyChip(if (m < 60) "$m min" else if (m % 60 == 0) "${m / 60} h" else "${m / 60} h ${m % 60} min", minutes == m, { minutes = m })
+                }
+                FamilyGroup(null, listOf(
+                    { place -> SliderRow(place, "Minutes", "$minutes min", minutes.toFloat(), { minutes = it.toInt().coerceIn(1, 600) }, range = 1f..600f) },
+                ))
+            } else {
+                FamilyGroup(null, listOf(
+                    { place -> FamilyRow(place, "Time", clock(due), leading = { EntryIcon(Glyph.SCHEDULE) }) { picking = true } },
+                ))
+            }
+        }
+        Text("${what.doing} at ${clock(due)}, ${left(due - now()).lowercase()}.", style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            FamilyButton("Start", { actions.setTimer(what, due); back() }, kind = ButtonKind.PRIMARY, glyph = Glyph.TIMER)
+        }
+    }
+    if (picking) FamilyTimePickerDialog(hour, minute, android.text.format.DateFormat.is24HourFormat(context), { picking = false }) { h, m ->
+        hour = h; minute = m; picking = false
+    }
+}
+
+// ---- Sound output ----
+
+@Composable
+private fun OutputPage(ui: Ui, actions: Actions, back: () -> Unit) {
+    val outputs = ((ui.link as? Link.Online)?.state?.sound?.outputs).orEmpty()
+    if (outputs.isEmpty()) {
+        PageScaffold("Output", back) { EmptyState(Glyph.SPEAKER, "No outputs", "The PC reports no playback devices.") }
+        return
+    }
+    ChoicePage("Output", outputs.map { it.name }, outputs.indexOfFirst { it.isDefault }, back,
+        footer = "The chosen output becomes the default for everything on the PC.") { actions.output(outputs[it].id) }
+}
+
+// ---- Settings ----
+
+@Composable
+private fun SettingsPage(ui: Ui, actions: Actions, licences: () -> Unit, back: () -> Unit) {
+    val p = ui.paired ?: return
+    var asking by remember { mutableStateOf(false) }
+    val version = ((ui.link as? Link.Online)?.state?.version) ?: p.version
+    PageScaffold("Settings", back) {
+        FamilyGroup("Paired PC", listOf(
+            { place -> FamilyRow(place, "Name", p.name) },
+            { place -> FamilyRow(place, "Home address", p.home ?: "Not connected") },
+            { place -> FamilyRow(place, "Tailscale address", p.tailscale ?: "Not on the PC") },
+            { place -> FamilyRow(place, "Wired network (MAC)", p.mac.chunked(2).joinToString(":").uppercase().ifEmpty { "None" }) },
+            { place -> FamilyRow(place, "PC Agent", version?.let { "Version $it" } ?: "Not seen yet") },
+        ))
+        FamilyGroup("Pairing", listOf(
+            { place -> FamilyRow(place, "Pair again", "Scan a new code from the PC", leading = { EntryIcon(Glyph.QR_CODE) }) { actions.scan() } },
+            { place -> FamilyRow(place, "Unpair", "The PC forgets this phone", danger = true, leading = { EntryIcon(Glyph.DELETE) }) { asking = true } },
+        ))
+        FamilyGroup("About", listOf(
+            { place -> FamilyRow(place, "Licences", "Fonts, symbols and the QR reader", leading = { EntryIcon(Glyph.DESCRIPTION) }) { licences() } },
+            { place -> FamilyRow(place, "PC", "Version ${BuildConfigVersion.name(LocalContext.current)}") },
+        ))
+    }
+    if (asking) FamilyDialog("Unpair ${p.name}?", { asking = false },
+        confirmButton = { FamilyButton("Unpair", { asking = false; actions.unpair() }, kind = ButtonKind.TEXT) },
+        dismissButton = { FamilyButton("Cancel", { asking = false }, kind = ButtonKind.TEXT) }) {
+        Text("To control it again, pair from the PC's tray.")
+    }
+}
+
+internal object BuildConfigVersion {
+    fun name(context: android.content.Context): String =
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+}
+
+@Composable
+private fun LicencesPage(back: () -> Unit) {
+    val context = LocalContext.current
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    val items = listOf(
+        Triple("Google Sans Flex", "SIL Open Font License 1.1", "licenses/GoogleSansFlex-OFL.txt"),
+        Triple("Material Symbols", "Apache License 2.0", "licenses/MaterialSymbols-LICENSE.txt"),
+        Triple("ZXing core 3.5.4", "Apache License 2.0", "licenses/MaterialSymbols-LICENSE.txt"),
+    )
+    PageScaffold("Licences", back) {
+        FamilyGroup(null, items.map { (name, licence, _) ->
+            { place -> FamilyRow(place, name, licence) { open = if (open == name) null else name } }
+        })
+        items.firstOrNull { it.first == open }?.let { (_, _, file) ->
+            val text = remember(file) { runCatching { context.assets.open(file).bufferedReader().readText() }.getOrDefault("") }
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
+        }
+    }
+}

@@ -1,0 +1,219 @@
+package ua.olex.pc
+
+import android.util.JsonReader
+import android.util.JsonToken
+import android.util.JsonWriter
+import java.io.StringReader
+import java.io.StringWriter
+
+/** What PC Agent reports (`GET /v1/state` and each `/v1/events` line), as protocol/fixtures/state.json shows it. */
+data class PcState(
+    val name: String,
+    val version: String,
+    val signedIn: Boolean,
+    val wake: Wake,
+    val addresses: Addresses,
+    val timer: Timer?,
+    val sound: Sound?,
+    val media: Media?,
+)
+
+data class Wake(val ready: Boolean, val missing: List<String>, val mac: String, val broadcast: String?)
+data class Addresses(val home: String?, val tailscale: String?, val port: Int)
+data class Output(val id: String, val name: String, val isDefault: Boolean)
+data class Sound(val outputs: List<Output>, val volume: Int, val muted: Boolean)
+data class Session(
+    val id: String, val app: String, val title: String, val artist: String, val playing: Boolean,
+    val canPlayPause: Boolean, val canNext: Boolean, val canPrevious: Boolean, val art: String?,
+)
+data class Media(val sessions: List<Session>, val current: String?)
+
+enum class TimerAction(val wire: String, val label: String, val doing: String) {
+    SLEEP("sleep", "Sleep", "Sleeps"), SHUTDOWN("shutdown", "Shut down", "Shuts down"), RESTART("restart", "Restart", "Restarts");
+    companion object { fun of(wire: String) = entries.firstOrNull { it.wire == wire } }
+}
+
+data class Timer(val action: TimerAction, val dueUnix: Long)
+
+enum class PowerAction(val wire: String) { SLEEP("sleep"), RESTART("restart"), SHUTDOWN("shutdown"), LOCK("lock") }
+enum class MediaAction(val wire: String) { PLAY_PAUSE("playpause"), NEXT("next"), PREVIOUS("previous") }
+
+/** A refusal from the agent: `{ "error": ..., "message": ... }` with its HTTP status. */
+class AgentError(val status: Int, val code: String, override val message: String) : Exception(message)
+
+object Json {
+    fun state(text: String): PcState = JsonReader(StringReader(text)).use { r ->
+        var pc: Triple<String, String, Boolean>? = null
+        var wake: Wake? = null
+        var addresses: Addresses? = null
+        var timer: Timer? = null
+        var sound: Sound? = null
+        var media: Media? = null
+        r.obj { key ->
+            when (key) {
+                "pc" -> {
+                    var name = ""; var version = ""; var signedIn = false
+                    r.obj { when (it) { "name" -> name = r.nextString(); "version" -> version = r.nextString(); "signedIn" -> signedIn = r.nextBoolean(); else -> r.skipValue() } }
+                    pc = Triple(name, version, signedIn)
+                }
+                "wake" -> wake = r.orNull {
+                    var ready = false; var missing = emptyList<String>(); var mac = ""; var broadcast: String? = null
+                    r.obj { when (it) {
+                        "ready" -> ready = r.nextBoolean(); "missing" -> missing = r.strings(); "mac" -> mac = r.nextString()
+                        "broadcast" -> broadcast = r.stringOrNull(); else -> r.skipValue() } }
+                    Wake(ready, missing, mac, broadcast)
+                }
+                "addresses" -> addresses = r.orNull {
+                    var home: String? = null; var tailscale: String? = null; var port = 0
+                    r.obj { when (it) { "home" -> home = r.stringOrNull(); "tailscale" -> tailscale = r.stringOrNull(); "port" -> port = r.nextInt(); else -> r.skipValue() } }
+                    Addresses(home, tailscale, port)
+                }
+                "timer" -> timer = r.orNull {
+                    var action: TimerAction? = null; var due = 0L
+                    r.obj { when (it) { "action" -> action = TimerAction.of(r.nextString()); "dueUnix" -> due = r.nextLong(); else -> r.skipValue() } }
+                    action?.let { Timer(it, due) }
+                }
+                "sound" -> sound = r.orNull {
+                    var outputs = emptyList<Output>(); var volume = 0; var muted = false
+                    r.obj { when (it) {
+                        "outputs" -> outputs = r.list {
+                            var id = ""; var name = ""; var isDefault = false
+                            r.obj { k -> when (k) { "id" -> id = r.nextString(); "name" -> name = r.nextString(); "isDefault" -> isDefault = r.nextBoolean(); else -> r.skipValue() } }
+                            Output(id, name, isDefault)
+                        }
+                        "volume" -> volume = r.nextInt(); "muted" -> muted = r.nextBoolean(); else -> r.skipValue() } }
+                    Sound(outputs, volume, muted)
+                }
+                "media" -> media = r.orNull {
+                    var sessions = emptyList<Session>(); var current: String? = null
+                    r.obj { when (it) {
+                        "sessions" -> sessions = r.list { session(r) }
+                        "current" -> current = r.stringOrNull(); else -> r.skipValue() } }
+                    Media(sessions, current)
+                }
+                else -> r.skipValue()
+            }
+        }
+        val (name, version, signedIn) = pc ?: error("no pc")
+        PcState(name, version, signedIn, wake ?: Wake(false, emptyList(), "", null), addresses ?: Addresses(null, null, PORT),
+            timer, sound, media)
+    }
+
+    private fun session(r: JsonReader): Session {
+        val s = HashMap<String, Any?>()
+        r.obj { k ->
+            when (k) {
+                "playing", "canPlayPause", "canNext", "canPrevious" -> s[k] = r.nextBoolean()
+                "id", "app", "title", "artist", "art" -> s[k] = r.stringOrNull()
+                else -> r.skipValue()
+            }
+        }
+        return Session(s["id"] as? String ?: "", s["app"] as? String ?: "", s["title"] as? String ?: "", s["artist"] as? String ?: "",
+            s["playing"] == true, s["canPlayPause"] == true, s["canNext"] == true, s["canPrevious"] == true, s["art"] as? String)
+    }
+
+    /** The token from a pairing answer. */
+    fun pairToken(text: String): String {
+        var token: String? = null
+        JsonReader(StringReader(text)).use { r -> r.obj { if (it == "token") token = r.nextString() else r.skipValue() } }
+        return token?.takeIf { it.length == 64 && it.all(Char::isHexDigitLower) } ?: error("no token")
+    }
+
+    fun error(status: Int, text: String): AgentError {
+        var code = "http_$status"; var message = "The PC answered $status"
+        runCatching {
+            JsonReader(StringReader(text)).use { r -> r.obj { when (it) { "error" -> code = r.nextString(); "message" -> message = r.nextString(); else -> r.skipValue() } } }
+        }
+        return AgentError(status, code, message)
+    }
+
+    /** A small JSON object of strings, numbers and booleans, in the given order. */
+    fun obj(vararg fields: Pair<String, Any?>): String = StringWriter().also { out ->
+        JsonWriter(out).use { w ->
+            w.beginObject()
+            for ((k, v) in fields) {
+                w.name(k)
+                when (v) {
+                    null -> w.nullValue()
+                    is String -> w.value(v)
+                    is Boolean -> w.value(v)
+                    is Number -> w.value(v)
+                    else -> error("unsupported $v")
+                }
+            }
+            w.endObject()
+        }
+    }.toString()
+}
+
+private fun Char.isHexDigitLower() = this in '0'..'9' || this in 'a'..'f'
+
+private inline fun JsonReader.obj(field: (String) -> Unit) {
+    beginObject()
+    while (hasNext()) field(nextName())
+    endObject()
+}
+
+private inline fun <T> JsonReader.list(item: () -> T): List<T> {
+    val out = ArrayList<T>()
+    beginArray()
+    while (hasNext()) out.add(item())
+    endArray()
+    return out
+}
+
+private fun JsonReader.strings(): List<String> = list { nextString() }
+
+private fun JsonReader.stringOrNull(): String? = if (peek() == JsonToken.NULL) { nextNull(); null } else nextString()
+
+private inline fun <T> JsonReader.orNull(read: () -> T): T? = if (peek() == JsonToken.NULL) { nextNull(); null } else read()
+
+const val PORT = 47600
+
+/** The pairing code the PC shows: `pcagent:1?n=&h=&p=&t=&m=&b=&f=&s=` (SPEC.md section 3). */
+data class PairCode(
+    val name: String, val home: String?, val port: Int, val tailscale: String?, val mac: String, val broadcast: String?,
+    val fingerprint: String, val secret: String,
+) {
+    companion object {
+        fun parse(text: String): PairCode? {
+            val rest = text.trim().removePrefix("pcagent:1?").takeIf { it != text.trim() } ?: return null
+            val q = HashMap<String, String>()
+            for (part in rest.split('&')) {
+                val eq = part.indexOf('=')
+                if (eq <= 0) return null
+                q[part.substring(0, eq)] = unpct(part.substring(eq + 1)) ?: return null
+            }
+            val name = q["n"]?.takeIf { it.isNotBlank() && it.length <= 64 } ?: return null
+            val port = q["p"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            val mac = q["m"]?.takeIf { it.isEmpty() || hex(it, 12) } ?: return null
+            val fp = q["f"]?.takeIf { hex(it, 64) } ?: return null
+            val secret = q["s"]?.takeIf { hex(it, 32) } ?: return null
+            val home = q["h"]?.takeIf { it.isNotEmpty() }
+            val tail = q["t"]?.takeIf { it.isNotEmpty() }
+            if (home == null && tail == null) return null
+            if (listOfNotNull(home, tail, q["b"]?.takeIf { it.isNotEmpty() }).any { !ipv4(it) }) return null
+            return PairCode(name, home, port, tail, mac, q["b"]?.takeIf { it.isNotEmpty() }, fp, secret)
+        }
+
+        private fun hex(s: String, len: Int) = s.length == len && s.all(Char::isHexDigitLower)
+        fun ipv4(s: String) = s.split('.').let { p -> p.size == 4 && p.all { it.toIntOrNull() in 0..255 && it.isNotEmpty() && it.length <= 3 } }
+
+        private fun unpct(s: String): String? {
+            val out = java.io.ByteArrayOutputStream()
+            var i = 0
+            while (i < s.length) {
+                val c = s[i]
+                if (c == '%') {
+                    if (i + 2 >= s.length) return null
+                    out.write(s.substring(i + 1, i + 3).toIntOrNull(16) ?: return null)
+                    i += 3
+                } else {
+                    if (c.code > 0x7e) return null
+                    out.write(c.code); i++
+                }
+            }
+            return runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString() }.getOrNull()
+        }
+    }
+}

@@ -1,0 +1,338 @@
+//! The HTTPS listener: one thread per connection, local and tailnet peers only.
+
+use crate::agent::{Agent, Reply};
+use crate::http::{self, HttpError, Response};
+use rustls::{ServerConfig, ServerConnection, StreamOwned};
+use std::io::{self, BufReader};
+use std::net::{IpAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+const MAX_CONNECTIONS: usize = 32;
+const IDLE: Duration = Duration::from_secs(60);
+const KEEPALIVE: Duration = Duration::from_secs(25);
+
+/// Home networks (RFC 1918, link-local), the tailnet (100.64.0.0/10, fd7a::/16 inside fc00::/7) and loopback.
+pub fn allowed(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return allowed(IpAddr::V4(v4));
+            }
+            let s = v6.segments();
+            v6.is_loopback() || (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+pub fn serve(agent: Arc<Agent>, listener: TcpListener, config: Arc<ServerConfig>) {
+    let open = Arc::new(AtomicUsize::new(0));
+    for stream in listener.incoming() {
+        let Ok(tcp) = stream else { continue };
+        let Ok(peer) = tcp.peer_addr() else { continue };
+        if !allowed(peer.ip()) || open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+            continue;
+        }
+        open.fetch_add(1, Ordering::SeqCst);
+        let (agent, config, open) = (agent.clone(), config.clone(), open.clone());
+        std::thread::spawn(move || {
+            let _ = connection(&agent, tcp, config);
+            open.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+}
+
+fn connection(agent: &Agent, tcp: TcpStream, config: Arc<ServerConfig>) -> io::Result<()> {
+    tcp.set_read_timeout(Some(IDLE))?;
+    tcp.set_write_timeout(Some(Duration::from_secs(15)))?;
+    tcp.set_nodelay(true)?;
+    let conn = ServerConnection::new(config).map_err(io::Error::other)?;
+    let mut r = BufReader::new(StreamOwned::new(conn, tcp));
+    loop {
+        let req = match http::read_request(&mut r) {
+            Ok(Some(req)) => req,
+            Ok(None) | Err(HttpError::Io(_)) => return Ok(()),
+            Err(HttpError::TooLarge) => {
+                return Response::error(413, "too_large", "Too large").write_to(r.get_mut(), false);
+            }
+            Err(HttpError::Unsupported) => {
+                return Response::error(501, "unsupported", "Not supported")
+                    .write_to(r.get_mut(), false);
+            }
+            Err(HttpError::Bad(why)) => {
+                return Response::error(400, "bad_request", why).write_to(r.get_mut(), false);
+            }
+        };
+        match agent.handle(&req) {
+            Reply::Http(resp) => {
+                let keep = req.keep_alive();
+                resp.write_to(r.get_mut(), keep)?;
+                if !keep {
+                    return Ok(());
+                }
+            }
+            Reply::Events => return events(agent, r.get_mut()),
+        }
+    }
+}
+
+/// The live stream: the whole state now and after every change, a comment line when quiet so a lost phone is
+/// noticed, until the phone goes or the agent stops.
+fn events<W: io::Write>(agent: &Agent, w: &mut W) -> io::Result<()> {
+    http::write_event_stream_head(w)?;
+    let mut seen = agent.version();
+    http::write_event(w, &serde_json::to_string(&agent.state())?)?;
+    loop {
+        match agent.wait_change(seen, KEEPALIVE) {
+            Some(_) => {
+                // Changes often come in bursts (a volume drag): send the state once they settle.
+                std::thread::sleep(Duration::from_millis(40));
+                seen = agent.version();
+                http::write_event(w, &serde_json::to_string(&agent.state())?)?;
+            }
+            None if agent.stopping() => return Ok(()),
+            None => {
+                w.write_all(b":\n\n")?;
+                w.flush()?;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::tests::FakeSystem;
+    use crate::proto::*;
+    use crate::tls::Identity;
+    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+    use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme};
+    use std::io::{BufRead, Read, Write};
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicI64;
+
+    /// What the phone does: trust exactly the certificate whose SHA-256 the QR code gave.
+    #[derive(Debug)]
+    struct Pinned(String, Arc<rustls::crypto::CryptoProvider>);
+
+    impl ServerCertVerifier for Pinned {
+        fn verify_server_cert(
+            &self,
+            cert: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &ServerName<'_>,
+            _: &[u8],
+            _: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            let fp = hex(aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, cert).as_ref());
+            if fp == self.0 {
+                Ok(ServerCertVerified::assertion())
+            } else {
+                Err(rustls::Error::General(
+                    "certificate does not match the pairing".into(),
+                ))
+            }
+        }
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            Err(rustls::Error::General("TLS 1.2 is not used".into()))
+        }
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls13_signature(
+                message,
+                cert,
+                dss,
+                &self.1.signature_verification_algorithms,
+            )
+        }
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.1.signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    fn client(port: u16, fingerprint: &str) -> StreamOwned<ClientConnection, TcpStream> {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let config = ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Pinned(fingerprint.into(), provider)))
+            .with_no_client_auth();
+        let conn =
+            ClientConnection::new(Arc::new(config), ServerName::try_from("pc-agent").unwrap())
+                .unwrap();
+        let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        StreamOwned::new(conn, tcp)
+    }
+
+    fn request(s: &mut impl Write, method: &str, path: &str, token: Option<&str>, body: &str) {
+        let auth = token
+            .map(|t| format!("Authorization: Bearer {t}\r\n"))
+            .unwrap_or_default();
+        write!(
+            s,
+            "{method} {path} HTTP/1.1\r\nHost: pc\r\n{auth}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        s.flush().unwrap();
+    }
+
+    fn response(r: &mut impl BufRead) -> (u16, String) {
+        let mut status = String::new();
+        r.read_line(&mut status).unwrap();
+        let code = status[9..12].parse().unwrap();
+        let mut len = 0;
+        loop {
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+            if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                len = v.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; len];
+        r.read_exact(&mut body).unwrap();
+        (code, String::from_utf8(body).unwrap())
+    }
+
+    fn start() -> (Arc<Agent>, u16, String) {
+        let id = Identity::generate().unwrap();
+        let sys = FakeSystem {
+            now: Arc::new(AtomicI64::new(1_766_000_000)),
+            powered: Arc::new(Mutex::new(vec![])),
+        };
+        let agent = Agent::new(Box::new(sys), None, id.fingerprint());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (a, cfg) = (agent.clone(), id.server_config().unwrap());
+        std::thread::spawn(move || serve(a, listener, cfg));
+        (agent, port, id.fingerprint())
+    }
+
+    #[test]
+    fn pairs_and_streams_over_tls() {
+        let (agent, port, fp) = start();
+        let open = agent
+            .on_helper_request("pair.open", &serde_json::json!({}))
+            .unwrap();
+        let qr = QrPayload::parse(open["uri"].as_str().unwrap()).unwrap();
+        assert_eq!(qr.fingerprint, fp);
+
+        let mut s = BufReader::new(client(port, &qr.fingerprint));
+        request(
+            s.get_mut(),
+            "POST",
+            "/v1/pair",
+            None,
+            &format!(r#"{{"secret":"{}","name":"Pixel"}}"#, qr.secret),
+        );
+        let (code, body) = response(&mut s);
+        assert_eq!(code, 200, "{body}");
+        let paired: PairResponse = serde_json::from_str(&body).unwrap();
+        assert_eq!(paired.state.pc.name, "DESKTOP 7800X3D");
+        // Same connection, kept alive.
+        request(s.get_mut(), "GET", "/v1/state", Some(&paired.token), "");
+        assert_eq!(response(&mut s).0, 200);
+        request(s.get_mut(), "GET", "/v1/state", None, "");
+        assert_eq!(response(&mut s).0, 401);
+
+        let mut ev = BufReader::new(client(port, &fp));
+        request(ev.get_mut(), "GET", "/v1/events", Some(&paired.token), "");
+        let mut line = String::new();
+        ev.read_line(&mut line).unwrap();
+        assert_eq!(line, "HTTP/1.1 200 OK\r\n");
+        let next_event = |ev: &mut BufReader<_>| -> State {
+            loop {
+                let mut l = String::new();
+                ev.read_line(&mut l).unwrap();
+                if let Some(json) = l.strip_prefix("data: ") {
+                    return serde_json::from_str(json.trim()).unwrap();
+                }
+            }
+        };
+        assert!(next_event(&mut ev).timer.is_none());
+        request(
+            s.get_mut(),
+            "PUT",
+            "/v1/timer",
+            Some(&paired.token),
+            r#"{"action":"sleep","dueUnix":1766000600}"#,
+        );
+        assert_eq!(response(&mut s).0, 204);
+        assert_eq!(next_event(&mut ev).timer.unwrap().due_unix, 1_766_000_600);
+        agent.stop();
+    }
+
+    #[test]
+    fn wrong_certificate_is_refused_by_the_phone() {
+        let (_agent, port, _) = start();
+        let mut s = client(port, &"00".repeat(32));
+        let wrote = s
+            .write_all(b"GET /v1/state HTTP/1.1\r\n\r\n")
+            .and_then(|_| s.flush());
+        let mut buf = [0u8; 1];
+        assert!(wrote.is_err() || s.read(&mut buf).is_err());
+    }
+
+    #[test]
+    fn bad_requests_get_an_answer_and_a_close() {
+        let (_agent, port, fp) = start();
+        let mut s = BufReader::new(client(port, &fp));
+        s.get_mut()
+            .write_all(b"POST /v1/pair HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")
+            .unwrap();
+        s.get_mut().flush().unwrap();
+        assert_eq!(response(&mut s).0, 501);
+    }
+
+    #[test]
+    fn only_home_and_tailnet_peers() {
+        for ok in [
+            "127.0.0.1",
+            "192.168.31.20",
+            "10.1.2.3",
+            "172.16.0.1",
+            "169.254.1.1",
+            "100.64.0.1",
+            "100.127.255.254",
+            "::1",
+            "fd7a:115c:a1e0::1",
+            "fe80::1",
+            "::ffff:192.168.1.2",
+        ] {
+            assert!(allowed(ok.parse().unwrap()), "{ok}");
+        }
+        for no in [
+            "8.8.8.8",
+            "100.128.0.1",
+            "100.63.255.255",
+            "172.32.0.1",
+            "2001:db8::1",
+            "::ffff:8.8.8.8",
+        ] {
+            assert!(!allowed(no.parse().unwrap()), "{no}");
+        }
+    }
+}

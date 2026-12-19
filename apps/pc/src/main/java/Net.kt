@@ -1,0 +1,159 @@
+package ua.olex.pc
+
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.X509TrustManager
+
+/**
+ * Trusts exactly one certificate: the agent's, by the SHA-256 of its DER bytes from the pairing code. The agent's
+ * certificate is self-signed on the PC, so no system CA can vouch for it; the pin is the whole check, and anything else
+ * is refused.
+ */
+@android.annotation.SuppressLint("CustomX509TrustManager")
+class PinnedTrust(private val fingerprint: String) : X509TrustManager {
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
+        val leaf = chain?.firstOrNull() ?: throw CertificateException("No certificate")
+        if (sha256(leaf.encoded) != fingerprint) throw CertificateException("This is not the paired PC")
+    }
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = throw CertificateException("Not a server")
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+
+    companion object {
+        fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        fun factory(fingerprint: String): SSLSocketFactory =
+            SSLContext.getInstance("TLSv1.3").apply { init(null, arrayOf(PinnedTrust(fingerprint)), null) }.socketFactory
+    }
+}
+
+/**
+ * One PC Agent at one address. Every call blocks: run it off the main thread. The certificate is pinned, so the
+ * host name does not matter (the agent is reached by address and its certificate names none).
+ */
+class Agent(val host: String, val port: Int, private val fingerprint: String, private val token: String?) {
+    private val sockets = PinnedTrust.factory(fingerprint)
+    // The pin is the check: the session's certificate must be the paired one, whatever name the address has.
+    private val names = javax.net.ssl.HostnameVerifier { _, session ->
+        runCatching { PinnedTrust.sha256(session.peerCertificates[0].encoded) == fingerprint }.getOrDefault(false)
+    }
+
+    private fun open(method: String, path: String, connectMs: Int, readMs: Int): HttpsURLConnection {
+        val url = URL("https", host, port, path)
+        return (url.openConnection() as HttpsURLConnection).apply {
+            sslSocketFactory = sockets
+            hostnameVerifier = names
+            requestMethod = method
+            connectTimeout = connectMs
+            readTimeout = readMs
+            useCaches = false
+            instanceFollowRedirects = false
+            if (token != null) setRequestProperty("Authorization", "Bearer $token")
+        }
+    }
+
+    /** Sends one request and returns the body of a 2xx answer, or throws [AgentError] or [IOException]. */
+    fun call(method: String, path: String, body: String? = null, connectMs: Int = 3000, readMs: Int = 8000): ByteArray {
+        val c = open(method, path, connectMs, readMs)
+        try {
+            if (body != null) {
+                val bytes = body.toByteArray()
+                c.doOutput = true
+                c.setRequestProperty("Content-Type", "application/json")
+                c.setFixedLengthStreamingMode(bytes.size)
+                c.outputStream.use { it.write(bytes) }
+            }
+            val status = c.responseCode
+            if (status in 200..299) return c.inputStream.use { it.readBytes(MAX_BODY) }
+            val text = (c.errorStream?.use { String(it.readBytes(MAX_BODY)) }).orEmpty()
+            throw Json.error(status, text)
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    fun state(connectMs: Int = 3000): PcState = Json.state(String(call("GET", "/v1/state", connectMs = connectMs)))
+
+    fun pair(secret: String, name: String): String =
+        Json.pairToken(String(call("POST", "/v1/pair", Json.obj("secret" to secret, "name" to name))))
+
+    fun unpair() { call("DELETE", "/v1/pair") }
+    fun power(a: PowerAction) { call("POST", "/v1/power", Json.obj("action" to a.wire)) }
+    fun setTimer(a: TimerAction, dueUnix: Long) { call("PUT", "/v1/timer", Json.obj("action" to a.wire, "dueUnix" to dueUnix)) }
+    fun cancelTimer() { call("DELETE", "/v1/timer") }
+    fun extendTimer(minutes: Int) { call("POST", "/v1/timer/extend", Json.obj("minutes" to minutes)) }
+    fun output(id: String) { call("PUT", "/v1/sound/output", Json.obj("id" to id)) }
+    fun volume(v: Int) { call("PUT", "/v1/sound/volume", Json.obj("volume" to v.coerceIn(0, 100))) }
+    fun mute(m: Boolean) { call("PUT", "/v1/sound/mute", Json.obj("muted" to m)) }
+    fun media(a: MediaAction, session: String?) { call("POST", "/v1/media", Json.obj("action" to a.wire, "session" to session)) }
+    fun art(session: String): ByteArray = call("GET", "/v1/media/art?session=" + java.net.URLEncoder.encode(session, "UTF-8").replace("+", "%20"))
+
+    /**
+     * Reads `/v1/events` until it ends or [stopped] says so, handing each state to [onState]. The agent sends a
+     * comment line every 25 s, so a silent minute means the PC is gone.
+     */
+    fun events(stopped: () -> Boolean, onOpen: (HttpURLConnection) -> Unit, onState: (PcState) -> Unit) {
+        val c = open("GET", "/v1/events", 3000, 60_000)
+        c.setRequestProperty("Accept", "text/event-stream")
+        try {
+            val status = c.responseCode
+            if (status != 200) throw Json.error(status, (c.errorStream?.use { String(it.readBytes(MAX_BODY)) }).orEmpty())
+            onOpen(c)
+            BufferedReader(InputStreamReader(c.inputStream, Charsets.UTF_8)).use { r ->
+                while (!stopped()) {
+                    val line = r.readLine() ?: break
+                    if (line.startsWith("data: ")) onState(Json.state(line.substring(6)))
+                }
+            }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    companion object {
+        const val MAX_BODY = 4 * 1024 * 1024
+    }
+}
+
+private fun java.io.InputStream.readBytes(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    while (true) {
+        val n = read(buf)
+        if (n < 0) break
+        out.write(buf, 0, n)
+        if (out.size() > limit) throw IOException("The answer is too large")
+    }
+    return out.toByteArray()
+}
+
+/** Wake-on-LAN (SPEC.md 1.1): 6 x 0xFF, then the MAC 16 times, over UDP port 9. */
+object WakeOnLan {
+    fun packet(mac: String): ByteArray {
+        require(mac.length == 12 && mac.all { it in '0'..'9' || it in 'a'..'f' }) { "bad MAC" }
+        val m = ByteArray(6) { mac.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+        return ByteArray(6) { 0xFF.toByte() } + ByteArray(16 * 6) { m[it % 6] }
+    }
+
+    /** Sends the packet three times to each address; a lost UDP packet is the usual reason a wake fails. */
+    fun send(mac: String, addresses: List<String>) {
+        val p = packet(mac)
+        DatagramSocket().use { s ->
+            s.broadcast = true
+            repeat(3) {
+                for (a in addresses.distinct()) runCatching { s.send(DatagramPacket(p, p.size, InetAddress.getByName(a), 9)) }
+                Thread.sleep(40)
+            }
+        }
+    }
+}

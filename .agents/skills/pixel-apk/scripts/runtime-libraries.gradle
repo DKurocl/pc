@@ -1,0 +1,37 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    root.tasks.register("checkRuntimeLibraries") {
+        doLast {
+            def approved = new File(root.projectDir, ".agents/skills/pixel-apk/references/runtime-libraries.txt").readLines() as Set
+            def apps = root.allprojects.findAll { it.plugins.hasPlugin("com.android.application") }
+            if (!apps) throw new GradleException("No Android application to inspect")
+            apps.each { app ->
+                def decisions = new File(app.projectDir, "DECISIONS.md")
+                def exceptions = decisions.exists() ? decisions.readLines().findResults {
+                    def row = it =~ /^Library: (\S+:\S+:\S+) \| (.+)$/
+                    row.matches() && row[0][2].trim() ? row[0][1] : null
+                } as Set : [] as Set
+                def runtime = app.configurations.getByName("releaseRuntimeClasspath")
+                def queue = [runtime.incoming.resolutionResult.rootComponent.get()]
+                def seen = [] as Set
+                while (!queue.empty) {
+                    def owner = queue.remove(0)
+                    if (!seen.add(owner.id)) continue
+                    owner.dependencies.findAll { !it.constraint }.each { dep ->
+                        if (!(dep instanceof ResolvedDependencyResult)) throw new GradleException("Unresolved: " + dep.requested)
+                        def id = dep.selected.id
+                        if (id instanceof ProjectComponentIdentifier) queue.add(dep.selected)
+                        if (id instanceof ModuleComponentIdentifier) {
+                            def gav = "${id.group}:${id.module}:${id.version}".toString()
+                            if (!(gav in approved) && !(gav in exceptions)) throw new GradleException("${app.path}: document Library: $gav | reason in DECISIONS.md")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

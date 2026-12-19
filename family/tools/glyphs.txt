@@ -1,0 +1,194 @@
+# One Material Symbols Rounded icon per line: a name from the codepoints file, or "name hex" to pin
+# a codepoint (the animated symbols of MotionGlyph.kt are drawn from these exact ones).
+# Run: python3 family/tools/symbols.py <MaterialSymbolsRounded.ttf>  (writes the font and Glyphs.kt)
+home e88a
+queue_music e03d
+search ef7a
+auto_awesome e65f
+bolt ea0b
+sentiment_satisfied_alt e813
+spa eb4c
+celebration ea65
+fitness_center eb43
+commute e940
+favorite_border e87e
+rainy f176
+target e719
+quiet_time f159
+music_note e405
+settings
+arrow_back
+close
+more_vert
+more_horiz
+check
+add
+remove
+delete
+edit
+refresh
+share
+info
+star
+bookmark
+history
+schedule
+timer
+bedtime
+notifications
+notifications_off
+chevron_right
+chevron_left
+expand_more
+expand_less
+arrow_forward
+arrow_upward
+arrow_downward
+drag_handle
+menu
+filter_list
+sort
+grid_view
+view_list
+fullscreen
+open_in_new
+link
+content_copy
+content_paste
+check_circle
+cancel
+error
+warning
+help
+visibility
+visibility_off
+lock
+lock_open
+person
+group
+language
+dark_mode
+light_mode
+palette
+text_fields
+format_size
+tune
+vibration
+speed
+storage
+memory
+apps
+widgets
+dashboard
+folder
+folder_open
+description
+image
+movie
+tv
+cast
+download
+upload
+cloud
+cloud_download
+cloud_off
+wifi
+wifi_off
+bluetooth
+battery_full
+battery_charging_full
+bolt
+volume_up
+volume_off
+play_arrow
+pause
+skip_next
+skip_previous
+shuffle
+repeat
+repeat_one
+fast_forward
+fast_rewind
+replay_10
+forward_10
+subtitles
+closed_caption
+hd
+equalizer
+graphic_eq
+lyrics
+playlist_add
+playlist_play
+album
+library_music
+podcasts
+radio
+headphones
+speaker
+earbuds
+smartphone
+tablet
+computer
+watch
+usb
+keyboard
+mouse
+power_settings_new
+vpn_key
+shield
+security
+update
+sync
+backup
+restore
+undo
+redo
+thumb_up
+thumb_down
+water_drop
+local_fire_department
+sunny
+nightlight
+brightness_6
+contrast
+animation
+touch_app
+swipe
+zoom_in
+zoom_out
+flashlight_on
+straighten
+explore
+location_on
+map
+mic
+photo_camera
+sensors
+thermostat
+air
+qr_code
+auto_stories
+menu_book
+architecture
+square_foot
+radar
+compass_calibration
+invert_colors
+save_alt
+sos
+flashlight_off
+view_in_ar
+ads_click
+select_all
+flip_to_back
+folder_zip
+android
+picture_as_pdf
+sd_card
+screenshot
+create_new_folder
+drive_file_move
+text_snippet
+audio_file
+video_file
+insights

@@ -1,0 +1,160 @@
+package ua.olex.pc
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import java.io.File
+import java.util.TimeZone
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ua.olex.family.*
+
+/** Every screen and state of SPEC.md section 2, light, dark and at 200 % text, for the design gallery. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w448dp-h950dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class GalleryTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Before fun zone() { TimeZone.setDefault(TimeZone.getTimeZone("UTC")) }
+
+    private fun fixture(name: String) = Json.state(File("../../protocol/fixtures/$name").readText())
+    private val due = 1766180400L
+    private val now = due - 25 * 60
+
+    private val paired = Paired("DESKTOP 7800X3D", "192.168.31.166", "100.101.102.103", PORT, "60cf8476588f", "192.168.31.255",
+        "ab".repeat(32), "192.168.31.166", "1.0.0")
+    private val code = PairCode.parse(File("../../protocol/fixtures/qr.txt").readText())!!
+
+    /** Made-up artwork drawn by the test (two colours), not a real album cover. */
+    private val art: ImageBitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).also { b ->
+        for (y in 0 until 64) for (x in 0 until 64) b.setPixel(x, y, android.graphics.Color.rgb(40 + x * 3, 60, 120 + y * 2))
+    }.asImageBitmap()
+
+    private fun capture(screen: String, variant: String) {
+        compose.mainClock.advanceTimeBy(1000)
+        compose.waitForIdle()
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val folder = File("build/reports/ui-previews").apply { mkdirs() }
+        folder.resolve("$screen-$variant.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+    }
+
+    private fun gallery(variant: String, dark: Boolean, scale: Float) {
+        val online = fixture("state.json")
+        var ui by mutableStateOf(Ui(null, Link.Checking, atHome = true))
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                FamilyTheme(dark = dark) {
+                    Surface(Modifier.fillMaxSize(), color = Surfaces.page) { PcApp(ui, Actions.None, Messages(), now = { now }) }
+                }
+            }
+        }
+        capture("not-paired", variant)
+        ui = ui.copy(pending = code)
+        capture("pair-confirm", variant)
+        ui = ui.copy(pairing = false, pairError = "Open Pair a phone on the PC")
+        capture("pair-error", variant)
+        ui = Ui(paired, Link.Checking, atHome = true)
+        capture("checking", variant)
+        ui = ui.copy(link = Link.Asleep)
+        capture("asleep-home", variant)
+        ui = ui.copy(waking = 12)
+        capture("waking", variant)
+        ui = ui.copy(waking = null, atHome = false)
+        capture("asleep-away", variant)
+        ui = ui.copy(link = Link.Refused)
+        capture("not-paired-any-more", variant)
+        // Online: Wake not set up, a timer running, two media sessions with artwork.
+        ui = Ui(paired, Link.Online(online, Via.HOME, "192.168.31.166"), atHome = true, art = mapOf("3f2a9c1d" to art))
+        capture("online", variant)
+        compose.onNodeWithContentDescription("Next").scrolled()
+        capture("online-sound-media", variant)
+        compose.onNodeWithText("Google Chrome").performClick()
+        compose.onNodeWithContentDescription("Next").scrolled()
+        capture("online-other-session", variant)
+        // Through Tailscale, Wake ready, no timer, nothing playing.
+        val quiet = online.copy(wake = online.wake.copy(ready = true, missing = emptyList()), timer = null,
+            media = Media(emptyList(), null), addresses = online.addresses.copy(tailscale = "100.101.102.103"))
+        ui = ui.copy(link = Link.Online(quiet, Via.TAILSCALE, "100.101.102.103"))
+        capture("online-tailscale-quiet", variant)
+        compose.onNodeWithText("Nothing playing").scrolled()
+        capture("nothing-playing", variant)
+        // At the Windows sign-in screen: no sound or media, Lock needs someone signed in.
+        ui = ui.copy(link = Link.Online(fixture("state-asleep-helper.json").copy(timer = null), Via.HOME, "192.168.31.166"))
+        capture("signed-out", variant)
+        // Pages under Home.
+        ui = ui.copy(link = Link.Online(quiet, Via.HOME, "192.168.31.166"))
+        compose.onNodeWithText("Set a timer").scrolled().performClick()
+        capture("timer-minutes", variant)
+        compose.onNodeWithText("At a time").performClick()
+        capture("timer-time", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Output").scrolled().performClick()
+        capture("output", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
+        capture("settings", variant)
+        compose.onNodeWithText("Licences").scrolled().performClick()
+        compose.onNodeWithText("Google Sans Flex").performClick()
+        capture("licences", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Unpair").scrolled().performClick()
+        capture("unpair-confirm", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Shut down").scrolled().performClick()
+        capture("shutdown-confirm", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Mute").scrolled().assertIsOff()
+    }
+
+    private fun scan(variant: String, dark: Boolean, scale: Float) {
+        var refused by mutableStateOf(false)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                FamilyTheme(dark = dark) { ScanPage(camera = false, refused = refused, back = {}) {} }
+            }
+        }
+        capture("scan", variant)
+        refused = true
+        capture("scan-refused", variant)
+    }
+
+    @Test fun light() = gallery("light", false, 1f)
+    @Test fun dark() = gallery("dark", true, 1f)
+    @Test fun largeLight() = gallery("light-200", false, 2f)
+    @Test fun largeDark() = gallery("dark-200", true, 2f)
+    @Test fun scanLight() = scan("light", false, 1f)
+    @Test fun scanDark() = scan("dark", true, 1f)
+    @Test fun scanLargeLight() = scan("light-200", false, 2f)
+    @Test fun scanLargeDark() = scan("dark-200", true, 2f)
+}
+
+/** Brings a row into view on the scrolling page; a node already on screen in a page that does not scroll is left as it is. */
+private fun androidx.compose.ui.test.SemanticsNodeInteraction.scrolled() =
+    apply { runCatching { performScrollTo() } }

@@ -1,0 +1,32 @@
+[versions]
+agp = "9.5.1"
+kotlin = "2.4.0"
+ksp = "2.3.13"
+bom = "2026.09.00"
+material3 = "1.5.0-rc01"
+activity = "1.13.0"
+junit = "4.13.2"
+robolectric = "4.17"
+benchmark = "1.5.0"
+[plugins]
+android-test = { id = "com.android.test", version.ref = "agp" }
+baselineprofile = { id = "androidx.baselineprofile", version.ref = "benchmark" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+android = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
+compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+[libraries]
+compose-bom = { module = "androidx.compose:compose-bom", version.ref = "bom" }
+material3 = { module = "androidx.compose.material3:material3", version.ref = "material3" }
+activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+
+benchmark-macro = { module = "androidx.benchmark:benchmark-macro-junit4", version.ref = "benchmark" }
+test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version = "2.3.0" }
+androidx-junit = { module = "androidx.test.ext:junit", version = "1.3.0" }
+test-runner = { module = "androidx.test:runner", version = "1.7.0" }
+profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version = "1.4.1" }

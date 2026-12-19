@@ -1,0 +1,127 @@
+package ua.olex.pc
+
+import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** The phone against protocol/fixtures, the same files the agent's Rust tests read, so the two sides cannot drift apart. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ProtocolTest {
+    private fun fixture(name: String) = File("../../protocol/fixtures/$name").readText()
+
+    @Test fun stateMatchesFixture() {
+        val s = Json.state(fixture("state.json"))
+        assertEquals("DESKTOP 7800X3D", s.name)
+        assertEquals("1.0.0", s.version)
+        assertTrue(s.signedIn)
+        assertFalse(s.wake.ready)
+        assertEquals(listOf("Wake on Magic Packet is off"), s.wake.missing)
+        assertEquals("60cf8476588f", s.wake.mac)
+        assertEquals("192.168.31.255", s.wake.broadcast)
+        assertEquals(Addresses("192.168.31.166", null, 47600), s.addresses)
+        assertEquals(Timer(TimerAction.SHUTDOWN, 1766180400), s.timer)
+        val sound = s.sound!!
+        assertEquals(3, sound.outputs.size)
+        assertEquals("Speakers (Razer Barracuda X 2.4)", sound.outputs.single { it.isDefault }.name)
+        assertEquals(42, sound.volume)
+        assertFalse(sound.muted)
+        val media = s.media!!
+        assertEquals("Spotify.exe", media.current)
+        assertEquals(Session("Spotify.exe", "Spotify", "Windowlicker", "Aphex Twin", true, true, true, true, "3f2a9c1d"), media.sessions[0])
+        assertNull(media.sessions[1].art)
+        assertFalse(media.sessions[1].canNext)
+    }
+
+    @Test fun nobodySignedIn() {
+        val s = Json.state(fixture("state-asleep-helper.json"))
+        assertFalse(s.signedIn)
+        assertNull(s.sound)
+        assertNull(s.media)
+    }
+
+    @Test fun errorsReadTheAgentsWords() {
+        val e = Json.error(503, fixture("error.json"))
+        assertEquals("not_signed_in", e.code)
+        assertEquals("Sign in on the PC", e.message)
+        assertEquals("http_502", Json.error(502, "<html>").code)
+    }
+
+    @Test fun requestsMatchFixtures() {
+        fun same(fixtureName: String, ours: String) {
+            val a = JSONObject(fixture(fixtureName)); val b = JSONObject(ours)
+            assertEquals(a.keys().asSequence().toSet(), b.keys().asSequence().toSet())
+            for (k in a.keys()) assertEquals(a.get(k).toString(), b.get(k).toString())
+        }
+        same("timer-request.json", Json.obj("action" to TimerAction.SLEEP.wire, "dueUnix" to 1766180400L))
+        same("media-request.json", Json.obj("action" to MediaAction.PLAY_PAUSE.wire, "session" to "Spotify.exe"))
+    }
+
+    @Test fun pairingAnswer() {
+        val token = "ab".repeat(32)
+        assertEquals(token, Json.pairToken("""{"token":"$token","phoneId":"0123456789abcdef"}"""))
+        assertTrue(runCatching { Json.pairToken("""{"token":"short"}""") }.isFailure)
+    }
+
+    @Test fun pairCodeMatchesFixture() {
+        val c = PairCode.parse(fixture("qr.txt"))!!
+        assertEquals("DESKTOP 7800X3D", c.name)
+        assertEquals("192.168.31.166", c.home)
+        assertEquals(47600, c.port)
+        assertEquals("100.101.102.103", c.tailscale)
+        assertEquals("60cf8476588f", c.mac)
+        assertEquals("192.168.31.255", c.broadcast)
+        assertEquals("ab".repeat(32), c.fingerprint)
+        assertEquals("0123456789abcdef0123456789abcdef", c.secret)
+    }
+
+    @Test fun pairCodeRefusesOthers() {
+        val good = fixture("qr.txt").trim()
+        for (bad in listOf("", "https://example.com", good.replace("pcagent:1", "pcagent:2"), good.replace("&s=0123", "&s=zz23"),
+            good.replace("&f=ab", "&f=a"), good.replace("h=192.168.31.166", "h=evil.example").replace("&t=100.101.102.103", ""),
+            good.replace("p=47600", "p=99999"), good.replace("n=DESKTOP%207800X3D", "n=%E2%28"))) {
+            assertNull(bad, PairCode.parse(bad))
+        }
+        // No Tailscale on the PC: the code has no t, and is still good.
+        assertEquals(null, PairCode.parse(good.replace("&t=100.101.102.103", ""))!!.tailscale)
+    }
+
+    @Test fun magicPacket() {
+        val p = WakeOnLan.packet("60cf8476588f")
+        assertEquals(102, p.size)
+        assertTrue(p.take(6).all { it == 0xFF.toByte() })
+        val mac = byteArrayOf(0x60, 0xcf.toByte(), 0x84.toByte(), 0x76, 0x58, 0x8f.toByte()).toList()
+        for (i in 0 until 16) assertEquals(mac, p.drop(6 + i * 6).take(6))
+        assertTrue(runCatching { WakeOnLan.packet("60-cf-84") }.isFailure)
+    }
+
+    @Test fun homeSubnet() {
+        fun a(s: String) = InetAddress.getByName(s) as Inet4Address
+        assertTrue(Remote.sameSubnet(a("192.168.31.20"), a("192.168.31.166"), 24))
+        assertFalse(Remote.sameSubnet(a("192.168.1.20"), a("192.168.31.166"), 24))
+        assertFalse(Remote.sameSubnet(a("100.64.0.5"), a("192.168.31.166"), 10))
+        assertTrue(Remote.sameSubnet(a("10.1.2.3"), a("10.200.0.1"), 8))
+        assertFalse(Remote.sameSubnet(a("10.1.2.3"), a("10.1.2.3"), 0))
+    }
+
+    @Test fun pinIsTheCertificatesHash() {
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", PinnedTrust.sha256("abc".toByteArray()))
+    }
+
+    @Test fun timeLeftWords() {
+        assertEquals("Now", left(0))
+        assertEquals("In 1 min", left(30))
+        assertEquals("In 25 min", left(25 * 60))
+        assertEquals("In 1 h", left(3600))
+        assertEquals("In 2 h 10 min", left(2 * 3600 + 600))
+    }
+}

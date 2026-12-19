@@ -1,0 +1,199 @@
+name: PC build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish pc-v after looking at the gallery for this exact commit"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify launcher, kit and design rules
+        run: |
+          python3 .agents/skills/pixel-apk/scripts/check_family.py .
+          python3 .agents/skills/pixel-apk/scripts/check_design.py . --release
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+      - run: sdkmanager 'platforms;android-37.1' 'build-tools;37.0.0'
+      # A release carries the profile measured for its own commit (performance.yml); an ordinary push does not wait for it.
+      - name: Import the measured profile for this commit
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=$(gh run list --workflow performance.yml --commit "$GITHUB_SHA" --status success --event push --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          test -n "$id"
+          gh run download "$id" -n "performance-pc" -D "$RUNNER_TEMP/performance"
+          profile=$(find "$RUNNER_TEMP/performance" -name baseline-prof.txt -print -quit)
+          test -s "$profile"
+          cp "$profile" apps/pc/src/main/baseline-prof.txt
+          startup=$(dirname "$profile")/startup-prof.txt
+          test -s "$startup"
+          cp "$startup" apps/pc/src/main/startup-prof.txt
+      - name: Test, lint and optimize the APK
+        run: ./gradlew :family:testDebugUnitTest :apps:pc:testDebugUnitTest :apps:pc:lintRelease :apps:pc:assembleRelease --continue -Pheavy=true
+      - name: Verify packaged ART profile
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        run: |
+          apk=(apps/pc/build/outputs/apk/release/*-unsigned.apk)
+          unzip -p "${apk[0]}" assets/dexopt/baseline.prof > "$RUNNER_TEMP/packaged.prof"
+          test -s "$RUNNER_TEMP/packaged.prof"
+      - name: Enforce release size budget
+        run: python3 .agents/skills/pixel-apk/scripts/apk_cost.py apps/pc/build/outputs/apk/release/*-unsigned.apk
+      # The design gate: every screen light, dark and at 200 % font, as one sheet to look at before a release.
+      - name: Assemble design gallery
+        run: |
+          python3 -m venv "$RUNNER_TEMP/gallery"
+          "$RUNNER_TEMP/gallery/bin/pip" install Pillow numpy
+          "$RUNNER_TEMP/gallery/bin/python" .agents/skills/pixel-apk/scripts/gallery_sheet.py . design-gallery.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pc-checks
+          path: |
+            design-gallery.png
+            apps/pc/build/reports/
+            family/build/reports/tests/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc-unsigned
+          path: apps/pc/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+
+  sign:
+    needs: phone
+    if: github.repository == 'DKurocl/pc' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+      - run: sdkmanager 'build-tools;37.0.0'
+      - uses: actions/download-artifact@v4
+        with:
+          name: pc-unsigned
+          path: unsigned
+      - name: Sign with the owner key
+        shell: bash
+        env:
+          OWNER_KEYSTORE_B64: ${{ secrets.OWNER_KEYSTORE_B64 }}
+          OWNER_KEYSTORE_PASSWORD: ${{ secrets.OWNER_KEYSTORE_PASSWORD }}
+          OWNER_KEY_ALIAS: ${{ secrets.OWNER_KEY_ALIAS }}
+          OWNER_KEY_PASSWORD: ${{ secrets.OWNER_KEY_PASSWORD }}
+          # Shared owner signer, the same as in DKurocl/library, DKurocl/alerts and DKurocl/tv.
+          OWNER_CERT_SHA256: 5c2e57db99715e0fc65befdcf8febd1a00222a104a24d635f27f97d949abc107
+        run: |
+          set +x
+          : "${OWNER_KEYSTORE_B64:?Missing OWNER_KEYSTORE_B64 repository secret}"
+          : "${OWNER_KEYSTORE_PASSWORD:?Missing OWNER_KEYSTORE_PASSWORD repository secret}"
+          : "${OWNER_KEY_ALIAS:?Missing OWNER_KEY_ALIAS repository secret}"
+          : "${OWNER_KEY_PASSWORD:?Missing OWNER_KEY_PASSWORD repository secret}"
+          umask 077
+          OWNER_KEYSTORE_PATH="$(mktemp "$RUNNER_TEMP/pc-owner.XXXXXX")"
+          export OWNER_KEYSTORE_PATH
+          trap 'rm -f -- "$OWNER_KEYSTORE_PATH"' EXIT
+          printf '%s' "$OWNER_KEYSTORE_B64" | base64 --decode > "$OWNER_KEYSTORE_PATH"
+          unset OWNER_KEYSTORE_B64
+          shopt -s nullglob
+          apks=(unsigned/*-unsigned.apk)
+          test "${#apks[@]}" -eq 1
+          mkdir signed
+          bash scripts/sign-pc.sh "${apks[0]}" "signed/pc-v${GITHUB_RUN_NUMBER}.apk" "$GITHUB_RUN_NUMBER"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc-signed
+          path: signed/pc-*.apk
+          if-no-files-found: error
+
+  agent:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@v5
+      # aws-lc-rs builds its C and assembly with CMake and NASM.
+      - uses: ilammy/setup-nasm@v1
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            agent/target
+          key: agent-${{ hashFiles('agent/Cargo.lock') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      # The tests read this machine's sound, media and network too; a runner has no sound device, which they allow.
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Install, answer and uninstall on the runner
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path target/release/pc-agent.exe
+          & $exe install
+          if ($LASTEXITCODE -ne 0) { throw "install exit $LASTEXITCODE" }
+          Start-Sleep 3
+          if ((Get-Service PCAgent).Status -ne 'Running') { throw 'service is not running' }
+          $code = curl.exe -sk -o NUL -w '%{http_code}' https://127.0.0.1:47600/v1/state
+          if ($code -ne '401') { throw "status request answered $code, expected 401" }
+          & "$env:ProgramFiles\PC Agent\pc-agent.exe" uninstall
+          if ($LASTEXITCODE -ne 0) { throw "uninstall exit $LASTEXITCODE" }
+          Start-Sleep 2
+          if (Get-Service PCAgent -ErrorAction SilentlyContinue) { throw 'service left behind' }
+          if (Test-Path "$env:ProgramData\PC Agent") { throw 'data left behind' }
+          if (Get-NetFirewallRule -DisplayName 'PC Agent' -ErrorAction SilentlyContinue) { throw 'firewall rule left behind' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc-agent
+          path: agent/target/release/pc-agent.exe
+          if-no-files-found: error
+
+  release:
+    needs: [sign, agent]
+    if: github.repository == 'DKurocl/pc' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pc-signed
+      - name: Publish pc-v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          n="$GITHUB_RUN_NUMBER"
+          sha256sum "pc-v$n.apk" > SHA256SUMS-pc
+          gh release create "pc-v$n" "pc-v$n.apk" SHA256SUMS-pc --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "pc-v$n" --notes "Signed with the owner key. Install or update through Obtainium (filter ^pc-)."

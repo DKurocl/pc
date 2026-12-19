@@ -1,0 +1,614 @@
+{
+  "source": "Two settled, lossless RGB compositor frames per scene; isolated 1344 x 2992 Pixel 10 Pro XL display at 480 dpi; current dark wallpaper palette. Numeric samples only.",
+  "surface_roles": [
+    {
+      "role": "Settings page",
+      "dynamic_role": "surfaceContainer",
+      "reference": {
+        "rgb": "#181920",
+        "matching_pixels": 28000,
+        "region_xywh": [
+          0,
+          400,
+          20,
+          1400
+        ]
+      },
+      "kit_before": {
+        "rgb": "#121318",
+        "matching_pixels": 28000,
+        "region_xywh": [
+          0,
+          400,
+          20,
+          1400
+        ]
+      },
+      "kit_after": {
+        "rgb": "#181920",
+        "matching_pixels": 28000,
+        "region_xywh": [
+          0,
+          400,
+          20,
+          1400
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Settings grouped row",
+      "dynamic_role": "surfaceBright",
+      "reference": {
+        "rgb": "#2a2c34",
+        "matching_pixels": 985668,
+        "region_xywh": [
+          48,
+          480,
+          1248,
+          1190
+        ]
+      },
+      "kit_before": {
+        "rgb": "#23252e",
+        "matching_pixels": 1422934,
+        "region_xywh": [
+          48,
+          480,
+          1248,
+          1190
+        ]
+      },
+      "kit_after": {
+        "rgb": "#2a2c34",
+        "matching_pixels": 1422934,
+        "region_xywh": [
+          48,
+          480,
+          1248,
+          1190
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Settings Back disc",
+      "dynamic_role": "surfaceContainerHighest",
+      "reference": {
+        "rgb": "#23252e",
+        "matching_pixels": 10451,
+        "region_xywh": [
+          54,
+          15,
+          160,
+          145
+        ]
+      },
+      "kit_before": {
+        "rgb": "#1d1f26",
+        "matching_pixels": 10482,
+        "region_xywh": [
+          54,
+          15,
+          160,
+          145
+        ]
+      },
+      "kit_after": {
+        "rgb": "#23252e",
+        "matching_pixels": 10482,
+        "region_xywh": [
+          54,
+          15,
+          160,
+          145
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Settings Back ink",
+      "dynamic_role": "onSurfaceVariant",
+      "reference": {
+        "rgb": "#a9aab5",
+        "matching_pixels": 464,
+        "region_xywh": [
+          54,
+          15,
+          160,
+          145
+        ]
+      },
+      "kit_before": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 538,
+        "region_xywh": [
+          54,
+          15,
+          160,
+          145
+        ]
+      },
+      "kit_after": {
+        "rgb": "#a9aab5",
+        "matching_pixels": 538,
+        "region_xywh": [
+          54,
+          15,
+          160,
+          145
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Settings row title",
+      "dynamic_role": "onSurface",
+      "reference": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 14752,
+        "region_xywh": [
+          85,
+          400,
+          850,
+          1150
+        ]
+      },
+      "kit_before": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 12751,
+        "region_xywh": [
+          85,
+          400,
+          850,
+          1150
+        ]
+      },
+      "kit_after": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 12751,
+        "region_xywh": [
+          85,
+          400,
+          850,
+          1150
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Settings checked track",
+      "dynamic_role": "primary",
+      "reference": {
+        "rgb": "#b9c5ee",
+        "matching_pixels": 26043,
+        "region_xywh": [
+          1040,
+          340,
+          240,
+          1850
+        ]
+      },
+      "kit_before": {
+        "rgb": "#b9c5ee",
+        "matching_pixels": 8786,
+        "region_xywh": [
+          1070,
+          1420,
+          210,
+          155
+        ]
+      },
+      "kit_after": {
+        "rgb": "#b9c5ee",
+        "matching_pixels": 8786,
+        "region_xywh": [
+          1070,
+          1420,
+          210,
+          155
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Settings checked thumb",
+      "dynamic_role": "onPrimary",
+      "reference": {
+        "rgb": "#333f61",
+        "matching_pixels": 11079,
+        "region_xywh": [
+          1040,
+          340,
+          240,
+          1850
+        ]
+      },
+      "kit_before": {
+        "rgb": "#333f61",
+        "matching_pixels": 3714,
+        "region_xywh": [
+          1070,
+          1420,
+          210,
+          155
+        ]
+      },
+      "kit_after": {
+        "rgb": "#333f61",
+        "matching_pixels": 3714,
+        "region_xywh": [
+          1070,
+          1420,
+          210,
+          155
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Clock canvas",
+      "dynamic_role": "surface",
+      "reference": {
+        "rgb": "#0d0e12",
+        "matching_pixels": 32400,
+        "region_xywh": [
+          0,
+          340,
+          18,
+          1800
+        ]
+      },
+      "kit_before": {
+        "rgb": "#121318",
+        "matching_pixels": 32400,
+        "region_xywh": [
+          0,
+          340,
+          18,
+          1800
+        ]
+      },
+      "kit_after": {
+        "rgb": "#0d0e12",
+        "matching_pixels": 32400,
+        "region_xywh": [
+          0,
+          340,
+          18,
+          1800
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Clock navigation",
+      "dynamic_role": "surfaceContainer",
+      "reference": {
+        "rgb": "#181920",
+        "matching_pixels": 219323,
+        "region_xywh": [
+          0,
+          2804,
+          1344,
+          184
+        ]
+      },
+      "kit_before": {
+        "rgb": "#181920",
+        "matching_pixels": 219250,
+        "region_xywh": [
+          0,
+          2804,
+          1344,
+          184
+        ]
+      },
+      "kit_after": {
+        "rgb": "#181920",
+        "matching_pixels": 219250,
+        "region_xywh": [
+          0,
+          2804,
+          1344,
+          184
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Clock selected indicator",
+      "dynamic_role": "secondaryContainer",
+      "reference": {
+        "rgb": "#353b4d",
+        "matching_pixels": 11704,
+        "region_xywh": [
+          36,
+          2810,
+          1280,
+          112
+        ]
+      },
+      "kit_before": {
+        "rgb": "#353b4d",
+        "matching_pixels": 11542,
+        "region_xywh": [
+          36,
+          2810,
+          1280,
+          112
+        ]
+      },
+      "kit_after": {
+        "rgb": "#353b4d",
+        "matching_pixels": 11542,
+        "region_xywh": [
+          36,
+          2810,
+          1280,
+          112
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Clock unselected ink",
+      "dynamic_role": "onSurfaceVariant",
+      "reference": {
+        "rgb": "#a9aab5",
+        "matching_pixels": 4044,
+        "region_xywh": [
+          36,
+          2810,
+          1280,
+          112
+        ]
+      },
+      "kit_before": {
+        "rgb": "#a9aab5",
+        "matching_pixels": 4484,
+        "region_xywh": [
+          36,
+          2810,
+          1280,
+          112
+        ]
+      },
+      "kit_after": {
+        "rgb": "#a9aab5",
+        "matching_pixels": 4484,
+        "region_xywh": [
+          36,
+          2810,
+          1280,
+          112
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Clock selected ink",
+      "dynamic_role": "onSecondaryContainer",
+      "reference": {
+        "rgb": "#b9bed5",
+        "matching_pixels": 1691,
+        "region_xywh": [
+          36,
+          2810,
+          1280,
+          112
+        ]
+      },
+      "kit_before": {
+        "rgb": "#b9bed5",
+        "matching_pixels": 2144,
+        "region_xywh": [
+          36,
+          2810,
+          1280,
+          112
+        ]
+      },
+      "kit_after": {
+        "rgb": "#b9bed5",
+        "matching_pixels": 2144,
+        "region_xywh": [
+          36,
+          2810,
+          1280,
+          112
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Clock title",
+      "dynamic_role": "onSurface",
+      "reference": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 3711,
+        "region_xywh": [
+          48,
+          0,
+          540,
+          196
+        ]
+      },
+      "kit_before": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 2185,
+        "region_xywh": [
+          48,
+          0,
+          540,
+          196
+        ]
+      },
+      "kit_after": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 2185,
+        "region_xywh": [
+          48,
+          0,
+          540,
+          196
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Clock inactive alarm card",
+      "dynamic_role": "midpoint of surfaceContainerLow and surfaceContainer",
+      "reference": {
+        "rgb": "#15171d",
+        "matching_pixels": 994532,
+        "region_xywh": [
+          60,
+          425,
+          1224,
+          1650
+        ]
+      },
+      "kit_before": null,
+      "kit_after": {
+        "rgb": "#15161c",
+        "matching_pixels": 163200,
+        "region_xywh": [
+          300,
+          1450,
+          680,
+          240
+        ]
+      },
+      "max_channel_delta": 1
+    },
+    {
+      "role": "Calculator canvas",
+      "dynamic_role": "surface",
+      "reference": {
+        "rgb": "#0d0e12",
+        "matching_pixels": 79200,
+        "region_xywh": [
+          20,
+          460,
+          220,
+          360
+        ]
+      },
+      "kit_before": {
+        "rgb": "#121318",
+        "matching_pixels": 79200,
+        "region_xywh": [
+          20,
+          460,
+          220,
+          360
+        ]
+      },
+      "kit_after": {
+        "rgb": "#0d0e12",
+        "matching_pixels": 79200,
+        "region_xywh": [
+          20,
+          460,
+          220,
+          360
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Calculator menu surface",
+      "dynamic_role": "surfaceContainerHighest",
+      "reference": {
+        "rgb": "#23252e",
+        "matching_pixels": 253245,
+        "region_xywh": [
+          750,
+          175,
+          505,
+          570
+        ]
+      },
+      "kit_before": {
+        "rgb": "#1d1f26",
+        "matching_pixels": 264778,
+        "region_xywh": [
+          750,
+          175,
+          505,
+          570
+        ]
+      },
+      "kit_after": {
+        "rgb": "#23252e",
+        "matching_pixels": 264778,
+        "region_xywh": [
+          750,
+          175,
+          505,
+          570
+        ]
+      },
+      "max_channel_delta": 0
+    },
+    {
+      "role": "Calculator menu label",
+      "dynamic_role": "onSurface",
+      "reference": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 4264,
+        "region_xywh": [
+          768,
+          170,
+          460,
+          400
+        ]
+      },
+      "kit_before": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 5635,
+        "region_xywh": [
+          768,
+          170,
+          460,
+          400
+        ]
+      },
+      "kit_after": {
+        "rgb": "#e4e5f0",
+        "matching_pixels": 5635,
+        "region_xywh": [
+          768,
+          170,
+          460,
+          400
+        ]
+      },
+      "max_channel_delta": 0
+    }
+  ],
+  "system_dark_colors": {
+    "system_background_dark": "#0d0e12",
+    "system_surface_dark": "#0d0e12",
+    "system_surface_dim_dark": "#0d0e12",
+    "system_surface_bright_dark": "#2a2c34",
+    "system_surface_container_lowest_dark": "#000000",
+    "system_surface_container_low_dark": "#121318",
+    "system_surface_container_dark": "#181920",
+    "system_surface_container_high_dark": "#1d1f26",
+    "system_surface_container_highest_dark": "#23252e",
+    "system_on_surface_dark": "#e4e5f0",
+    "system_on_surface_variant_dark": "#a9aab5",
+    "system_outline_dark": "#73757f",
+    "system_outline_variant_dark": "#464850",
+    "system_primary_dark": "#b9c5ee",
+    "system_on_primary_dark": "#333f61",
+    "system_primary_container_dark": "#455174",
+    "system_on_primary_container_dark": "#dbe2ff",
+    "system_secondary_dark": "#c0c6dd",
+    "system_on_secondary_dark": "#3a4052",
+    "system_secondary_container_dark": "#353b4d",
+    "system_on_secondary_container_dark": "#b9bed5"
+  }
+}

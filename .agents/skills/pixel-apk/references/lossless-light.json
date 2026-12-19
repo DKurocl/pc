@@ -1,0 +1,322 @@
+{
+  "page": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      2,
+      600,
+      38,
+      710
+    ],
+    "rgb": [
+      237,
+      237,
+      246
+    ],
+    "matching_pixels": 3960
+  },
+  "group": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      800,
+      570,
+      1010,
+      620
+    ],
+    "rgb": [
+      250,
+      248,
+      254
+    ],
+    "matching_pixels": 10500
+  },
+  "search": {
+    "source": "png",
+    "shot": 5,
+    "roi_px": [
+      710,
+      255,
+      1010,
+      380
+    ],
+    "rgb": [
+      255,
+      255,
+      255
+    ],
+    "matching_pixels": 37500
+  },
+  "title": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      85,
+      590,
+      495,
+      640
+    ],
+    "rgb": [
+      48,
+      50,
+      59
+    ],
+    "matching_pixels": 3449
+  },
+  "summary": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      88,
+      650,
+      250,
+      692
+    ],
+    "rgb": [
+      93,
+      95,
+      104
+    ],
+    "matching_pixels": 561
+  },
+  "section": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      65,
+      444,
+      305,
+      500
+    ],
+    "rgb": [
+      77,
+      94,
+      139
+    ],
+    "matching_pixels": 1789
+  },
+  "body": {
+    "source": "png",
+    "shot": 6,
+    "roi_px": [
+      65,
+      390,
+      1250,
+      460
+    ],
+    "rgb": [
+      48,
+      50,
+      59
+    ],
+    "matching_pixels": 8203
+  },
+  "back": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      62,
+      222,
+      176,
+      341
+    ],
+    "rgb": [
+      225,
+      226,
+      237
+    ],
+    "matching_pixels": 9527
+  },
+  "backInk": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      62,
+      222,
+      176,
+      341
+    ],
+    "rgb": [
+      93,
+      95,
+      104
+    ],
+    "matching_pixels": 464
+  },
+  "onTrack": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      1100,
+      838,
+      1145,
+      886
+    ],
+    "rgb": [
+      77,
+      94,
+      139
+    ],
+    "matching_pixels": 2160
+  },
+  "onThumb": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      1175,
+      832,
+      1190,
+      847
+    ],
+    "rgb": [
+      249,
+      248,
+      255
+    ],
+    "matching_pixels": 209
+  },
+  "onIcon": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      1186,
+      847,
+      1213,
+      869
+    ],
+    "rgb": [
+      77,
+      94,
+      139
+    ],
+    "matching_pixels": 85
+  },
+  "offTrack": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      1182,
+      2335,
+      1227,
+      2372
+    ],
+    "rgb": [
+      225,
+      226,
+      237
+    ],
+    "matching_pixels": 1665
+  },
+  "offThumb": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      1120,
+      2323,
+      1131,
+      2335
+    ],
+    "rgb": [
+      121,
+      122,
+      132
+    ],
+    "matching_pixels": 131
+  },
+  "offIcon": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      1118,
+      2340,
+      1144,
+      2365
+    ],
+    "rgb": [
+      225,
+      226,
+      237
+    ],
+    "matching_pixels": 93
+  },
+  "offOutline": {
+    "source": "png",
+    "shot": 3,
+    "roi_px": [
+      1151,
+      2302,
+      1181,
+      2311
+    ],
+    "rgb": [
+      121,
+      122,
+      132
+    ],
+    "matching_pixels": 180
+  },
+  "dialog": {
+    "source": "png",
+    "shot": 4,
+    "roi_px": [
+      700,
+      1800,
+      950,
+      1900
+    ],
+    "rgb": [
+      231,
+      231,
+      241
+    ],
+    "matching_pixels": 25000
+  },
+  "field": {
+    "source": "png",
+    "shot": 4,
+    "roi_px": [
+      480,
+      1550,
+      800,
+      1570
+    ],
+    "rgb": [
+      241,
+      240,
+      248
+    ],
+    "matching_pixels": 6400
+  },
+  "button": {
+    "source": "png",
+    "shot": 4,
+    "roi_px": [
+      1030,
+      2020,
+      1168,
+      2075
+    ],
+    "rgb": [
+      77,
+      94,
+      139
+    ],
+    "matching_pixels": 6237
+  },
+  "buttonInk": {
+    "source": "png",
+    "shot": 4,
+    "roi_px": [
+      1030,
+      2020,
+      1168,
+      2075
+    ],
+    "rgb": [
+      249,
+      248,
+      255
+    ],
+    "matching_pixels": 772
+  }
+}

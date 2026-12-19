@@ -1,0 +1,22 @@
+{
+  "pc": { "name": "DESKTOP 7800X3D", "version": "1.0.0", "signedIn": true },
+  "wake": { "ready": false, "missing": ["Wake on Magic Packet is off"], "mac": "60cf8476588f", "broadcast": "192.168.31.255" },
+  "addresses": { "home": "192.168.31.166", "tailscale": null, "port": 47600 },
+  "timer": { "action": "shutdown", "dueUnix": 1766180400 },
+  "sound": {
+    "outputs": [
+      { "id": "{0.0.0.00000000}.{a1}", "name": "Speakers (Razer Barracuda X 2.4)", "isDefault": true },
+      { "id": "{0.0.0.00000000}.{b2}", "name": "Odyssey G5 (NVIDIA High Definition Audio)", "isDefault": false },
+      { "id": "{0.0.0.00000000}.{c3}", "name": "Realtek Digital Output (Realtek USB Audio)", "isDefault": false }
+    ],
+    "volume": 42,
+    "muted": false
+  },
+  "media": {
+    "sessions": [
+      { "id": "Spotify.exe", "app": "Spotify", "title": "Windowlicker", "artist": "Aphex Twin", "playing": true, "canPlayPause": true, "canNext": true, "canPrevious": true, "art": "3f2a9c1d" },
+      { "id": "chrome", "app": "Google Chrome", "title": "A video", "artist": "", "playing": false, "canPlayPause": true, "canNext": false, "canPrevious": false, "art": null }
+    ],
+    "current": "Spotify.exe"
+  }
+}

@@ -1,0 +1,1057 @@
+//! The agent's state and its API, independent of Windows: every system call goes through [`System`] and the
+//! tray helper through [`HelperLink`], so all of it is tested with fakes.
+
+use crate::http::{Request, Response};
+use crate::pairing::{self, PairError, Pairing, Phone};
+use crate::proto::*;
+use crate::timer::{EXTEND_MINUTES, Tick, Timers};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::Duration;
+
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// What the service does on Windows itself.
+pub trait System: Send + Sync + 'static {
+    fn pc_name(&self) -> String;
+    /// Sleep, Restart or Shut down (Lock goes to the helper, in the user's session).
+    fn power(&self, action: TimerAction) -> Result<(), String>;
+    fn wake(&self) -> WakeInfo;
+    fn addresses(&self) -> Addresses;
+    fn now(&self) -> i64;
+}
+
+/// The connection to the tray helper in the signed-in user's session.
+pub trait HelperLink: Send + Sync {
+    fn call(&self, op: &str, args: Value) -> Result<Value, String>;
+    fn notify(&self, op: &str, args: Value);
+}
+
+pub enum Reply {
+    Http(Response),
+    /// Serve the events stream to this phone.
+    Events,
+}
+
+struct Inner {
+    version: u64,
+    phones: Vec<Phone>,
+    pairing: Pairing,
+    timers: Timers,
+    sound: Option<Sound>,
+    media: Option<Media>,
+    stopping: bool,
+}
+
+pub struct Agent {
+    sys: Box<dyn System>,
+    dir: Option<PathBuf>,
+    pub fingerprint: String,
+    me: std::sync::Weak<Agent>,
+    power_delay_ms: std::sync::atomic::AtomicU64,
+    inner: Mutex<Inner>,
+    changed: Condvar,
+    timer_cv: Condvar,
+    helper: Mutex<Option<Arc<dyn HelperLink>>>,
+}
+
+fn load<T: DeserializeOwned>(dir: &Option<PathBuf>, name: &str) -> Option<T> {
+    let text = std::fs::read(dir.as_ref()?.join(name)).ok()?;
+    serde_json::from_slice(&text).ok()
+}
+
+fn not_signed_in() -> Response {
+    Response::error(503, "not_signed_in", "Sign in on the PC")
+}
+
+fn parse<T: DeserializeOwned>(req: &Request) -> Result<T, Response> {
+    serde_json::from_slice(&req.body)
+        .map_err(|_| Response::error(400, "bad_request", "The request is not valid"))
+}
+
+impl Agent {
+    /// `dir` keeps phones and the timer; `None` keeps them in memory only (tests).
+    pub fn new(sys: Box<dyn System>, dir: Option<PathBuf>, fingerprint: String) -> Arc<Agent> {
+        let phones = load(&dir, "phones.json").unwrap_or_default();
+        let timer: Option<Timer> = load(&dir, "timer.json").unwrap_or_default();
+        Arc::new_cyclic(|me| Agent {
+            sys,
+            dir,
+            fingerprint,
+            me: me.clone(),
+            power_delay_ms: std::sync::atomic::AtomicU64::new(400),
+            inner: Mutex::new(Inner {
+                version: 1,
+                phones,
+                pairing: Pairing::default(),
+                timers: Timers::restore(timer),
+                sound: None,
+                media: None,
+                stopping: false,
+            }),
+            changed: Condvar::new(),
+            timer_cv: Condvar::new(),
+            helper: Mutex::new(None),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn with_power_delay(self: Arc<Self>, d: Duration) -> Arc<Self> {
+        self.power_delay_ms
+            .store(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        self
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn save<T: Serialize>(&self, name: &str, value: &T) {
+        let Some(dir) = &self.dir else { return };
+        let tmp = dir.join(format!("{name}.tmp"));
+        if let Ok(bytes) = serde_json::to_vec_pretty(value)
+            && std::fs::write(&tmp, bytes).is_ok()
+        {
+            let _ = std::fs::rename(&tmp, dir.join(name));
+        }
+    }
+
+    fn bump(&self, g: &mut Inner) {
+        g.version += 1;
+        self.changed.notify_all();
+    }
+
+    fn timer_changed(&self, g: &mut Inner) {
+        self.save("timer.json", &g.timers.current);
+        self.bump(g);
+        self.timer_cv.notify_all();
+    }
+
+    pub fn helper(&self) -> Option<Arc<dyn HelperLink>> {
+        self.helper
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The tray helper connected (`Some`) or left (`None`).
+    pub fn set_helper(&self, link: Option<Arc<dyn HelperLink>>) {
+        let connected = link.is_some();
+        *self.helper.lock().unwrap_or_else(|e| e.into_inner()) = link;
+        let mut g = self.lock();
+        if !connected {
+            g.sound = None;
+            g.media = None;
+        }
+        let warn = g
+            .timers
+            .warned()
+            .then(|| g.timers.current.clone())
+            .flatten();
+        self.bump(&mut g);
+        drop(g);
+        if let (true, Some(t)) = (connected, warn) {
+            self.notify_helper("timer.warn", json!(t));
+        }
+    }
+
+    fn notify_helper(&self, op: &str, args: Value) {
+        if let Some(h) = self.helper() {
+            h.notify(op, args);
+        }
+    }
+
+    pub fn state(&self) -> State {
+        let g = self.lock();
+        let (timer, sound, media) = (g.timers.current.clone(), g.sound.clone(), g.media.clone());
+        drop(g);
+        State {
+            pc: PcInfo {
+                name: self.sys.pc_name(),
+                version: VERSION.into(),
+                signed_in: self.helper().is_some(),
+            },
+            wake: self.sys.wake(),
+            addresses: self.sys.addresses(),
+            timer,
+            sound,
+            media,
+        }
+    }
+
+    pub fn version(&self) -> u64 {
+        self.lock().version
+    }
+
+    /// Waits until the state changes from `seen`; `None` on timeout or when the agent stops.
+    pub fn wait_change(&self, seen: u64, timeout: Duration) -> Option<u64> {
+        let g = self.lock();
+        let (g, _) = self
+            .changed
+            .wait_timeout_while(g, timeout, |g| g.version == seen && !g.stopping)
+            .unwrap_or_else(|e| e.into_inner());
+        (g.version != seen && !g.stopping).then_some(g.version)
+    }
+
+    /// The PC woke up: look at the timer now rather than at the end of the current wait.
+    pub fn poke_timers(&self) {
+        let _g = self.lock();
+        self.timer_cv.notify_all();
+    }
+
+    pub fn stopping(&self) -> bool {
+        self.lock().stopping
+    }
+
+    pub fn stop(&self) {
+        let mut g = self.lock();
+        g.stopping = true;
+        self.changed.notify_all();
+        self.timer_cv.notify_all();
+    }
+
+    /// Something in the PC changed outside the agent's own state (an address, the Wake settings).
+    pub fn touch(&self) {
+        let mut g = self.lock();
+        self.bump(&mut g);
+    }
+
+    // ---- The phone's API ----
+
+    pub fn handle(&self, req: &Request) -> Reply {
+        let route = (req.method.as_str(), req.path.as_str());
+        if route == ("POST", "/v1/pair") {
+            return Reply::Http(self.pair(req));
+        }
+        if !req.path.starts_with("/v1/") {
+            return Reply::Http(Response::error(404, "not_found", "Not found"));
+        }
+        let phone = {
+            let g = self.lock();
+            req.bearer()
+                .and_then(|t| pairing::find(&g.phones, t))
+                .map(|p| p.id.clone())
+        };
+        let Some(phone) = phone else {
+            return Reply::Http(Response::error(401, "not_paired", "Not paired any more"));
+        };
+        let r = match route {
+            ("GET", "/v1/events") => return Reply::Events,
+            ("GET", "/v1/state") => Ok(Response::json(200, &self.state())),
+            ("DELETE", "/v1/pair") => {
+                self.remove_phone(&phone);
+                Ok(Response::empty(204))
+            }
+            ("POST", "/v1/power") => parse::<PowerRequest>(req).and_then(|r| self.power(r.action)),
+            ("PUT", "/v1/timer") => parse::<Timer>(req).and_then(|t| self.set_timer(t)),
+            ("DELETE", "/v1/timer") => {
+                self.cancel_timer();
+                Ok(Response::empty(204))
+            }
+            ("POST", "/v1/timer/extend") => {
+                parse::<ExtendRequest>(req).and_then(|r| self.extend_timer(r.minutes))
+            }
+            ("PUT", "/v1/sound/output") => parse::<OutputRequest>(req)
+                .and_then(|r| self.call("sound.output", json!({"id": r.id}))),
+            ("PUT", "/v1/sound/volume") => parse::<VolumeRequest>(req).and_then(|r| {
+                if r.volume > 100 {
+                    return Err(Response::error(400, "bad_request", "Volume is 0 to 100"));
+                }
+                self.call("sound.volume", json!({"volume": r.volume}))
+            }),
+            ("PUT", "/v1/sound/mute") => parse::<MuteRequest>(req)
+                .and_then(|r| self.call("sound.mute", json!({"muted": r.muted}))),
+            ("POST", "/v1/media") => {
+                parse::<MediaRequest>(req).and_then(|r| self.call("media.command", json!(r)))
+            }
+            ("GET", "/v1/media/art") => self.art(req),
+            (_, p) if KNOWN.contains(&p) => {
+                Err(Response::error(405, "method", "Method not allowed"))
+            }
+            _ => Err(Response::error(404, "not_found", "Not found")),
+        };
+        Reply::Http(r.unwrap_or_else(|e| e))
+    }
+
+    fn pair(&self, req: &Request) -> Response {
+        let Ok(body) = serde_json::from_slice::<PairRequest>(&req.body) else {
+            return Response::error(400, "bad_request", "The request is not valid");
+        };
+        let now = self.sys.now();
+        let mut g = self.lock();
+        let Inner {
+            pairing, phones, ..
+        } = &mut *g;
+        match pairing.pair(phones, &body.secret, &body.name, now) {
+            Ok((phone, token)) => {
+                self.save("phones.json", &g.phones);
+                self.bump(&mut g);
+                drop(g);
+                self.notify_helper("pair.done", json!({"name": phone.name}));
+                Response::json(
+                    200,
+                    &PairResponse {
+                        token,
+                        phone_id: phone.id,
+                        state: self.state(),
+                    },
+                )
+            }
+            Err(e) => match e {
+                PairError::NotOpen => {
+                    Response::error(403, "pairing_closed", "Open Pair a phone on the PC")
+                }
+                PairError::Expired => Response::error(
+                    403,
+                    "pairing_expired",
+                    "The code expired; show a new one on the PC",
+                ),
+                PairError::Wrong => {
+                    Response::error(403, "pairing_wrong", "The code does not match")
+                }
+                PairError::TooMany => {
+                    Response::error(429, "pairing_wait", "Too many tries; wait a minute")
+                }
+                PairError::Full => Response::error(
+                    409,
+                    "pairing_full",
+                    "Too many phones are paired; remove one on the PC",
+                ),
+            },
+        }
+    }
+
+    fn remove_phone(&self, id: &str) -> bool {
+        let mut g = self.lock();
+        let before = g.phones.len();
+        g.phones.retain(|p| p.id != id);
+        let removed = g.phones.len() != before;
+        if removed {
+            self.save("phones.json", &g.phones);
+            self.bump(&mut g);
+        }
+        removed
+    }
+
+    fn call(&self, op: &str, args: Value) -> Result<Response, Response> {
+        let h = self.helper().ok_or_else(not_signed_in)?;
+        h.call(op, args)
+            .map_err(|m| Response::error(500, "helper_failed", &m))?;
+        Ok(Response::empty(204))
+    }
+
+    fn power(&self, action: PowerAction) -> Result<Response, Response> {
+        let action = match action {
+            PowerAction::Lock => return self.call("lock", json!({})),
+            PowerAction::Sleep => TimerAction::Sleep,
+            PowerAction::Restart => TimerAction::Restart,
+            PowerAction::Shutdown => TimerAction::Shutdown,
+        };
+        self.run_power_later(action);
+        Ok(Response::empty(204))
+    }
+
+    /// Answers the phone first: the action runs a moment after the response is written.
+    fn run_power_later(&self, action: TimerAction) {
+        let me = self.me.upgrade();
+        let delay = Duration::from_millis(
+            self.power_delay_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            if let Some(me) = me
+                && let Err(e) = me.sys.power(action)
+            {
+                crate::log(&format!("power {action:?} failed: {e}"));
+            }
+        });
+    }
+
+    fn set_timer(&self, t: Timer) -> Result<Response, Response> {
+        let now = self.sys.now();
+        let mut g = self.lock();
+        g.timers
+            .set(t, now)
+            .map_err(|m| Response::error(400, "timer", m))?;
+        self.timer_changed(&mut g);
+        drop(g);
+        self.notify_helper("timer.clear", json!({}));
+        Ok(Response::empty(204))
+    }
+
+    pub fn cancel_timer(&self) -> bool {
+        let mut g = self.lock();
+        let had = g.timers.cancel();
+        if had {
+            self.timer_changed(&mut g);
+        }
+        drop(g);
+        self.notify_helper("timer.clear", json!({}));
+        had
+    }
+
+    fn extend_timer(&self, minutes: u32) -> Result<Response, Response> {
+        let now = self.sys.now();
+        let mut g = self.lock();
+        g.timers
+            .extend(minutes, now)
+            .map_err(|m| Response::error(409, "timer", m))?;
+        self.timer_changed(&mut g);
+        drop(g);
+        self.notify_helper("timer.clear", json!({}));
+        Ok(Response::empty(204))
+    }
+
+    fn art(&self, req: &Request) -> Result<Response, Response> {
+        let session = req
+            .query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("session="))
+            .and_then(unpct)
+            .ok_or_else(|| Response::error(400, "bad_request", "Which session?"))?;
+        let h = self.helper().ok_or_else(not_signed_in)?;
+        let v = h
+            .call("media.art", json!({"session": session}))
+            .map_err(|m| Response::error(404, "no_art", &m))?;
+        let data = v["data"]
+            .as_str()
+            .and_then(unbase64)
+            .ok_or_else(|| Response::error(404, "no_art", "No artwork"))?;
+        let content_type = match v["mime"].as_str() {
+            Some("image/png") => "image/png",
+            Some("image/jpeg") => "image/jpeg",
+            Some("image/bmp") => "image/bmp",
+            Some("image/gif") => "image/gif",
+            _ => "application/octet-stream",
+        };
+        Ok(Response {
+            status: 200,
+            content_type,
+            body: data,
+        })
+    }
+
+    // ---- The tray helper's side ----
+
+    /// A state change pushed by the helper.
+    pub fn on_helper_event(&self, op: &str, args: Value) {
+        let mut g = self.lock();
+        match op {
+            "sound" => g.sound = serde_json::from_value(args).ok(),
+            "media" => g.media = serde_json::from_value(args).ok(),
+            _ => return,
+        }
+        self.bump(&mut g);
+    }
+
+    /// A request from the helper (its tray menu and windows).
+    pub fn on_helper_request(&self, op: &str, args: &Value) -> Result<Value, String> {
+        match op {
+            "pair.open" => {
+                let now = self.sys.now();
+                let (secret, expires) = self.lock().pairing.open(now);
+                let wake = self.sys.wake();
+                let a = self.sys.addresses();
+                let q = QrPayload {
+                    name: self.sys.pc_name(),
+                    home: a.home.clone(),
+                    port: a.port,
+                    tailscale: a.tailscale.clone(),
+                    mac: wake.mac,
+                    broadcast: wake.broadcast,
+                    fingerprint: self.fingerprint.clone(),
+                    secret: secret.clone(),
+                };
+                Ok(json!({
+                    "uri": q.to_uri(), "name": q.name, "home": q.home, "tailscale": q.tailscale, "port": q.port,
+                    "fingerprint": q.fingerprint, "expiresIn": expires - now,
+                }))
+            }
+            "pair.close" => {
+                self.lock().pairing.close();
+                Ok(json!({}))
+            }
+            "phones" => {
+                let g = self.lock();
+                Ok(json!(
+                    g.phones
+                        .iter()
+                        .map(|p| json!({"id": p.id, "name": p.name, "pairedUnix": p.paired_unix}))
+                        .collect::<Vec<_>>()
+                ))
+            }
+            "phones.remove" => {
+                let id = args["id"].as_str().ok_or("Which phone?")?;
+                if self.remove_phone(id) {
+                    Ok(json!({}))
+                } else {
+                    Err("No such phone".into())
+                }
+            }
+            "timer" => Ok(json!(self.lock().timers.current)),
+            "timer.cancel" => {
+                self.cancel_timer();
+                Ok(json!({}))
+            }
+            "timer.extend" => {
+                self.extend_timer(EXTEND_MINUTES)
+                    .map_err(|r| String::from_utf8_lossy(&r.body).into_owned())?;
+                Ok(json!({}))
+            }
+            _ => Err(format!("unknown request {op}")),
+        }
+    }
+
+    // ---- The timer ----
+
+    /// Runs the timer until [`Agent::stop`]; call on its own thread.
+    pub fn run_timers(self: &Arc<Self>) {
+        let mut g = self.lock();
+        loop {
+            if g.stopping {
+                return;
+            }
+            let now = self.sys.now();
+            match g.timers.tick(now) {
+                Tick::Idle => g = self.timer_cv.wait(g).unwrap_or_else(|e| e.into_inner()),
+                Tick::Wait(s) => {
+                    // At most 30 s at a time: the wall clock, not the sleeping CPU, decides when a timer is due.
+                    let d = Duration::from_secs(s.clamp(1, 30) as u64);
+                    g = self
+                        .timer_cv
+                        .wait_timeout(g, d)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0;
+                }
+                Tick::Warn(t) => {
+                    self.bump(&mut g);
+                    drop(g);
+                    self.notify_helper("timer.warn", json!(t));
+                    g = self.lock();
+                }
+                Tick::Fire(action) => {
+                    self.save("timer.json", &g.timers.current);
+                    self.bump(&mut g);
+                    drop(g);
+                    self.notify_helper("timer.clear", json!({}));
+                    crate::log(&format!("timer: {action:?}"));
+                    if let Err(e) = self.sys.power(action) {
+                        crate::log(&format!("timer {action:?} failed: {e}"));
+                    }
+                    g = self.lock();
+                }
+                Tick::Dropped(t) => {
+                    self.save("timer.json", &g.timers.current);
+                    self.bump(&mut g);
+                    drop(g);
+                    self.notify_helper("timer.clear", json!({}));
+                    crate::log(&format!(
+                        "timer missed while the PC was off or asleep: {t:?}"
+                    ));
+                    g = self.lock();
+                }
+            }
+        }
+    }
+}
+
+const KNOWN: &[&str] = &[
+    "/v1/pair",
+    "/v1/events",
+    "/v1/state",
+    "/v1/power",
+    "/v1/timer",
+    "/v1/timer/extend",
+    "/v1/sound/output",
+    "/v1/sound/volume",
+    "/v1/sound/mute",
+    "/v1/media",
+    "/v1/media/art",
+];
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    pub struct FakeSystem {
+        pub now: Arc<AtomicI64>,
+        pub powered: Arc<Mutex<Vec<TimerAction>>>,
+    }
+
+    impl System for FakeSystem {
+        fn pc_name(&self) -> String {
+            "DESKTOP 7800X3D".into()
+        }
+        fn power(&self, action: TimerAction) -> Result<(), String> {
+            self.powered.lock().unwrap().push(action);
+            Ok(())
+        }
+        fn wake(&self) -> WakeInfo {
+            WakeInfo {
+                ready: true,
+                missing: vec![],
+                mac: "60cf8476588f".into(),
+                broadcast: "192.168.31.255".into(),
+            }
+        }
+        fn addresses(&self) -> Addresses {
+            Addresses {
+                home: Some("192.168.31.166".into()),
+                tailscale: None,
+                port: PORT,
+            }
+        }
+        fn now(&self) -> i64 {
+            self.now.load(Ordering::SeqCst)
+        }
+    }
+
+    #[derive(Default)]
+    pub struct FakeHelper {
+        pub calls: Mutex<Vec<(String, Value)>>,
+        pub notes: Mutex<Vec<(String, Value)>>,
+    }
+
+    impl HelperLink for FakeHelper {
+        fn call(&self, op: &str, args: Value) -> Result<Value, String> {
+            self.calls.lock().unwrap().push((op.into(), args.clone()));
+            match op {
+                "media.art" if args["session"] == "Spotify.exe" => {
+                    Ok(json!({"mime": "image/png", "data": base64(b"\x89PNG")}))
+                }
+                "media.art" => Err("No artwork".into()),
+                "sound.output" if args["id"] == "missing" => Err("No such output".into()),
+                _ => Ok(json!({})),
+            }
+        }
+        fn notify(&self, op: &str, args: Value) {
+            self.notes.lock().unwrap().push((op.into(), args));
+        }
+    }
+
+    pub struct Rig {
+        pub agent: Arc<Agent>,
+        pub now: Arc<AtomicI64>,
+        pub powered: Arc<Mutex<Vec<TimerAction>>>,
+        pub token: String,
+    }
+
+    pub fn rig_in(dir: Option<PathBuf>) -> Rig {
+        let now = Arc::new(AtomicI64::new(1_766_000_000));
+        let powered = Arc::new(Mutex::new(Vec::new()));
+        let agent = Agent::new(
+            Box::new(FakeSystem {
+                now: now.clone(),
+                powered: powered.clone(),
+            }),
+            dir,
+            "ab".repeat(32),
+        )
+        .with_power_delay(Duration::ZERO);
+        let mut rig = Rig {
+            agent,
+            now,
+            powered,
+            token: String::new(),
+        };
+        let open = rig
+            .agent
+            .on_helper_request("pair.open", &json!({}))
+            .unwrap();
+        let secret = QrPayload::parse(open["uri"].as_str().unwrap())
+            .unwrap()
+            .secret;
+        let r = rig.send(
+            "POST",
+            "/v1/pair",
+            None,
+            &json!({"secret": secret, "name": "Pixel"}).to_string(),
+        );
+        assert_eq!(r.status, 200);
+        let pr: PairResponse = serde_json::from_slice(&r.body).unwrap();
+        rig.token = pr.token;
+        rig
+    }
+
+    pub fn rig() -> Rig {
+        rig_in(None)
+    }
+
+    impl Rig {
+        pub fn send(&self, method: &str, path: &str, token: Option<&str>, body: &str) -> Response {
+            let (path, query) = path.split_once('?').unwrap_or((path, ""));
+            let mut headers = vec![];
+            if let Some(t) = token {
+                headers.push(("Authorization".into(), format!("Bearer {t}")));
+            }
+            let req = Request {
+                method: method.into(),
+                path: path.into(),
+                query: query.into(),
+                headers,
+                body: body.as_bytes().to_vec(),
+            };
+            match self.agent.handle(&req) {
+                Reply::Http(r) => r,
+                Reply::Events => Response::empty(299),
+            }
+        }
+        pub fn ok(&self, method: &str, path: &str, body: &str) -> Response {
+            self.send(method, path, Some(&self.token.clone()), body)
+        }
+    }
+
+    fn wait_for(cond: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if cond() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("condition not met in time");
+    }
+
+    #[test]
+    fn needs_a_token() {
+        let r = rig();
+        assert_eq!(r.send("GET", "/v1/state", None, "").status, 401);
+        assert_eq!(
+            r.send("GET", "/v1/state", Some(&"00".repeat(32)), "")
+                .status,
+            401
+        );
+        assert_eq!(r.ok("GET", "/v1/state", "").status, 200);
+        assert_eq!(r.ok("GET", "/v1/events", "").status, 299);
+        assert_eq!(r.ok("GET", "/v1/nothing", "").status, 404);
+        assert_eq!(r.ok("GET", "/v1/power", "").status, 405);
+        assert_eq!(r.send("GET", "/", None, "").status, 404);
+    }
+
+    #[test]
+    fn pairing_answers() {
+        let r = rig();
+        let bad = |body: &str| r.send("POST", "/v1/pair", None, body);
+        assert_eq!(bad("{").status, 400);
+        let closed = bad(r#"{"secret":"00","name":"x"}"#);
+        assert_eq!(closed.status, 403);
+        assert!(String::from_utf8_lossy(&closed.body).contains("pairing_closed"));
+        r.agent.on_helper_request("pair.open", &json!({})).unwrap();
+        assert!(
+            String::from_utf8_lossy(&bad(r#"{"secret":"00","name":"x"}"#).body)
+                .contains("pairing_wrong")
+        );
+        r.agent.on_helper_request("pair.close", &json!({})).unwrap();
+        assert!(
+            String::from_utf8_lossy(&bad(r#"{"secret":"00","name":"x"}"#).body)
+                .contains("pairing_closed")
+        );
+    }
+
+    #[test]
+    fn state_shows_what_the_helper_sent() {
+        let r = rig();
+        let s: State = serde_json::from_slice(&r.ok("GET", "/v1/state", "").body).unwrap();
+        assert!(!s.pc.signed_in);
+        assert_eq!(s.sound, None);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h));
+        let fixture: State =
+            serde_json::from_str(include_str!("../../protocol/fixtures/state.json")).unwrap();
+        let v0 = r.agent.version();
+        r.agent.on_helper_event("sound", json!(fixture.sound));
+        r.agent.on_helper_event("media", json!(fixture.media));
+        assert_eq!(r.agent.wait_change(v0, Duration::ZERO), Some(v0 + 2));
+        let s = r.agent.state();
+        assert!(s.pc.signed_in);
+        assert_eq!(s.sound, fixture.sound);
+        assert_eq!(s.media, fixture.media);
+        r.agent.set_helper(None);
+        let s = r.agent.state();
+        assert_eq!((s.pc.signed_in, s.sound, s.media), (false, None, None));
+    }
+
+    #[test]
+    fn helper_controls_need_someone_signed_in() {
+        let r = rig();
+        let resp = r.ok("PUT", "/v1/sound/volume", r#"{"volume":30}"#);
+        assert_eq!(resp.status, 503);
+        let body: Value = serde_json::from_slice(&resp.body).unwrap();
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../protocol/fixtures/error.json")).unwrap();
+        assert_eq!(body, fixture);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        assert_eq!(
+            r.ok("PUT", "/v1/sound/volume", r#"{"volume":30}"#).status,
+            204
+        );
+        assert_eq!(
+            r.ok("PUT", "/v1/sound/volume", r#"{"volume":101}"#).status,
+            400
+        );
+        assert_eq!(
+            r.ok("PUT", "/v1/sound/mute", r#"{"muted":true}"#).status,
+            204
+        );
+        assert_eq!(r.ok("PUT", "/v1/sound/output", r#"{"id":"x"}"#).status, 204);
+        assert_eq!(
+            r.ok("PUT", "/v1/sound/output", r#"{"id":"missing"}"#)
+                .status,
+            500
+        );
+        assert_eq!(
+            r.ok(
+                "POST",
+                "/v1/media",
+                include_str!("../../protocol/fixtures/media-request.json")
+            )
+            .status,
+            204
+        );
+        assert_eq!(
+            r.ok("POST", "/v1/media", r#"{"action":"next"}"#).status,
+            204
+        );
+        assert_eq!(
+            r.ok("POST", "/v1/media", r#"{"action":"stop"}"#).status,
+            400
+        );
+        assert_eq!(
+            r.ok("POST", "/v1/power", r#"{"action":"lock"}"#).status,
+            204
+        );
+        let calls = h.calls.lock().unwrap();
+        let ops: Vec<&str> = calls.iter().map(|(o, _)| o.as_str()).collect();
+        assert_eq!(
+            ops,
+            [
+                "sound.volume",
+                "sound.mute",
+                "sound.output",
+                "sound.output",
+                "media.command",
+                "media.command",
+                "lock"
+            ]
+        );
+        assert_eq!(calls[0].1, json!({"volume": 30}));
+        assert_eq!(
+            calls[4].1,
+            json!({"action": "playpause", "session": "Spotify.exe"})
+        );
+        assert_eq!(calls[5].1, json!({"action": "next", "session": null}));
+    }
+
+    #[test]
+    fn artwork() {
+        let r = rig();
+        assert_eq!(
+            r.ok("GET", "/v1/media/art?session=Spotify.exe", "").status,
+            503
+        );
+        r.agent.set_helper(Some(Arc::new(FakeHelper::default())));
+        let a = r.ok("GET", "/v1/media/art?session=Spotify.exe", "");
+        assert_eq!(
+            (a.status, a.content_type, a.body.as_slice()),
+            (200, "image/png", &b"\x89PNG"[..])
+        );
+        assert_eq!(r.ok("GET", "/v1/media/art?session=chrome", "").status, 404);
+        assert_eq!(r.ok("GET", "/v1/media/art", "").status, 400);
+    }
+
+    #[test]
+    fn power_actions_run_after_the_answer() {
+        let r = rig();
+        for a in ["sleep", "restart", "shutdown"] {
+            assert_eq!(
+                r.ok("POST", "/v1/power", &format!(r#"{{"action":"{a}"}}"#))
+                    .status,
+                204
+            );
+        }
+        wait_for(|| r.powered.lock().unwrap().len() == 3);
+        let mut got = r.powered.lock().unwrap().clone();
+        got.sort_by_key(|a| *a as u8);
+        assert_eq!(
+            got,
+            [
+                TimerAction::Sleep,
+                TimerAction::Shutdown,
+                TimerAction::Restart
+            ]
+        );
+        assert_eq!(
+            r.ok("POST", "/v1/power", r#"{"action":"hibernate"}"#)
+                .status,
+            400
+        );
+    }
+
+    #[test]
+    fn timer_api() {
+        let r = rig();
+        let now = r.now.load(Ordering::SeqCst);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        assert_eq!(
+            r.ok(
+                "PUT",
+                "/v1/timer",
+                &format!(r#"{{"action":"sleep","dueUnix":{}}}"#, now - 1)
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            r.ok(
+                "PUT",
+                "/v1/timer",
+                &format!(r#"{{"action":"sleep","dueUnix":{}}}"#, now + 600)
+            )
+            .status,
+            204
+        );
+        assert_eq!(
+            r.agent.state().timer,
+            Some(Timer {
+                action: TimerAction::Sleep,
+                due_unix: now + 600
+            })
+        );
+        assert_eq!(
+            r.ok("POST", "/v1/timer/extend", r#"{"minutes":15}"#).status,
+            204
+        );
+        assert_eq!(r.agent.state().timer.unwrap().due_unix, now + 1500);
+        assert_eq!(r.ok("DELETE", "/v1/timer", "").status, 204);
+        assert_eq!(r.agent.state().timer, None);
+        assert_eq!(
+            r.ok("POST", "/v1/timer/extend", r#"{"minutes":15}"#).status,
+            409
+        );
+        assert!(
+            h.notes
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(op, _)| op == "timer.clear")
+        );
+    }
+
+    #[test]
+    fn timer_thread_warns_and_fires() {
+        let r = rig();
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let now = r.now.load(Ordering::SeqCst);
+        let agent = r.agent.clone();
+        let t = std::thread::spawn(move || agent.run_timers());
+        r.ok(
+            "PUT",
+            "/v1/timer",
+            &format!(r#"{{"action":"shutdown","dueUnix":{}}}"#, now + 30),
+        );
+        wait_for(|| {
+            h.notes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(op, _)| op == "timer.warn")
+        });
+        r.now.store(now + 30, Ordering::SeqCst);
+        r.agent.timer_cv.notify_all();
+        wait_for(|| r.powered.lock().unwrap().as_slice() == [TimerAction::Shutdown]);
+        assert_eq!(r.agent.state().timer, None);
+        r.agent.stop();
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn helper_cancels_and_extends_from_the_pc_window() {
+        let r = rig();
+        let now = r.now.load(Ordering::SeqCst);
+        r.ok(
+            "PUT",
+            "/v1/timer",
+            &format!(r#"{{"action":"restart","dueUnix":{}}}"#, now + 30),
+        );
+        r.agent
+            .on_helper_request("timer.extend", &json!({}))
+            .unwrap();
+        assert_eq!(r.agent.state().timer.unwrap().due_unix, now + 30 + 900);
+        r.agent
+            .on_helper_request("timer.cancel", &json!({}))
+            .unwrap();
+        assert_eq!(r.agent.state().timer, None);
+        assert!(
+            r.agent
+                .on_helper_request("timer.extend", &json!({}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn phones_are_listed_and_removed() {
+        let r = rig();
+        let list = r.agent.on_helper_request("phones", &json!({})).unwrap();
+        let id = list[0]["id"].as_str().unwrap().to_string();
+        assert_eq!(list[0]["name"], "Pixel");
+        r.agent
+            .on_helper_request("phones.remove", &json!({"id": id}))
+            .unwrap();
+        assert_eq!(r.ok("GET", "/v1/state", "").status, 401);
+        assert!(
+            r.agent
+                .on_helper_request("phones.remove", &json!({"id": id}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn phone_unpairs_itself() {
+        let r = rig();
+        assert_eq!(r.ok("DELETE", "/v1/pair", "").status, 204);
+        assert_eq!(r.ok("GET", "/v1/state", "").status, 401);
+    }
+
+    #[test]
+    fn phones_and_timer_survive_a_restart() {
+        let dir = std::env::temp_dir().join(format!("pc-agent-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = rig_in(Some(dir.clone()));
+        let now = r.now.load(Ordering::SeqCst);
+        r.ok(
+            "PUT",
+            "/v1/timer",
+            &format!(r#"{{"action":"sleep","dueUnix":{}}}"#, now + 600),
+        );
+        let again = Agent::new(
+            Box::new(FakeSystem {
+                now: r.now.clone(),
+                powered: r.powered.clone(),
+            }),
+            Some(dir.clone()),
+            "ab".repeat(32),
+        );
+        let req = Request {
+            method: "GET".into(),
+            path: "/v1/state".into(),
+            query: String::new(),
+            headers: vec![("Authorization".into(), format!("Bearer {}", r.token))],
+            body: vec![],
+        };
+        let Reply::Http(resp) = again.handle(&req) else {
+            panic!()
+        };
+        assert_eq!(resp.status, 200);
+        assert_eq!(again.state().timer.unwrap().due_unix, now + 600);
+        let phones = std::fs::read_to_string(dir.join("phones.json")).unwrap();
+        assert!(!phones.contains(&r.token));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

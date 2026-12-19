@@ -1,0 +1,785 @@
+{
+  "settings-root": {
+    "pts_s": 0.062433,
+    "features": {
+      "search": {
+        "bounds_px": [
+          51,
+          227,
+          1293,
+          437
+        ],
+        "size_dp": [
+          414.0,
+          70.0
+        ],
+        "scan_seed_px": [
+          920,
+          320
+        ],
+        "approximate_rgb": [
+          0,
+          0,
+          2
+        ],
+        "clipped": [],
+        "edge_spread_px": 1,
+        "top_left_radius_dp": null
+      },
+      "account": {
+        "bounds_px": [
+          48,
+          482,
+          1296,
+          704
+        ],
+        "size_dp": [
+          416.0,
+          74.0
+        ],
+        "scan_seed_px": [
+          1030,
+          616
+        ],
+        "approximate_rgb": [
+          39,
+          43,
+          51
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 21.5
+      },
+      "first grouped row": {
+        "bounds_px": [
+          48,
+          752,
+          1296,
+          974
+        ],
+        "size_dp": [
+          416.0,
+          74.0
+        ],
+        "scan_seed_px": [
+          1048,
+          850
+        ],
+        "approximate_rgb": [
+          39,
+          43,
+          49
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 21.25
+      }
+    }
+  },
+  "settings-group": {
+    "pts_s": 1.183922,
+    "features": {
+      "first row": {
+        "bounds_px": [
+          48,
+          368,
+          1296,
+          584
+        ],
+        "size_dp": [
+          416.0,
+          72.0
+        ],
+        "scan_seed_px": [
+          1048,
+          475
+        ],
+        "approximate_rgb": [
+          39,
+          43,
+          51
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 20.75
+      },
+      "middle row": {
+        "bounds_px": [
+          48,
+          590,
+          1296,
+          806
+        ],
+        "size_dp": [
+          416.0,
+          72.0
+        ],
+        "scan_seed_px": [
+          1048,
+          695
+        ],
+        "approximate_rgb": [
+          39,
+          43,
+          51
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 4.58
+      },
+      "last row": {
+        "bounds_px": [
+          48,
+          2144,
+          1296,
+          2360
+        ],
+        "size_dp": [
+          416.0,
+          72.0
+        ],
+        "scan_seed_px": [
+          1048,
+          2250
+        ],
+        "approximate_rgb": [
+          39,
+          43,
+          51
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 4.58
+      }
+    },
+    "corner": {
+      "anchor_px": [
+        48,
+        368
+      ],
+      "background_px": [
+        20,
+        405
+      ],
+      "fill_px": [
+        180,
+        390
+      ],
+      "thresholds": [
+        {
+          "fraction": 0.4,
+          "radius_dp": 19.883,
+          "rms_px": 0.256
+        },
+        {
+          "fraction": 0.5,
+          "radius_dp": 20.033,
+          "rms_px": 0.228
+        },
+        {
+          "fraction": 0.6,
+          "radius_dp": 20.133,
+          "rms_px": 0.231
+        }
+      ]
+    }
+  },
+  "settings-switches": {
+    "pts_s": 6.771133,
+    "features": {
+      "upper row": {
+        "bounds_px": [
+          48,
+          1322,
+          1296,
+          1591
+        ],
+        "size_dp": [
+          416.0,
+          89.67
+        ],
+        "scan_seed_px": [
+          1048,
+          1420
+        ],
+        "approximate_rgb": [
+          39,
+          43,
+          51
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 20.67
+      },
+      "lower row": {
+        "bounds_px": [
+          48,
+          1597,
+          1296,
+          1866
+        ],
+        "size_dp": [
+          416.0,
+          89.67
+        ],
+        "scan_seed_px": [
+          1048,
+          1710
+        ],
+        "approximate_rgb": [
+          39,
+          43,
+          51
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 4.58
+      }
+    },
+    "corner": {
+      "anchor_px": [
+        48,
+        1322
+      ],
+      "background_px": [
+        20,
+        1380
+      ],
+      "fill_px": [
+        160,
+        1360
+      ],
+      "thresholds": [
+        {
+          "fraction": 0.4,
+          "radius_dp": 19.817,
+          "rms_px": 0.246
+        },
+        {
+          "fraction": 0.5,
+          "radius_dp": 20.05,
+          "rms_px": 0.202
+        },
+        {
+          "fraction": 0.6,
+          "radius_dp": 20.067,
+          "rms_px": 0.209
+        }
+      ]
+    }
+  },
+  "settings-display": {
+    "pts_s": 11.002433,
+    "features": {
+      "first row": {
+        "bounds_px": [
+          48,
+          532,
+          1296,
+          748
+        ],
+        "size_dp": [
+          416.0,
+          72.0
+        ],
+        "scan_seed_px": [
+          1048,
+          630
+        ],
+        "approximate_rgb": [
+          39,
+          43,
+          51
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 20.75
+      },
+      "middle row": {
+        "bounds_px": [
+          48,
+          754,
+          1296,
+          970
+        ],
+        "size_dp": [
+          416.0,
+          72.0
+        ],
+        "scan_seed_px": [
+          1048,
+          845
+        ],
+        "approximate_rgb": [
+          39,
+          43,
+          51
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 4.58
+      }
+    },
+    "corner": {
+      "anchor_px": [
+        48,
+        532
+      ],
+      "background_px": [
+        20,
+        589
+      ],
+      "fill_px": [
+        180,
+        558
+      ],
+      "thresholds": [
+        {
+          "fraction": 0.4,
+          "radius_dp": 19.917,
+          "rms_px": 0.25
+        },
+        {
+          "fraction": 0.5,
+          "radius_dp": 20.033,
+          "rms_px": 0.215
+        },
+        {
+          "fraction": 0.6,
+          "radius_dp": 20.117,
+          "rms_px": 0.227
+        }
+      ]
+    }
+  },
+  "settings-dialog": {
+    "pts_s": 5.189033,
+    "features": {
+      "dialog": {
+        "bounds_px": [
+          82,
+          945,
+          1262,
+          2174
+        ],
+        "size_dp": [
+          393.33,
+          409.67
+        ],
+        "scan_seed_px": [
+          1080,
+          1400
+        ],
+        "approximate_rgb": [
+          27,
+          31,
+          37
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 28.67
+      }
+    }
+  },
+  "clock-alarms": {
+    "pts_s": 0.0,
+    "features": {
+      "alarm card": {
+        "bounds_px": [
+          48,
+          548,
+          1296,
+          1012
+        ],
+        "size_dp": [
+          416.0,
+          154.67
+        ],
+        "scan_seed_px": [
+          900,
+          650
+        ],
+        "approximate_rgb": [
+          19,
+          23,
+          27
+        ],
+        "clipped": [],
+        "edge_spread_px": 1,
+        "top_left_radius_dp": 24.67
+      },
+      "floating action": {
+        "bounds_px": [
+          1057,
+          2440,
+          1296,
+          2680
+        ],
+        "size_dp": [
+          79.67,
+          80.0
+        ],
+        "scan_seed_px": [
+          1135,
+          2547
+        ],
+        "approximate_rgb": [
+          210,
+          200,
+          251
+        ],
+        "clipped": [],
+        "edge_spread_px": 2,
+        "top_left_radius_dp": null
+      }
+    }
+  },
+  "clock-expanded-editor": {
+    "pts_s": 2.794089,
+    "features": {
+      "editor": {
+        "bounds_px": [
+          0,
+          1058,
+          1344,
+          2992
+        ],
+        "size_dp": [
+          448.0,
+          644.67
+        ],
+        "scan_seed_px": [
+          935,
+          1170
+        ],
+        "approximate_rgb": [
+          15,
+          19,
+          23
+        ],
+        "clipped": [
+          "left",
+          "right",
+          "bottom"
+        ],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": null
+      }
+    }
+  },
+  "clock-world": {
+    "pts_s": 15.877378,
+    "features": {
+      "selected pill": {
+        "bounds_px": [
+          320,
+          2746,
+          486,
+          2842
+        ],
+        "size_dp": [
+          55.33,
+          32.0
+        ],
+        "scan_seed_px": [
+          349,
+          2790
+        ],
+        "approximate_rgb": [
+          47,
+          59,
+          74
+        ],
+        "clipped": [],
+        "edge_spread_px": 1,
+        "top_left_radius_dp": 16.42
+      }
+    }
+  },
+  "clock-timers": {
+    "pts_s": 13.337178,
+    "features": {
+      "timer card": {
+        "bounds_px": [
+          48,
+          404,
+          1296,
+          2009
+        ],
+        "size_dp": [
+          416.0,
+          535.0
+        ],
+        "scan_seed_px": [
+          1048,
+          650
+        ],
+        "approximate_rgb": [
+          23,
+          27,
+          33
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 28.58
+      },
+      "selected pill": {
+        "bounds_px": [
+          588,
+          2746,
+          756,
+          2842
+        ],
+        "size_dp": [
+          56.0,
+          32.0
+        ],
+        "scan_seed_px": [
+          620,
+          2790
+        ],
+        "approximate_rgb": [
+          47,
+          59,
+          74
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 16.83
+      }
+    },
+    "corner": {
+      "anchor_px": [
+        48,
+        404
+      ],
+      "background_px": [
+        22,
+        460
+      ],
+      "fill_px": [
+        180,
+        432
+      ],
+      "thresholds": [
+        {
+          "fraction": 0.4,
+          "radius_dp": 27.883,
+          "rms_px": 0.231
+        },
+        {
+          "fraction": 0.5,
+          "radius_dp": 28.033,
+          "rms_px": 0.228
+        },
+        {
+          "fraction": 0.6,
+          "radius_dp": 28.083,
+          "rms_px": 0.223
+        }
+      ]
+    }
+  },
+  "clock-stopwatch": {
+    "pts_s": 8.712978,
+    "features": {
+      "start button": {
+        "bounds_px": [
+          48,
+          1556,
+          1296,
+          1940
+        ],
+        "size_dp": [
+          416.0,
+          128.0
+        ],
+        "scan_seed_px": [
+          1048,
+          1740
+        ],
+        "approximate_rgb": [
+          210,
+          200,
+          251
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": null
+      },
+      "selected pill": {
+        "bounds_px": [
+          858,
+          2746,
+          1024,
+          2842
+        ],
+        "size_dp": [
+          55.33,
+          32.0
+        ],
+        "scan_seed_px": [
+          885,
+          2790
+        ],
+        "approximate_rgb": [
+          55,
+          67,
+          82
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 16.17
+      }
+    }
+  },
+  "clock-bedtime": {
+    "pts_s": 9.529189,
+    "features": {
+      "schedule card": {
+        "bounds_px": [
+          48,
+          416,
+          1296,
+          1091
+        ],
+        "size_dp": [
+          416.0,
+          225.0
+        ],
+        "scan_seed_px": [
+          1155,
+          930
+        ],
+        "approximate_rgb": [
+          19,
+          23,
+          29
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 28.58
+      }
+    }
+  },
+  "clock-time-picker": {
+    "pts_s": 0.903844,
+    "features": {
+      "dialog": {
+        "bounds_px": [
+          216,
+          810,
+          1128,
+          2310
+        ],
+        "size_dp": [
+          304.0,
+          500.0
+        ],
+        "scan_seed_px": [
+          800,
+          2135
+        ],
+        "approximate_rgb": [
+          27,
+          31,
+          37
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": null
+      }
+    },
+    "corner": {
+      "anchor_px": [
+        216,
+        810
+      ],
+      "background_px": [
+        190,
+        880
+      ],
+      "fill_px": [
+        365,
+        855
+      ],
+      "thresholds": [
+        {
+          "fraction": 0.4,
+          "radius_dp": 27.5,
+          "rms_px": 1.015
+        },
+        {
+          "fraction": 0.5,
+          "radius_dp": 27.617,
+          "rms_px": 1.069
+        },
+        {
+          "fraction": 0.6,
+          "radius_dp": 27.633,
+          "rms_px": 1.064
+        }
+      ]
+    }
+  },
+  "clock-fab": {
+    "pts_s": 2.773656,
+    "features": {
+      "floating action": {
+        "bounds_px": [
+          1056,
+          2440,
+          1296,
+          2680
+        ],
+        "size_dp": [
+          80.0,
+          80.0
+        ],
+        "scan_seed_px": [
+          1135,
+          2547
+        ],
+        "approximate_rgb": [
+          210,
+          200,
+          251
+        ],
+        "clipped": [],
+        "edge_spread_px": 0,
+        "top_left_radius_dp": 25.25
+      }
+    },
+    "corner": {
+      "anchor_px": [
+        1056,
+        2440
+      ],
+      "background_px": [
+        1025,
+        2520
+      ],
+      "fill_px": [
+        1170,
+        2480
+      ],
+      "thresholds": [
+        {
+          "fraction": 0.4,
+          "radius_dp": 23.95,
+          "rms_px": 0.217
+        },
+        {
+          "fraction": 0.5,
+          "radius_dp": 24.0,
+          "rms_px": 0.208
+        },
+        {
+          "fraction": 0.6,
+          "radius_dp": 24.1,
+          "rms_px": 0.217
+        }
+      ]
+    }
+  }
+}

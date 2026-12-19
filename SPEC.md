@@ -1,0 +1,158 @@
+# PC: what to build
+
+The owner's remote for their Windows PC: a fast multitool on the phone that wakes the PC, puts it to sleep or turns
+it off now or later, and controls its sound and media, at home and, through Tailscale, away from home. No cloud, no
+account.
+
+Two parts, one repository (DKurocl/pc):
+
+| Part | Device | What it is |
+|---|---|---|
+| **PC** | Pixel 10 Pro XL, newest Android | The remote. Pairs with one PC by QR. Released through Obtainium. |
+| **PC Agent** | Windows 11 x64 (the owner's PC) | A Windows service and a tray helper, in Rust. Built and installed by hand. |
+
+Library (DKurocl/library) is a separate app; nothing of it is here, and nothing of this goes there.
+
+App UI is English. The phone app follows `docs/FAMILY-STYLE.md` and is built from the `:family` kit.
+
+The owner's PC as found on 2026-12-19: Ryzen 7 7800X3D, RTX 3070 Ti, one Samsung Odyssey G5 (2560x1440, 165 Hz),
+sound outputs Odyssey G5 (NVIDIA HDMI/DP), Razer Barracuda X (2.4 GHz headset) and Realtek USB digital output,
+wired Intel I226-V Ethernet (192.168.31.0/24), sleep S3 available, no hibernation, no Tailscale yet. The I226-V has
+Wake on Magic Packet off.
+
+## 1. What the phone controls
+
+Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release; 1.5 follows it.
+
+### 1.1 Power
+
+- **Wake** (Wake-on-LAN): when the PC does not answer, the main action is Wake. The phone sends the magic packet
+  (6 x 0xFF, then the MAC 16 times, UDP port 9) to the home network's broadcast address and to the PC's last
+  address, then waits for the agent to answer (up to 60 s, with progress) and says when the PC is up.
+  Works from sleep and from shut down, at home only: away from home the PC is not on the tailnet while it sleeps,
+  so Wake is shown as "Only at home".
+- **Sleep, Restart, Shut down, Lock.** Restart and Shut down ask once ("Shut down the PC?"), Sleep and Lock do not.
+  Lock needs someone signed in on the PC; the others work at the Windows sign-in screen too.
+- What the PC needs for Wake, set by the agent's installer and checked by the agent: Wake on Magic Packet on, Wake
+  On Magic Packet From S5 on, the adapter allowed to wake the PC. What the owner sets once in the BIOS: Wake on LAN
+  (Power On By PCI-E) on and ErP off. The phone shows "Wake is not set up on the PC" with what is missing when the
+  agent reports it.
+
+### 1.2 Timers
+
+- One timer at a time: **Sleep, Shut down or Restart**, in N minutes (15, 30, 60, 90 as chips, or any number) or at
+  a time of day (the kit's time picker).
+- The timer lives in the agent's service: it survives the phone leaving, the phone app closing and the tray helper
+  restarting; it is kept on disk, so a timer whose time passed while the PC was off or asleep is dropped, not
+  run late.
+- The phone shows the action and the time left, with Cancel and +15 min. The PC shows a small window 60 s before
+  the action, with Cancel and +15 min, so someone at the PC can stop it.
+
+### 1.3 Sound
+
+- **Output**: the list of the PC's playback devices (by their Windows names), the default one marked; choosing one
+  makes it the default for everything (console, multimedia and communications roles).
+- **Volume** of the default output as a slider, and **Mute** as a switch. Changes on the PC (keyboard, headset
+  wheel, another app) show on the phone while it is open.
+
+### 1.4 Media
+
+- What plays now on the PC, from Windows' media sessions (the same list as the volume flyout): title, artist, app,
+  and the artwork; Play/Pause, Previous, Next. When several apps have sessions, the current one is shown and the
+  others can be chosen.
+- Nothing playing: the card says "Nothing playing".
+
+### 1.5 Display (after the first release)
+
+- **Screen off** (the monitor goes to standby; the PC keeps running) and **Screen on**.
+- **HDR** on or off, and the **refresh rate** chosen from the modes the monitor offers at its current resolution.
+- **Night light** on or off. Windows has no public interface for it; the agent writes the same setting the Settings
+  app writes. If a Windows update changes that format, the agent says so and the switch is hidden, rather than
+  writing something wrong.
+
+### Later, at the owner's word
+
+Candidates for the multitool, not built until the owner picks them: launching apps and games, per-app volume,
+the PC's load and temperatures, sending the clipboard or a file both ways, a screenshot of the PC on the phone,
+mouse and keyboard from the phone, listing and ending processes.
+
+## 2. The phone app
+
+- **Pair** (first start, and from Settings): Scan the QR code shown by the PC (camera, as Library scans its QR),
+  then "Pair with <PC name>?". One PC is paired at a time.
+- **Home**, one scrolling page: the PC's name and state ("Online at home", "Online through Tailscale", "Asleep or
+  off", "Checking"), Wake when it is not up; then groups for Power, Timer, Sound and Media as in section 1.
+  When the PC is not up, the groups it cannot serve are not shown (no stale values shown as current).
+- **Timer**: action, then in N minutes or at a time, then Start.
+- **Sound output**: a choice page of the outputs.
+- **Settings**: the paired PC (name, home address, Tailscale address, MAC), the agent's version, Unpair, licences.
+- **Quick Settings tile "PC"**: shows Online or Asleep or off; when the PC is not up, a tap sends Wake; when it is
+  up, a tap opens the app.
+- State refreshes while the app is open (a live stream from the agent, section 3); nothing runs in the background
+  and there is no foreground service. The tile asks only when it is visible.
+- Haptics, motion, light and dark, 200 % font: as FAMILY-STYLE says. Every screen and state (not paired, checking,
+  asleep, online, timer running, nothing playing, several media sessions, Wake not set up) is in `GalleryTest`.
+
+## 3. Pairing and connection
+
+- **QR**: the tray helper's Pair a phone window shows a QR code holding: format version, PC name, home address and
+  port, Tailscale address (when the PC is on a tailnet), the Ethernet MAC and the home network's broadcast address
+  (for Wake), the certificate's SHA-256 fingerprint, and a one-time pairing secret (128 bits, valid 5 minutes, one
+  use). The window shows the same as text for checking, and a countdown.
+- **Pairing**: the phone connects, checks the certificate against the fingerprint, sends the secret and its own
+  name; the agent returns a device token (256 random bits). The phone keeps the token encrypted with an Android
+  Keystore key, excluded from backup and device transfer; the agent keeps only its SHA-256. Wrong secrets are
+  limited to 5 a minute.
+- **Finding the PC**: at home, DNS-SD on the local network (`_pcagent._tcp`, registered with Windows' own DNS-SD
+  service) gives the current address, so a changed DHCP address does not break anything; the last address is
+  tried first. Away from home, the Tailscale address from pairing. The phone needs the Tailscale app connected;
+  PC does not talk to Tailscale itself.
+- **Transport**: HTTPS (TLS 1.3 only) with the agent's self-signed certificate pinned by fingerprint; every request
+  carries the device token. A small JSON API, versioned (`/v1/...`); a server-sent events stream (`/v1/events`)
+  pushes state changes (power, timer, volume, outputs, media) while the phone app is open.
+- **Unpairing**: from the phone (the agent forgets the token) or from the PC's Paired phones list. A phone whose
+  token is refused shows "Not paired any more" and offers Pair.
+- The agent listens on one TCP port (47600), allowed by its firewall rule only from the local subnet and the
+  tailnet range (100.64.0.0/10).
+
+## 4. The agent on Windows
+
+- **PC Agent service** (`pc-agent.exe`, runs as LocalSystem, starts with Windows, so it answers at the sign-in
+  screen and right after Wake): the HTTPS server, pairing and tokens, DNS-SD, timers, Sleep, Restart, Shut down,
+  the Wake readiness check, and starting the tray helper.
+- **Tray helper** (the same exe in its helper mode, started by the service in the signed-in user's session, and
+  started again if it stops): sound, media, Lock, display (1.5), the tray icon with Pair a phone, Paired phones and
+  Cancel timer, and the timer's 60 s window. It talks to the service over a named pipe that only SYSTEM and the
+  signed-in user can open. When nobody is signed in, the phone shows sound and media as "Sign in on the PC".
+- **Install by hand**: `pc-agent.exe install` (run once as administrator) copies itself to
+  `C:\Program Files\PC Agent`, registers and starts the service, adds the firewall rule, and turns on the
+  adapter's wake settings; `pc-agent.exe uninstall` removes the service, the rule, the program and its data, and
+  leaves the adapter's wake settings on (they are Windows' own and harmless). Data (certificate, key, token hashes,
+  timer) lives in `C:\ProgramData\PC Agent`, readable only by SYSTEM and Administrators; the private key is also
+  sealed with DPAPI (machine scope).
+- **Written for speed and long life**: own code over libraries where that is small (the HTTP/1.1 server, the
+  pipe protocol, the QR window, Wake), Windows' own APIs through Microsoft's `windows` crate, and a few
+  slow-moving, widely used crates for what must not be hand-made (TLS: `rustls`; the certificate: `rcgen`; JSON:
+  `serde_json`; QR encoding: `qrcodegen`). No async runtime: one thread per connection is enough for one phone.
+  Idle: no timers that wake the CPU, no polling of Windows (sound and media changes come as Windows events).
+- **Upkeep**: nothing depends on a web service or an API that changes often. Expected work: none between Windows
+  feature updates; the night light format (1.5) is the one part Windows may break.
+
+## 5. Privacy and safety
+
+- Nothing leaves the home network and the owner's tailnet. No analytics, no backend, no account, no logs of what
+  plays.
+- Only paired phones can do anything; pairing needs the QR from the PC's own screen.
+- Restart and Shut down ask on the phone; every timer can be stopped at the PC.
+
+## 6. Delivery
+
+- PC (phone): signed with the owner key by CI and released as `pc-v<versionCode>` for Obtainium (the pixel-apk
+  skill's flow).
+- PC Agent: not released. CI builds and tests it on `windows-latest`; it is built and installed on the owner's PC
+  by hand.
+- CI on GitHub Actions builds and tests both parts on every push to main and publishes phone releases.
+
+## 7. Not in this spec
+
+Library, controlling several PCs, waking the PC away from home, a relay or cloud, remote desktop, game tools.

@@ -1,0 +1,24 @@
+# App decisions
+
+Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows (SPEC.md section 2) and Android has no QR decoder. The camera is the platform's Camera2; zxing decodes its frames, and R8 keeps only the QR reader.
+
+- 2026-12-19: one root page. Not paired: Pair (scan). Paired: Home, one scrolling page with the PC's state, Wake when
+  it is not up, then Power, Timer, Sound and Media; Timer, Output, Settings and Licences open under it through
+  PageHost. No bottom bar: there is one destination.
+- Restart and Shut down ask once and say that open apps close without saving: the agent forces them (SPEC.md 1.1),
+  since nobody is at the PC to answer an app's "Save changes?".
+- The phone finds the PC in this order: the address that answered last, the home address from the pairing (both
+  only when one of the phone's networks, also the one under a VPN, holds the home address), DNS-SD
+  (`_pcagent._tcp`, TXT `fp` matching the paired fingerprint), then the Tailscale address. While the app is open
+  and the PC is asleep it looks again every 5 s; nothing runs once the app leaves the screen.
+- The certificate is pinned by the SHA-256 of its DER bytes; the host name check also compares that pin, because
+  the agent is reached by address and its self-signed certificate names none.
+- The token is sealed with an AES-GCM key in the Android Keystore; preferences are excluded from cloud backup and
+  device transfer (data_extraction_rules.xml, allowBackup false).
+- Volume: while the slider moves, only the newest value is sent, one request at a time; the PC's own changes move
+  the slider when the finger is off it.
+- Kit additions: `SliderRow` (a number changed in place, in a group's row shape, for a live control such as a
+  remote's volume) and `MediaTransport` (Previous and Next plain, a big tonal Play or Pause), in `:family`
+  (`Transport.kt`), the skill's family kit and FAMILY-STYLE. They go upstream to `DKurocl/pixel-apk` only with the
+  owner's word.
+- The Quick Settings tile uses the launcher's own mark, cropped to its bounds (`ic_tile.xml`).

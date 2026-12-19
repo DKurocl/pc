@@ -1,0 +1,8 @@
+{
+  "pc": { "name": "DESKTOP 7800X3D", "version": "1.0.0", "signedIn": false },
+  "wake": { "ready": true, "missing": [], "mac": "60cf8476588f", "broadcast": "192.168.31.255" },
+  "addresses": { "home": "192.168.31.166", "tailscale": "100.101.102.103", "port": 47600 },
+  "timer": null,
+  "sound": null,
+  "media": null
+}

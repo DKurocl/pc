@@ -1,0 +1,185 @@
+{
+  "source": "png",
+  "scrims": {
+    "dns": {
+      "rest": [
+        237,
+        237,
+        246
+      ],
+      "pressed": [
+        95,
+        95,
+        98
+      ],
+      "assumed_layer": [
+        0,
+        0,
+        0
+      ],
+      "computed_alpha": 0.6,
+      "max_channel_residual": 0.0
+    },
+    "picker": {
+      "rest": [
+        13,
+        14,
+        18
+      ],
+      "pressed": [
+        5,
+        6,
+        7
+      ],
+      "assumed_layer": [
+        0,
+        0,
+        0
+      ],
+      "computed_alpha": 0.6009,
+      "max_channel_residual": 0.0
+    },
+    "sheet-page": {
+      "rest": [
+        13,
+        14,
+        18
+      ],
+      "pressed": [
+        9,
+        10,
+        12
+      ],
+      "assumed_layer": [
+        0,
+        0,
+        0
+      ],
+      "computed_alpha": 0.3135,
+      "max_channel_residual": 0.0
+    },
+    "sheet-card": {
+      "rest": [
+        21,
+        23,
+        29
+      ],
+      "pressed": [
+        14,
+        16,
+        20
+      ],
+      "assumed_layer": [
+        0,
+        0,
+        0
+      ],
+      "computed_alpha": 0.3142,
+      "max_channel_residual": 0.0
+    }
+  },
+  "inferred_press_models": {
+    "settings": {
+      "rest": [
+        250,
+        248,
+        254
+      ],
+      "pressed": [
+        208,
+        207,
+        212
+      ],
+      "assumed_layer": [
+        48,
+        50,
+        59
+      ],
+      "computed_alpha": 0.21,
+      "max_channel_residual": 1.0
+    },
+    "clock-card": {
+      "rest": [
+        21,
+        23,
+        29
+      ],
+      "pressed": [
+        56,
+        57,
+        64
+      ],
+      "assumed_layer": [
+        228,
+        229,
+        240
+      ],
+      "computed_alpha": 0.1667,
+      "max_channel_residual": 1.0
+    },
+    "number": {
+      "rest": [
+        35,
+        37,
+        46
+      ],
+      "pressed": [
+        72,
+        73,
+        81
+      ],
+      "assumed_layer": [
+        228,
+        229,
+        240
+      ],
+      "computed_alpha": 0.1865,
+      "max_channel_residual": 1.0
+    },
+    "operator": {
+      "rest": [
+        53,
+        59,
+        77
+      ],
+      "pressed": [
+        87,
+        92,
+        107
+      ],
+      "assumed_layer": [
+        228,
+        229,
+        240
+      ],
+      "computed_alpha": 0.1911,
+      "max_channel_residual": 1.0
+    },
+    "overflow": {
+      "rest": [
+        13,
+        14,
+        18
+      ],
+      "pressed": [
+        53,
+        59,
+        77
+      ],
+      "assumed_layer": [
+        169,
+        170,
+        181
+      ],
+      "computed_alpha": 0.304,
+      "max_channel_residual": 9.0
+    }
+  },
+  "key_roi": [
+    680,
+    1968,
+    997,
+    2274
+  ],
+  "changed_pixels_08_09": 0
+}
