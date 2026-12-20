@@ -15,6 +15,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.Role
 import java.io.File
 import org.junit.Rule
 import org.junit.Test
@@ -55,15 +59,16 @@ class NavigationTest {
                 Surface(Modifier.fillMaxSize(), color = Surfaces.page) { PcApp(ui, Actions.None, Messages(), now = { 1766180400L }) }
             }
         }
-        compose.onNodeWithText("PC info").performScrollTo()
-        compose.onNodeWithText("Power").assertIsNotDisplayed()
-        compose.onNodeWithText("PC info").performClick()
+        tab("Control")
+        compose.onNodeWithText("Keyboard").performScrollTo()
+        compose.onNodeWithText("Media").assertIsNotDisplayed()
+        compose.onNodeWithText("Keyboard").performClick()
         compose.mainClock.advanceTimeBy(1000)
         goBack()
         compose.mainClock.advanceTimeBy(1000)
         compose.waitForIdle()
-        compose.onNodeWithText("PC info").assertIsDisplayed()
-        compose.onNodeWithText("Power").assertIsNotDisplayed()
+        compose.onNodeWithText("Keyboard").assertIsDisplayed()
+        compose.onNodeWithText("Media").assertIsNotDisplayed()
     }
 
     /** The PC drops off for a moment (the stream reconnecting after the app was away): the page is short, then full again. */
@@ -75,15 +80,16 @@ class NavigationTest {
                 Surface(Modifier.fillMaxSize(), color = Surfaces.page) { PcApp(ui, Actions.None, Messages(), now = { 1766180400L }) }
             }
         }
-        compose.onNodeWithText("PC info").performScrollTo()
+        tab("Control")
+        compose.onNodeWithText("Keyboard").performScrollTo()
         ui = full.copy(link = Link.Checking)
         compose.mainClock.advanceTimeBy(500)
         compose.waitForIdle()
         ui = full
         compose.mainClock.advanceTimeBy(500)
         compose.waitForIdle()
-        compose.onNodeWithText("PC info").assertIsDisplayed()
-        compose.onNodeWithText("Power").assertIsNotDisplayed()
+        compose.onNodeWithText("Keyboard").assertIsDisplayed()
+        compose.onNodeWithText("Media").assertIsNotDisplayed()
     }
 
     /** Scrolling back up by hand stays up: only a page that shrank by itself is put back. */
@@ -94,11 +100,38 @@ class NavigationTest {
                 Surface(Modifier.fillMaxSize(), color = Surfaces.page) { PcApp(ui, Actions.None, Messages(), now = { 1766180400L }) }
             }
         }
-        compose.onNodeWithText("PC info").performScrollTo()
-        compose.onNodeWithText("Power").performScrollTo()
+        tab("Control")
+        compose.onNodeWithText("Keyboard").performScrollTo()
+        compose.onNodeWithText("Media").performScrollTo()
         ui = ui.copy(atHome = false)
         compose.mainClock.advanceTimeBy(500)
         compose.waitForIdle()
+        compose.onNodeWithText("Media").assertIsDisplayed()
+    }
+
+    /** Each tab keeps its own scroll; Back on another tab goes Home first. */
+    @Test fun tabsKeepTheirScrollAndBackGoesHome() {
+        val ui = Ui(paired, Link.Online(Json.state(File("../../protocol/fixtures/state.json").readText()), Via.HOME, "192.168.31.166"), atHome = true)
+        compose.setContent {
+            FamilyTheme(dark = false) {
+                Surface(Modifier.fillMaxSize(), color = Surfaces.page) { PcApp(ui, Actions.None, Messages(), now = { 1766180400L }) }
+            }
+        }
+        tab("Control")
+        compose.onNodeWithText("Keyboard").performScrollTo()
+        tab("Home")
         compose.onNodeWithText("Power").assertIsDisplayed()
+        tab("Control")
+        compose.onNodeWithText("Keyboard").assertIsDisplayed()
+        compose.onNodeWithText("Media").assertIsNotDisplayed()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Power").assertIsDisplayed()
+    }
+
+    private fun tab(label: String) {
+        compose.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick()
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
     }
 }

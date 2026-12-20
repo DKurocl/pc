@@ -76,7 +76,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "relay-address" -> ui.relay?.let { RelayAddressPage(it, actions, back) }
                 "logon-password" -> LogonPasswordPage(ui, actions, back)
                 "licences" -> LicencesPage(back)
-                else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now) { page = it }
+                else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now, top = shown == null) { page = it }
             }
         }
         MessageHost(messages)
@@ -134,32 +134,58 @@ internal fun left(seconds: Long): String {
 }
 
 @Composable
-private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Long, open: (String) -> Unit) {
+private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Long, top: Boolean, open: (String) -> Unit) {
     val paired = ui.paired ?: return
-    val link = ui.link
-    val state = (link as? Link.Online)?.state
-    PageScaffold(state?.name ?: paired.name, null, actions = { HeaderAction(Glyph.SETTINGS, "Settings", { open("settings") }) }) {
-        StatusCard(ui, actions)
-        if (state != null) {
-            if (!state.wake.ready && state.wake.missing.isNotEmpty()) {
-                val warn = Status.warn()
-                HeroCard(container = warn.paper) {
-                    Text("Wake is not set up on the PC", color = warn.ink, style = MaterialTheme.typography.titleMedium)
-                    for (line in state.wake.missing) Text(line, color = warn.ink, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            PowerGroup(state, actions)
-            TimerGroup(state.timer, actions, now, open)
-            SoundGroup(state, actions, open)
-            MediaGroup(state, ui, actions)
-            DisplayGroup(state, actions, open)
-            if (state.signedIn) FamilyGroup("Mouse and keyboard", listOf(
-                { place -> FamilyRow(place, "Touchpad", "Move, click and scroll on the PC", leading = { EntryIcon(Glyph.MOUSE) }) { open("touchpad") } },
-                { place -> FamilyRow(place, "Keyboard", "Type in any language, plus the keys a phone lacks", leading = { EntryIcon(Glyph.KEYBOARD) }) { open("keyboard") } },
+    val state = (ui.link as? Link.Online)?.state
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Each tab keeps its own scroll while the others show, and when a page opened from it comes back.
+    val scrolls = Tab.entries.map { rememberKeptScroll() }
+    androidx.activity.compose.BackHandler(enabled = top && tab != 0) { tab = 0 }
+    run {
+        PageScaffold(if (tab == 0) state?.name ?: paired.name else Tab.entries[tab].label, null,
+            actions = { HeaderAction(Glyph.SETTINGS, "Settings", { open("settings") }) },
+            bottomBar = { FamilyNavBar(Tab.items, tab, { tab = it }) }, scrollState = scrolls[tab]) {
+            val tabShown = Tab.entries[tab]
+            // Away from Home the status shows only when it stops the tab working: the PC is off or nobody is signed in.
+            if (tabShown == Tab.HOME || state == null || (!state.signedIn && tabShown != Tab.SYSTEM)) StatusCard(ui, actions)
+            if (state != null && !state.signedIn && (tabShown == Tab.CONTROL || tabShown == Tab.SCREEN)) FamilyGroup(null, listOf(
+                { place -> FamilyRow(place, "Sign in on the PC", "Sound, media, the display, mouse and keyboard belong to the signed-in user",
+                    leading = { EntryIcon(Glyph.PERSON) }) },
             ))
-            LaunchGroup(state, actions, open)
-            MonitorGroup(state, open)
+            if (state != null) when (tabShown) {
+                Tab.HOME -> {
+                    if (!state.wake.ready && state.wake.missing.isNotEmpty()) {
+                        val warn = Status.warn()
+                        HeroCard(container = warn.paper) {
+                            Text("Wake is not set up on the PC", color = warn.ink, style = MaterialTheme.typography.titleMedium)
+                            for (line in state.wake.missing) Text(line, color = warn.ink, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    PowerGroup(state, actions)
+                    TimerGroup(state.timer, actions, now, open)
+                }
+                Tab.CONTROL -> if (state.signedIn) {
+                    MediaGroup(state, ui, actions)
+                    SoundGroup(state, actions, open)
+                    FamilyGroup("Mouse and keyboard", listOf(
+                        { place -> FamilyRow(place, "Touchpad", "Move, click and scroll on the PC", leading = { EntryIcon(Glyph.MOUSE) }) { open("touchpad") } },
+                        { place -> FamilyRow(place, "Keyboard", "Type in any language, plus the keys a phone lacks", leading = { EntryIcon(Glyph.KEYBOARD) }) { open("keyboard") } },
+                    ))
+                }
+                Tab.SCREEN -> DisplayGroup(state, actions, open)
+                Tab.APPS -> LaunchGroup(state, actions, open)
+                Tab.SYSTEM -> MonitorGroup(state, open)
+            }
         }
+    }
+}
+
+/** The bottom bar's tabs (docs/IDEAS.md navigation): each groups what the phone does with one side of the PC. */
+private enum class Tab(val label: String, val icon: String) {
+    HOME("Home", "home"), CONTROL("Control", "play_circle"), SCREEN("Screen", "tv"), APPS("Apps", "apps"), SYSTEM("System", "computer");
+
+    companion object {
+        val items = entries.map { NavItem(it.label, it.icon) }
     }
 }
 
@@ -288,7 +314,7 @@ private fun SoundGroup(state: PcState, actions: Actions, open: (String) -> Unit)
         { place -> SwitchRow(place, "Mute", null, sound.muted) { actions.mute(it) } },
         { place -> FamilyRow(place, "Output", output?.name ?: "No output", leading = { EntryIcon(Glyph.SPEAKER) },
             enabled = sound.outputs.isNotEmpty()) { open("output") } },
-        { place -> FamilyRow(place, "Apps", appsLine(sound.apps), leading = { EntryIcon(Glyph.EQUALIZER) }) { open("apps") } },
+        { place -> FamilyRow(place, "App volumes", appsLine(sound.apps), leading = { EntryIcon(Glyph.EQUALIZER) }) { open("apps") } },
     ))
 }
 
@@ -524,7 +550,7 @@ private fun InfoPage(ui: Ui, actions: Actions, back: () -> Unit) {
 private fun AppsPage(ui: Ui, actions: Actions, back: () -> Unit) {
     val state = (ui.link as? Link.Online)?.state
     val apps = state?.sound?.apps.orEmpty()
-    PageScaffold("Apps", back) {
+    PageScaffold("App volumes", back) {
         if (apps.isEmpty()) {
             EmptyState(Glyph.EQUALIZER, "No app plays sound", "Apps show up here while they play, as in the PC's volume mixer.")
             return@PageScaffold

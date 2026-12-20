@@ -178,3 +178,14 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   and the lock after it. Unit tests cover the store, the pipe lines, the packed logon and the tile's COM object.
 - Kit: `FamilyTextField` gained `secret` (dots, password keyboard, no suggestions) for the password page; mirrored
   in the skill's kit copy. The canonical skill (DKurocl/pixel-apk) needs the same change.
+
+## The bottom bar (M10a, 2026-12-20)
+
+- M10 is split in three releases, each complete: M10a the bottom bar and tabs; M10b scenes, schedules, pinned
+  actions and search; M10c Quick Settings tiles, widgets and launcher shortcuts.
+- Each tab keeps its scroll through `rememberKeptScroll` held by Home, one per tab, given to `PageScaffold` through
+  a new `scrollState` parameter (kit change, mirrored in the skill's copy; the canonical skill needs it too). A
+  nested `SaveableStateHolder` per tab lost the scroll when a page opened from a tab came back, so it was dropped.
+- Home's Back handler (another tab goes Home) is on only while Home is the page on top, so Back from a page opened
+  from a tab still closes that page.
+- The per-app volume row is now "App volumes", so it is not mistaken for the Apps tab.

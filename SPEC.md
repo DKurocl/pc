@@ -163,8 +163,13 @@ lighting, fans, overlay) belongs to Omni in DKurocl/library, not here.
 
 - **Pair** (first start, and from Settings): Scan the QR code shown by the PC (camera, as Library scans its QR),
   then "Pair with <PC name>?". One PC is paired at a time.
-- **Home**, one scrolling page: the PC's name and state ("Online at home", "Online through Tailscale", "Asleep or
-  off", "Checking"), Wake when it is not up; then groups for Power, Timer, Sound and Media as in section 1.
+- **Bottom bar** (M10a): Home, Control, Screen, Apps, System, each its own scrolling page that keeps its scroll
+  while the others show and when a page opened from it comes back; Back on another tab goes to Home first.
+- **Home**: the PC's name and state ("Online at home", "Online through Tailscale", "Asleep or off", "Checking",
+  "Locked", "At the sign-in screen"), Wake when it is not up, Sign in or Unlock when the tile shows; then Power and
+  Timer. **Control**: Media, Sound (volume, mute, output, app volumes), Touchpad and Keyboard. **Screen**: the
+  display. **Apps**: Launch. **System**: monitoring and PC info. Another tab shows the status card only when it
+  stops that tab working (the PC is not up, or nobody is signed in).
   When the PC is not up, the groups it cannot serve are not shown (no stale values shown as current).
 - **Timer**: action, then in N minutes or at a time, then Start.
 - **Sound output**: a choice page of the outputs.

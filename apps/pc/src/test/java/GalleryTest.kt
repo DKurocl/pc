@@ -12,7 +12,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -97,11 +101,14 @@ class GalleryTest {
         // Online: Wake not set up, a timer running, two media sessions with artwork.
         ui = Ui(paired, Link.Online(online, Via.HOME, "192.168.31.166"), atHome = true, art = mapOf("3f2a9c1d" to art))
         capture("online", variant)
+        tab("Control")
+        capture("control", variant)
         compose.onNodeWithContentDescription("Next").scrolled()
         capture("online-sound-media", variant)
         compose.onNodeWithText("Google Chrome").performClick()
         compose.onNodeWithContentDescription("Next").scrolled()
         capture("online-other-session", variant)
+        tab("Screen")
         compose.onNodeWithText("Night light").scrolled()
         capture("online-display", variant)
         // A monitor without HDR, the screen in standby, night light in a format the agent does not know.
@@ -117,12 +124,18 @@ class GalleryTest {
         val quiet = online.copy(wake = online.wake.copy(ready = true, missing = emptyList()), timer = null,
             media = Media(emptyList(), null), addresses = online.addresses.copy(tailscale = "100.101.102.103"))
         ui = ui.copy(link = Link.Online(quiet, Via.TAILSCALE, "100.101.102.103"))
+        tab("Home")
         capture("online-tailscale-quiet", variant)
+        tab("Control")
         compose.onNodeWithText("Nothing playing").scrolled()
         capture("nothing-playing", variant)
         // At the Windows sign-in screen: no sound or media, Lock needs someone signed in.
         ui = ui.copy(link = Link.Online(fixture("state-asleep-helper.json").copy(timer = null), Via.HOME, "192.168.31.166"))
+        tab("Home")
         capture("signed-out", variant)
+        tab("Screen")
+        capture("screen-signed-out", variant)
+        tab("Home")
         // Signing in from the phone (SPEC.md 1.13): the tile shows on the sign-in screen, with and without a password.
         val atSignIn = fixture("state-asleep-helper.json").copy(timer = null)
         ui = ui.copy(link = Link.Online(atSignIn.copy(logon = Logon("dkurocl", LogonScreen.SIGN_IN, false)), Via.HOME, "192.168.31.166"))
@@ -144,6 +157,7 @@ class GalleryTest {
         capture("timer-time", variant)
         compose.onNodeWithContentDescription("Back").performClick()
         ui = ui.copy(input = InputStatus.Ready)
+        tab("Control")
         compose.onNodeWithText("Touchpad").scrolled().performClick()
         capture("touchpad", variant)
         ui = ui.copy(input = InputStatus.Ready, inputRefused = true)
@@ -163,9 +177,10 @@ class GalleryTest {
         compose.onNodeWithText("Output").scrolled().performClick()
         capture("output", variant)
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Apps").scrolled().performClick()
+        compose.onNodeWithText("App volumes").scrolled().performClick()
         capture("apps", variant)
         compose.onNodeWithContentDescription("Back").performClick()
+        tab("Apps")
         compose.onNodeWithText("Edit buttons").scrolled()
         capture("online-launch", variant)
         compose.onNodeWithText("Edit buttons").performClick()
@@ -185,10 +200,12 @@ class GalleryTest {
         ui = ui.copy(choices = Fetch.Off, link = Link.Online(quiet.copy(launch = emptyList(), sound = quiet.sound!!.copy(apps = emptyList())), Via.HOME, "192.168.31.166"))
         compose.onNodeWithText("Add a button").scrolled()
         capture("launch-empty", variant)
-        compose.onNodeWithText("Apps").scrolled().performClick()
+        tab("Control")
+        compose.onNodeWithText("App volumes").scrolled().performClick()
         capture("apps-empty", variant)
         compose.onNodeWithContentDescription("Back").performClick()
         ui = ui.copy(link = Link.Online(quiet, Via.HOME, "192.168.31.166"))
+        tab("System")
         compose.onNodeWithText("PC info").scrolled()
         capture("online-monitoring", variant)
         ui = ui.copy(info = Fetch.Ready(Json.info(File("../../protocol/fixtures/info.json").readText())))
@@ -229,10 +246,19 @@ class GalleryTest {
         capture("unpair-confirm", variant)
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
+        tab("Home")
         compose.onNodeWithText("Shut down").scrolled().performClick()
         capture("shutdown-confirm", variant)
         compose.onNodeWithText("Cancel").performClick()
+        tab("Control")
         compose.onNodeWithText("Mute").scrolled().assertIsOff()
+    }
+
+    /** Picks a tab in the bottom bar. */
+    private fun tab(label: String) {
+        compose.onNode(hasText(label) and SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).performClick()
+        compose.mainClock.advanceTimeBy(1500)
+        compose.waitForIdle()
     }
 
     private fun scan(variant: String, dark: Boolean, scale: Float) {

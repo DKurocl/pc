@@ -358,6 +358,8 @@ fun PageScaffold(
     onRefresh: (() -> Unit)? = null, busy: Boolean = false,
     /** A line of context under the title; only a root page has one. */
     subtitle: String? = null,
+    /** The scroll to use instead of the page's own, for a root page whose tabs each keep theirs ([rememberKeptScroll]). */
+    scrollState: androidx.compose.foundation.ScrollState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     if (onBack != null && !LocalBackHost.current) androidx.activity.compose.BackHandler(onBack = onBack)
@@ -389,7 +391,8 @@ fun PageScaffold(
             if (enter == PageEnter.FORWARD) translationX = (1f - p) * shift * (if (rtl) -1f else 1f)
         }) {
             FamilyTopBar(title, onBack, Modifier.statusBarsPadding(), actions, overflow, subtitle)
-            val scrolled = if (scroll) rememberKeptScroll() else null
+            val own = if (scroll && scrollState == null) rememberKeptScroll() else null
+            val scrolled = if (scroll) scrollState ?: own else null
             val page: @Composable (Modifier) -> Unit = { m ->
                 Column(m.let { if (fab != null) it.fabScroll(fab) else it }.let { if (scrolled != null) it.verticalScroll(scrolled) else it }
                     .padding(horizontal = UiTokens.pageGutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)

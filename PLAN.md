@@ -126,8 +126,9 @@ M8; each is its own release, tests first as above.
 Each milestone: agent, phone and fixtures together, tests on both sides, every screen in the gallery, checked on the
 owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS.md`'s.
 
-- M10 Navigation and scenes: bottom bar Home, Control, Screen, Apps, System, each keeping its scroll; pinned
-  actions, search (75, 77), scenes, triggers and schedules (69-72), QS tiles, widgets, launcher shortcuts (73, 74, 76).
+- M10 Navigation and scenes, in three releases: M10a bottom bar Home, Control, Screen, Apps, System, each keeping
+  its scroll; M10b pinned actions, search (75, 77), scenes, triggers and schedules (69-72); M10c QS tiles, widgets,
+  launcher shortcuts (73, 74, 76).
 - M11 Power plus: schedule, smart off, off when asleep, reboot to BIOS or safe mode, sign out, keep awake, power
   plan, warning with cancel, history, wake reasons, sleep blockers (1-8, 131-133).
 - M12 Input plus: gestures, gyro mouse, full keyboard, hotkey panels, voice typing, paste, presenter, lock screen
