@@ -140,9 +140,9 @@ owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS
   (21, 22, 96, 97, 101); M13b speak and message on the PC, reminders and countdowns, alarm that wakes the PC with
   music (98-100, 152, 153); M13c the PC's audio on the phone (24). Loudness (23): Windows offers no API to switch
   it, so it is left out.
-- M14 Screen plus: mirror demo with tap control, one window, DDC/CI brightness, contrast and input, HDR, refresh,
+- M14 Screen plus (agent 1.16.0, SPEC 1.25 to 1.30): mirror demo with tap control, one window, DDC/CI brightness, contrast and input, HDR, refresh,
   resolution, scale, rotation, projection, per-monitor sleep, colour profile, screenshot and recording, wallpaper,
-  OCR (26, 28-36, 124, 125, 146, 147). The virtual monitor (27) after the demo, at the owner's word.
+  OCR (26, 28-36, 124, 125, 146, 147). Item 147 lacks public global switches (see DECISIONS). The virtual monitor (27) after the demo, at the owner's word.
 - M15 Apps and processes: launch everywhere, windows and snapping, processes, startup, services, game mode, open
   links, custom commands, close all but the game, free memory, Task Scheduler (37-45, 139, 140, 151).
 - M16 Files and clipboard: clipboard both ways with history, Share to PC, browse drives, last download, open PC

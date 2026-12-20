@@ -109,6 +109,8 @@ struct Inner {
     plans: (Vec<PowerPlan>, Option<String>),
     schedule: Vec<PowerRule>,
     night_limit: Option<NightLimit>,
+    night_schedule: Option<NightSchedule>,
+    night_applied: Option<bool>,
     media_sleep: Option<i64>,
     reminders: Vec<Reminder>,
     /// The schedule's time last turned into a timer, so a cancelled one is not set again.
@@ -140,6 +142,7 @@ pub struct Agent {
     timer_cv: Condvar,
     helper: Mutex<Option<Arc<dyn HelperLink>>>,
     pub audio: crate::audio_stream::Hub,
+    night_change: Mutex<()>,
 }
 
 fn load<T: DeserializeOwned>(dir: &Option<PathBuf>, name: &str) -> Option<T> {
@@ -164,6 +167,7 @@ impl Agent {
         let launch = load(&dir, "launch.json").unwrap_or_default();
         let relay = load(&dir, "relay.json");
         let schedule = load(&dir, "schedule.json").unwrap_or_default();
+        let night_schedule = load(&dir, "night-schedule.json");
         let night_limit = load(&dir, "night-limit.json").unwrap_or_default();
         let reminders = load(&dir, "reminders.json").unwrap_or_default();
         let own = load(&dir, "power-log.json").unwrap_or_default();
@@ -204,6 +208,8 @@ impl Agent {
                 plans: (Vec::new(), None),
                 schedule,
                 night_limit,
+                night_schedule,
+                night_applied: None,
                 media_sleep: None,
                 reminders,
                 schedule_armed: None,
@@ -216,6 +222,7 @@ impl Agent {
             timer_cv: Condvar::new(),
             helper: Mutex::new(None),
             audio: Default::default(),
+            night_change: Mutex::new(()),
         })
     }
 
@@ -343,6 +350,7 @@ impl Agent {
             g.sound = None;
             g.media = None;
             g.display = None;
+            g.night_applied = None;
         }
         let warn = g
             .timers
@@ -390,6 +398,7 @@ impl Agent {
             schedule: g.schedule.clone(),
             quiet: g.quiet.as_ref().map(|w| w.want.clone()),
         };
+        let night_schedule = g.night_schedule;
         let (night_limit, media_sleep) = (g.night_limit.clone(), g.media_sleep);
         let mut reminders = g.reminders.clone();
         reminders.sort_by_key(|r| r.at_unix);
@@ -419,6 +428,7 @@ impl Agent {
             logon,
             power,
             night_limit,
+            night_schedule,
             media_sleep,
             reminders,
         }
@@ -648,6 +658,38 @@ impl Agent {
             ("PUT", "/v1/power/quiet") => parse::<Quiet>(req).and_then(|q| self.set_quiet(Some(q))),
             ("DELETE", "/v1/power/quiet") => self.set_quiet(None),
             ("GET", "/v1/power/history") => Ok(Response::json(200, &self.history())),
+            ("GET", "/v1/monitors") => self.helper().ok_or_else(not_signed_in).and_then(|h| {
+                h.call("monitor.list", json!({}))
+                    .map(|v| Response::json(200, &v))
+                    .map_err(|m| Response::error(503, "monitors", &m))
+            }),
+            ("PUT", "/v1/monitors") => parse::<MonitorRequest>(req).and_then(|r| {
+                let h = self.helper().ok_or_else(not_signed_in)?;
+                h.call("monitor.set", json!(r))
+                    .map_err(|m| Response::error(409, "monitor", &m))?;
+                Ok(Response::empty(204))
+            }),
+            ("POST", "/v1/mirror") => crate::mirror::serve(self, req),
+            ("PUT", "/v1/display/wallpaper") => {
+                if !req.query.is_empty()
+                    || !req
+                        .header("content-type")
+                        .is_some_and(|v| v.eq_ignore_ascii_case("image/jpeg"))
+                    || !crate::http::wallpaper_photo(&req.body)
+                {
+                    Err(Response::error(
+                        400,
+                        "bad_photo",
+                        "Choose a JPEG photo up to 2 MB",
+                    ))
+                } else {
+                    self.helper().ok_or_else(not_signed_in).and_then(|h| {
+                        h.call("display.wallpaper", json!({"jpeg":base64(&req.body)}))
+                            .map(|_| Response::empty(204))
+                            .map_err(|m| Response::error(409, "wallpaper", &m))
+                    })
+                }
+            }
             ("GET", "/v1/keyboard") => self.keyboard(),
             ("GET", "/v1/foreground") => self.foreground(),
             ("POST", "/v1/input/once") => {
@@ -721,6 +763,31 @@ impl Agent {
             ("PUT", "/v1/sound/mic/input") => parse::<OutputRequest>(req)
                 .and_then(|r| self.call("sound.mic.input", json!({"id": r.id}))),
             ("GET", "/v1/media/art") => self.art(req),
+            ("GET", "/v1/display/color") => self.display_color(Value::Null),
+            ("PUT", "/v1/display/color") => parse::<Value>(req).and_then(|args| {
+                if !args["monitor"].is_string()
+                    || !args["hdr"].is_boolean()
+                    || !args["profile"].is_string()
+                {
+                    return Err(Response::error(
+                        400,
+                        "bad_request",
+                        "Choose a color profile",
+                    ));
+                }
+                self.display_color(args)
+            }),
+            ("GET", "/v1/display/modes") => self.display_modes(Value::Null),
+            ("POST", "/v1/display/modes") => parse::<Value>(req).and_then(|args| {
+                if !args.is_object() {
+                    return Err(Response::error(
+                        400,
+                        "bad_request",
+                        "Expected a display change",
+                    ));
+                }
+                self.display_modes(args)
+            }),
             ("PUT", "/v1/display/screen") => parse::<SwitchRequest>(req)
                 .and_then(|r| self.call("display.screen", json!({"on": r.on}))),
             ("PUT", "/v1/display/hdr") => parse::<SwitchRequest>(req).and_then(|r| {
@@ -735,6 +802,10 @@ impl Agent {
                 )?;
                 self.call("display.refresh", json!({"hz": r.hz}))
             }),
+            ("PUT", "/v1/display/night-schedule") => {
+                parse::<NightSchedule>(req).and_then(|s| self.set_night_schedule(Some(s)))
+            }
+            ("DELETE", "/v1/display/night-schedule") => self.set_night_schedule(None),
             ("PUT", "/v1/display/nightlight") => parse::<SwitchRequest>(req).and_then(|r| {
                 self.display_has(
                     |d| d.night_light.is_some(),
@@ -1038,6 +1109,22 @@ impl Agent {
         }
     }
 
+    fn display_color(&self, args: Value) -> Result<Response, Response> {
+        let h = self.helper().ok_or_else(not_signed_in)?;
+        let value = h
+            .call("display.color", args)
+            .map_err(|m| Response::error(409, "color_unavailable", &m))?;
+        Ok(Response::json(200, &value))
+    }
+
+    fn display_modes(&self, args: Value) -> Result<Response, Response> {
+        let h = self.helper().ok_or_else(not_signed_in)?;
+        let value = h
+            .call("display.modes", args)
+            .map_err(|m| Response::error(409, "mode_unavailable", &m))?;
+        Ok(Response::json(200, &value))
+    }
+
     fn keyboard(&self) -> Result<Response, Response> {
         let h = self.helper().ok_or_else(not_signed_in)?;
         let v = h
@@ -1136,6 +1223,50 @@ impl Agent {
                 }
             });
         }
+    }
+
+    fn set_night_schedule(&self, schedule: Option<NightSchedule>) -> Result<Response, Response> {
+        let _serial = self.night_change.lock().unwrap();
+        if let Some(s) = schedule {
+            if s.from >= 1440 || s.to >= 1440 || s.from == s.to {
+                return Err(Response::error(
+                    400,
+                    "bad_request",
+                    "Choose two different times",
+                ));
+            }
+            self.display_has(
+                |d| d.night_light.is_some(),
+                "night_light_unknown",
+                "Night light unavailable",
+            )?;
+        }
+        let applied = self.apply_night(schedule, None)?;
+        let mut g = self.lock();
+        self.save("night-schedule.json", &schedule);
+        g.night_schedule = schedule;
+        g.night_applied = applied;
+        self.bump(&mut g);
+        Ok(Response::empty(204))
+    }
+
+    // Only apply on a boundary or after sign-in. A manual override lasts to the next boundary.
+    fn apply_night(
+        &self,
+        schedule: Option<NightSchedule>,
+        previous: Option<bool>,
+    ) -> Result<Option<bool>, Response> {
+        let Some(s) = schedule else { return Ok(None) };
+        let on = crate::sound::within(s.from, s.to, self.sys.now(), self.sys.utc_offset());
+        if Some(on) != previous {
+            let Some(current) = self.lock().display.as_ref().and_then(|d| d.night_light) else {
+                return Ok(None);
+            };
+            if current != on {
+                self.call("display.nightlight", json!({"on":on}))?;
+            }
+        }
+        Ok(Some(on))
     }
 
     fn set_night_limit(&self, limit: Option<NightLimit>) -> Result<Response, Response> {
@@ -1460,6 +1591,16 @@ impl Agent {
     /// Reads the power plans again, ends a keep awake that ran out, keeps the night volume limit as its window
     /// starts, and turns the schedule's next time into a timer [`crate::quiet::ARM_LEAD`] ahead of it.
     pub fn power_tick(&self) {
+        {
+            let _serial = self.night_change.lock().unwrap();
+            let (schedule, previous) = {
+                let g = self.lock();
+                (g.night_schedule, g.night_applied)
+            };
+            if let Ok(applied) = self.apply_night(schedule, previous) {
+                self.lock().night_applied = applied;
+            }
+        }
         {
             let g = self.lock();
             if g.media_sleep.is_none() {
@@ -1822,6 +1963,7 @@ const KNOWN: &[&str] = &[
     "/v1/power/quiet",
     "/v1/power/history",
     "/v1/keyboard",
+    "/v1/mirror",
     "/v1/foreground",
     "/v1/input/once",
     "/v1/keyboard/layout",
@@ -1835,6 +1977,8 @@ const KNOWN: &[&str] = &[
     "/v1/sound/mic",
     "/v1/sound/mic/input",
     "/v1/sound/night-limit",
+    "/v1/audio",
+    "/v1/display/night-schedule",
     "/v1/media/sleep",
     "/v1/message",
     "/v1/say",
@@ -1847,6 +1991,8 @@ const KNOWN: &[&str] = &[
     "/v1/launch/run",
     "/v1/media",
     "/v1/media/art",
+    "/v1/display/modes",
+    "/v1/display/color",
     "/v1/display/screen",
     "/v1/display/hdr",
     "/v1/display/refresh",
@@ -2038,6 +2184,19 @@ pub mod tests {
                     Ok(json!({"mime": "image/png", "data": base64(b"\x89PNG")}))
                 }
                 "media.art" => Err("No artwork".into()),
+                "monitor.list" => Ok(serde_json::from_str(include_str!(
+                    "../../protocol/fixtures/monitor-ddc.json"
+                ))
+                .unwrap()),
+                "monitor.set" if args["id"] == "gone" => Err("No monitor".into()),
+                "display.color" => Ok(serde_json::from_str(include_str!(
+                    "../../protocol/fixtures/display-color.json"
+                ))
+                .unwrap()),
+                "display.modes" => Ok(serde_json::from_str(include_str!(
+                    "../../protocol/fixtures/display-modes.json"
+                ))
+                .unwrap()),
                 "keyboard" => Ok(serde_json::from_str(include_str!(
                     "../../protocol/fixtures/keyboard.json"
                 ))
@@ -2405,6 +2564,55 @@ pub mod tests {
         );
         *h.input_taken.lock().unwrap() = Some(false);
         assert_eq!(r.ok("POST", "/v1/input/once", once).status, 409);
+    }
+
+    #[test]
+    fn color_profiles_are_paired_and_validated() {
+        let r = rig();
+        let path = "/v1/display/color";
+        assert_eq!(r.send("GET", path, None, "").status, 401);
+        assert_eq!(r.ok("GET", path, "").status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let result: Value = serde_json::from_slice(&r.ok("GET", path, "").body).unwrap();
+        assert_eq!(result["gsync"], "fullscreen");
+        assert_eq!(r.ok("PUT", path, "{}").status, 400);
+        assert_eq!(
+            r.ok(
+                "PUT",
+                path,
+                include_str!("../../protocol/fixtures/display-color-change.json")
+            )
+            .status,
+            200
+        );
+        assert_eq!(
+            h.calls.lock().unwrap()[1].1["profile"],
+            "sRGB Color Space Profile.icm"
+        );
+    }
+
+    #[test]
+    fn display_modes_need_a_paired_phone_and_a_helper() {
+        let r = rig();
+        let path = "/v1/display/modes";
+        assert_eq!(r.send("GET", path, None, "").status, 401);
+        assert_eq!(r.ok("GET", path, "").status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        assert_eq!(r.ok("POST", path, "null").status, 400);
+        let got: Value = serde_json::from_slice(&r.ok("GET", path, "").body).unwrap();
+        assert_eq!(got["resolutions"][0], json!([2560, 1440]));
+        for body in [
+            include_str!("../../protocol/fixtures/display-modes-change.json"),
+            include_str!("../../protocol/fixtures/display-modes-confirm.json"),
+        ] {
+            assert_eq!(r.ok("POST", path, body).status, 200);
+            assert_eq!(
+                h.calls.lock().unwrap().last().unwrap().1,
+                serde_json::from_str::<Value>(body).unwrap()
+            );
+        }
     }
 
     #[test]
@@ -2835,6 +3043,112 @@ pub mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(r.agent.state().media_sleep, None);
+    }
+
+    #[test]
+    fn scheduled_light_respects_manual_override_and_midnight() {
+        let r = rig();
+        let path = "/v1/display/night-schedule";
+        let body = include_str!("../../protocol/fixtures/night-schedule.json");
+        assert_eq!(r.ok("PUT", path, body).status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let fixture: State =
+            serde_json::from_str(include_str!("../../protocol/fixtures/state.json")).unwrap();
+        let mut d = fixture.display.unwrap();
+        d.night_light = Some(false);
+        r.agent.on_helper_event("display", json!(d));
+        let at = |hour: i64| {
+            r.now
+                .store(20000 * 86400 + hour * 3600 - KYIV, Ordering::SeqCst)
+        };
+        at(22);
+        assert_eq!(r.ok("PUT", path, r#"{"from":0,"to":0}"#).status, 400);
+        assert_eq!(r.ok("PUT", path, body).status, 204);
+        assert_eq!(r.agent.state().night_schedule, fixture.night_schedule);
+        at(23);
+        r.agent.power_tick();
+        at(24);
+        r.agent.power_tick();
+        assert_eq!(h.calls.lock().unwrap().len(), 1);
+        d.night_light = Some(true);
+        r.agent.on_helper_event("display", json!(d));
+        at(31);
+        r.agent.power_tick();
+        assert_eq!(
+            h.calls.lock().unwrap()[1],
+            ("display.nightlight".into(), json!({"on":false}))
+        );
+        assert_eq!(r.ok("DELETE", path, "").status, 204);
+        assert_eq!(r.agent.state().night_schedule, None);
+    }
+
+    #[test]
+    fn physical_monitors_need_pairing_and_a_helper() {
+        let r = rig();
+        let path = "/v1/monitors";
+        let change = include_str!("../../protocol/fixtures/monitor-ddc-set.json");
+        assert_eq!(r.send("PUT", path, None, change).status, 401);
+        assert_eq!(r.ok("GET", path, "").status, 503);
+        assert_eq!(r.ok("PUT", path, change).status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let list = r.ok("GET", path, "");
+        assert_eq!(list.status, 200);
+        let data: Value = serde_json::from_slice(&list.body).unwrap();
+        assert_eq!(data["monitors"][0]["input"], 15);
+        assert_eq!(
+            r.ok("PUT", path, &change.replace("input", "raw")).status,
+            400
+        );
+        assert_eq!(
+            r.ok("PUT", path, &change.replace("ef3421ac3af45331", "gone"))
+                .status,
+            409
+        );
+        assert_eq!(r.ok("PUT", path, change).status, 204);
+        assert_eq!(
+            h.calls.lock().unwrap().last().unwrap().1,
+            serde_json::from_str::<Value>(change).unwrap()
+        );
+    }
+
+    #[test]
+    fn wallpaper_accepts_paired_jpeg_bytes_only() {
+        let r = rig();
+        let encoded = include_str!("../../protocol/fixtures/wallpaper.b64").trim();
+        let mut req = Request {
+            method: "PUT".into(),
+            path: "/v1/display/wallpaper".into(),
+            query: String::new(),
+            headers: vec![("Content-Type".into(), "image/jpeg".into())],
+            body: unbase64(encoded).unwrap(),
+        };
+        let status = |req: &Request| match r.agent.handle(req) {
+            Reply::Http(res) => res.status,
+            _ => panic!("expected HTTP reply"),
+        };
+        assert_eq!(status(&req), 401);
+        req.headers
+            .push(("Authorization".into(), format!("Bearer {}", r.token)));
+        assert_eq!(status(&req), 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        assert_eq!(status(&req), 204);
+        req.body = b"https://example.invalid/photo.jpg".to_vec();
+        assert_eq!(status(&req), 400);
+        req.body = br"C:\wall.jpg".to_vec();
+        assert_eq!(status(&req), 400);
+        assert_eq!(
+            h.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(op, _)| op == "display.wallpaper")
+                .map(|(_, arg)| arg.clone())
+                .collect::<Vec<_>>(),
+            vec![json!({"jpeg":encoded})]
+        );
     }
 
     #[test]

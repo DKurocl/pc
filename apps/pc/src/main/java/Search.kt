@@ -55,12 +55,22 @@ object Search {
         out += Found("Previous track", null, Glyph.SKIP_PREVIOUS, Go.Run(Step.Media(MediaAction.PREVIOUS)), "media music back song")
         out += Found("Output", "Speakers or headphones", Glyph.SPEAKER, Go.Open("output"), "sound audio device headphones speakers")
         out += Found("App volumes", "Volume for each app", Glyph.EQUALIZER, Go.Open("apps"), "sound mixer audio")
+        out += Found("Monitors", "Brightness, contrast, video input and sleep", Glyph.TV, Go.Open("monitors"),
+            "screen display ddc/ci hdmi displayport standby")
+        out += Found("Wallpaper", "Choose a photo from this phone", Glyph.IMAGE, Go.Open("wallpaper"),
+            "picture desktop background screen display")
         out += Found("Screen off", null, Glyph.TV, Go.Run(Step.Screen(false)), "display monitor standby")
+        out += Found("Mirror", "View a screen or window, click and save screenshots", Glyph.TV, Go.Open("mirror"),
+            "display monitor screenshot tap picture text read OCR")
         out += Found("Screen on", null, Glyph.TV, Go.Run(Step.Screen(true)), "display monitor wake")
+        out += Found("Night light schedule", "Set daily times on the PC", Glyph.SCHEDULE, Go.Open("night-schedule"), "night light schedule blue warm time")
         out += Found("Night light on", null, Glyph.NIGHTLIGHT, Go.Run(Step.NightLight(true)), "display warm blue light")
         out += Found("Night light off", null, Glyph.NIGHTLIGHT, Go.Run(Step.NightLight(false)), "display warm blue light")
         out += Found("HDR on", null, Glyph.HD, Go.Run(Step.Hdr(true)), "display monitor")
         out += Found("HDR off", null, Glyph.HD, Go.Run(Step.Hdr(false)), "display monitor")
+        out += Found("Display modes", "Resolution, rotation, scale and projection", Glyph.TV, Go.Open("modes"),
+            "monitor resolution rotation orientation portrait landscape scale project duplicate extend")
+        out += Found("Color and sync", "Color profiles and NVIDIA settings", Glyph.GRAPHIC_EQ, Go.Open("color"), "display colour profile icc gsync vsync vrr")
         out += Found("Refresh rate", state?.display?.let { "${it.refresh} Hz" }, Glyph.SPEED, Go.Open("refresh"), "display monitor hz fps")
         out += Found("Touchpad", "Move, click and scroll", Glyph.MOUSE, Go.Open("touchpad"), "mouse pointer cursor")
         out += Found("Keyboard", "Type on the PC", Glyph.KEYBOARD, Go.Open("keyboard"), "type text keys")

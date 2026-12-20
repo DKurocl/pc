@@ -3,6 +3,23 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Only the named DDC/CI controls, checked again against the physical display in the helper.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MonitorControl {
+    Brightness,
+    Contrast,
+    Input,
+    Sleep,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct MonitorRequest {
+    pub id: String,
+    pub control: MonitorControl,
+    pub value: u16,
+}
+
 pub const PORT: u16 = 47600;
 pub const SERVICE_TYPE: &str = "_pcagent._tcp";
 pub const QR_SCHEME: &str = "pcagent";
@@ -32,6 +49,8 @@ pub struct State {
     /// The night volume limit (M13a), kept by the service.
     #[serde(default)]
     pub night_limit: Option<NightLimit>,
+    #[serde(default)]
+    pub night_schedule: Option<NightSchedule>,
     /// When the media sleep timer pauses the media (Unix seconds).
     #[serde(default)]
     pub media_sleep: Option<i64>,
@@ -85,6 +104,13 @@ pub enum NoteKind {
     Message,
     Reminder,
     Countdown,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct NightSchedule {
+    pub from: u16,
+    pub to: u16,
 }
 
 /// PUT /v1/sound/night-limit (M13a): from `from` to `to` (minutes after local midnight; the window may cross

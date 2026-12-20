@@ -9,11 +9,16 @@ pub const MAX_SLEEP_MINUTES: u32 = 240;
 
 /// Whether `limit` is in force at `now` (Unix seconds) with the PC's `offset` from UTC in seconds.
 pub fn active(limit: &NightLimit, now: i64, offset: i64) -> bool {
+    within(limit.from, limit.to, now, offset)
+}
+
+/// Local daily interval shared by night light and the volume limit.
+pub fn within(from: u16, to: u16, now: i64, offset: i64) -> bool {
     let minute = ((now + offset).rem_euclid(86_400) / 60) as u16;
-    if limit.from <= limit.to {
-        (limit.from..limit.to).contains(&minute)
+    if from <= to {
+        (from..to).contains(&minute)
     } else {
-        minute >= limit.from || minute < limit.to
+        minute >= from || minute < to
     }
 }
 

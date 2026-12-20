@@ -303,10 +303,61 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 - The helper uses WASAPI shared loopback only while requested. First listener starts capture, last stops it.
   Only endpoints muted by capture are unmuted on release. No audio is stored.
 
+### 1.25 Night light schedule (M14, item 32)
+
+- Schedule on the Screen tab. Agent 1.16.0 keeps two different minutes after local midnight. Applies the current
+  setting at setup and after sign-in, then switches at each boundary on the 30-second power tick. A manual
+  override lasts until the next boundary. Turning off the schedule leaves the current light unchanged.
+- PUT or DELETE /v1/display/night-schedule. State nightSchedule, fixtures night-schedule.json and state.json.
+
+### 1.26 Physical monitors (M14, items 29, 30 and 124)
+
+- Screen, Monitors reads each connected display through DDC/CI when opened, on Refresh and after a change.
+  Brightness and contrast use the monitor's own ranges. Video input lists the reported ports. Sleep applies
+  only to that display and requires reversible standby or suspend. The Screen switch still affects all displays.
+- Agent 1.16.0, signed-in session. GET /v1/monitors lists physical displays. PUT /v1/monitors takes id, control
+  (brightness, contrast, input or sleep) and value (native level, port code, 1 to sleep or 0 to wake).
+  Fixtures are monitor-ddc.json and monitor-ddc-set.json. An unsupported control is omitted from the page.
+  A switched or sleeping display may need its physical buttons to return.
+
+### 1.27 Display modes (M14, items 31 and 34)
+
+- Display modes on Screen changes resolution, rotation and display scale on the main Windows display. Projection offers PC screen only, Duplicate, Extend and Second screen only when a second display is connected. Windows tests a mode before applying it. Keep changes confirms a preview within 20 seconds. Revert, a timeout or disconnection of the tray helper restores the previous configuration.
+- `GET /v1/display/modes` returns current settings, resolutions, available scale steps, projection and any active preview. `POST /v1/display/modes` returns the same state after one change. Actions are `resolution {width,height}`, `rotation {degrees}`, `scale {percent}`, `projection {mode}` or `confirm {id,keep}`. Fixtures are `display-modes.json`, `display-modes-change.json` and `display-modes-confirm.json`. Requires agent 1.16.0.
+
+### 1.28 Mirror, screenshots, recording and text (M14, items 26, 28, 35 and 125)
+
+- Screen > Mirror shows the main display or one visible, unminimized window. The paired phone requests one JPEG
+  at a time, only while the page is visible. Tap to click starts off and turns off on changing the source.
+  A tap outside the picture or on a covered part of the selected window sends no click.
+- Save screenshot takes a fresh full-size JPEG for Pictures/PC. Read text runs Windows OCR on a fresh full-size
+  image and shows selectable text. Record video saves the live preview without audio as an MP4 in Movies/PC.
+  Stop, leaving the page or app, or a lost connection ends recording. The phone never resumes it automatically.
+- Agent 1.16.0 requires an active, unlocked session. POST /v1/mirror accepts actions windows (IDs and titles),
+  frame (window, full, returns image/jpeg), tap (window and x, y in 0 to 65535 inclusive, returns 204) and ocr
+  (window, returns text). An empty window ID selects the primary display. Fixtures are mirror-windows.json,
+  mirror-frame.json, mirror-tap.json and mirror-ocr.json.
+
+### 1.29 Desktop wallpaper (M14, item 36)
+
+- Screen, Wallpaper picks a local photo on the phone. A preview precedes Set wallpaper, which applies it to all
+  PC displays using Windows' current fit. A signed-in helper and agent 1.16.0 or newer are required.
+- PUT /v1/display/wallpaper accepts image/jpeg bytes up to 2 MiB, 4096 pixels per side and 9 million pixels.
+  The phone resizes before upload and sends only a recompressed image. The helper checks the JPEG, stores it
+  under its own local app folder and changes the desktop picture. The protocol fixture wallpaper.b64 contains
+  a base64-encoded 16 by 9 test JPEG. No file name, path or URL is accepted.
+
+### 1.30 Color and sync (M14, item 146)
+
+- Screen, Color and sync shows the main display's active SDR or HDR profile and lists its assigned ICC profiles.
+  A tap selects one. Refresh reads it again. NVIDIA G-Sync and V-Sync preferences and variable refresh status
+  appear when the installed driver provides them.
+- Agent 1.16.0. GET /v1/display/color, PUT with monitor, hdr and profile. Fixtures display-color.json and
+  display-color-change.json. The helper checks monitor name, HDR state and the live profile list before applying.
+
 ### Later, at the owner's word
 
-Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on
-the phone, listing and ending processes, streaming the screen. Anything with a desktop interface (peripherals,
+The remaining multitool features follow PLAN.md. The virtual display driver needs the owner to approve the demo. Anything with a desktop interface (peripherals,
 lighting, fans, overlay) belongs to Omni in DKurocl/library, not here.
 
 ## 2. The phone app

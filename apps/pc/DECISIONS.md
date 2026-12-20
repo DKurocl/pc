@@ -357,3 +357,55 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - Only an explicit start opens the mediaPlayback service. A lost stream ends the session without automatic
   reconnection. The notification action and the page both stop listening. With notifications denied the page
   remains available. The service gives up audio focus on exit.
+
+## Physical monitor controls (M14)
+
+- The helper uses Windows' physical monitor API. Each write opens fresh handles, matches the display identity
+  and checks the requested setting against current DDC/CI replies. Input needs the monitor's list of port codes.
+  Sleep uses only reversible D6 standby or suspend advertised alongside On. It never sends power off.
+- The phone sends levels on release of the slider and reads back the hardware. No periodic probes. On the
+  owner's monitor the read-only check returned brightness 50/50, contrast 30/50 and DisplayPort 1 active
+  with HDMI 1 also offered. No D6 standby advertised. The fixture adds a synthetic second display for standby.
+
+
+## Night light and display modes (M14)
+
+- PC Agent runs its own clock so it can leave the Windows schedule and its undocumented format alone. Only the existing guarded light switch is written. Manual overrides last until the next transition.
+- The helper runs the 20-second preview timer itself. It retains the active desktop configuration and accepts confirmation only for the live preview id. HDR and refresh changes wait until the preview is settled. If a monitor was unplugged and rollback repeatedly fails, Windows gets a request to use its saved layout for the connected monitors. The phone reads settings on entry and refresh, then reloads when the preview expires.
+- Resolution and rotation use [ChangeDisplaySettingsExW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-changedisplaysettingsexw) with CDS_TEST. Projection and restoration use [SetDisplayConfig](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setdisplayconfig). The private [per-source DPI calls](https://github.com/lihas/windows-DPI-scaling-sample) (-3 and -4) are guarded by a known table of scale steps and a matching public GetDpiForMonitor reading. An unexpected range or custom scale hides the control. No registry edits.
+- Read on the owner's PC in a separate test build with tray DPI awareness: 2560 x 1440, 165 Hz, 24 resolutions, 125% scale, steps 100% through 225%, one monitor. No actual display changes were made.
+
+## Mirror, screenshots, recording and text (M14)
+
+- The demo asks for a new JPEG 100 ms after the previous reply using the same pinned client, with no frame queue
+  on the PC. Live pictures fit within 1280 pixels on the longest edge. Leaving Mirror drops outstanding replies.
+  Pictures stay in memory unless Save screenshot or Record video is chosen.
+- The helper checks both the active session and its input desktop, including after capture, to refuse locked and
+  disconnected sessions and security prompts. The desktop uses GDI. A single window draws through PrintWindow on a
+  helper request thread. There is no desktop crop fallback that could reveal another window. Protected content
+  may appear black. The GDI+ JPEG must fit the helper pipe's 4 MiB message limit after Base64 encoding.
+- Windows reads text with an installed OCR language. The phone encodes the preview with MediaRecorder using a
+  hardware canvas, H.264 and no audio. A single pending frame bounds memory. Videos fit a 1280 x 720 landscape or
+  720 x 1280 portrait frame without cropping, including if the source changes shape. Only completed files become
+  visible through MediaStore. The gallery's note card is synthetic, never a private desktop image.
+
+## Desktop wallpaper (M14)
+
+- Android opens the system document picker for a single local image. ImageDecoder sizes the bitmap before
+  decoding. JPEG compression removes the source file metadata. The preview uses the compressed pixels.
+- Only PUT /v1/display/wallpaper with image/jpeg has a 2 MiB HTTP limit. This fits the 4 MiB helper pipe
+  after base64 encoding. Windows uses its JPEG decoder in memory before changing the picture on all displays
+  with IDesktopWallpaper. The helper stages the new file separately to keep the current picture on failure.
+
+## Color and sync (M14)
+
+- Read the current profile scope and the associated profiles from Windows for the main display. The app accepts
+  only files already associated with this monitor. An empty list says that no profiles are assigned. Source
+  [ColorProfileGetDisplayList](https://learn.microsoft.com/en-us/windows/win32/api/icm/nf-icm-colorprofilegetdisplaylist).
+- NVIDIA support is read-only. G-Sync and V-Sync are global driver preferences, VRR is the display's status.
+  The public [driver settings](https://github.com/NVIDIA/nvapi/blob/main/NvApiDriverSettings.h) and
+  [NVAPI header](https://github.com/NVIDIA/nvapi/blob/main/nvapi.h) checked for item 147 do not provide the
+  requested global Digital Vibrance and Low Latency Mode controls. Per-game rendering APIs require cooperation
+  from the game. No private driver settings are written.
+- On the Odyssey G5, Windows returned an empty profile list. The driver reported windowed and full-screen
+  G-Sync, application-controlled V-Sync and active VRR. No display changes were made in the hardware tests.

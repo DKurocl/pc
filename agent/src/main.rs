@@ -11,6 +11,7 @@ mod input;
 mod launch;
 mod link;
 mod logon;
+mod mirror;
 mod nightlight;
 mod notes;
 mod pairing;

@@ -53,6 +53,7 @@ static SHARED: OnceLock<Shared> = OnceLock::new();
 struct Monitor {
     adapter: LUID,
     target: u32,
+    source: u32,
     gdi: [u16; 32],
     name: String,
 }
@@ -132,6 +133,7 @@ fn primary() -> Result<Monitor, String> {
         Ok(Monitor {
             adapter: path.targetInfo.adapterId,
             target: path.targetInfo.id,
+            source: path.sourceInfo.id,
             gdi: source.viewGdiDeviceName,
             name: if name.is_empty() {
                 "Monitor".into()
@@ -140,6 +142,12 @@ fn primary() -> Result<Monitor, String> {
             },
         })
     }
+}
+
+pub(super) fn color_context() -> Result<(LUID, u32, String, bool), String> {
+    let m = primary()?;
+    let active = hdr(&m).unwrap_or(false);
+    Ok((m.adapter, m.source, m.name, active))
 }
 
 fn hdr(m: &Monitor) -> Option<bool> {

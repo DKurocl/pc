@@ -5,6 +5,14 @@ use std::io::{self, BufRead, Write};
 
 pub const MAX_HEAD: usize = 16 * 1024;
 pub const MAX_BODY: usize = 64 * 1024;
+// A 2 MiB JPEG fits the helper pipe's 4 MiB JSON line even after base64 encoding.
+const PHOTO_MAX: usize = 2 * 1024 * 1024;
+
+pub fn wallpaper_photo(bytes: &[u8]) -> bool {
+    bytes.len() <= PHOTO_MAX
+        && bytes.starts_with(&[0xff, 0xd8, 0xff])
+        && bytes.ends_with(&[0xff, 0xd9])
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
@@ -139,7 +147,17 @@ pub fn read_request<R: BufRead>(r: &mut R) -> Result<Option<Request>, HttpError>
             return Err(HttpError::Bad("bad Content-Length"));
         }
         let len: usize = len.parse().map_err(|_| HttpError::TooLarge)?;
-        if len > MAX_BODY {
+        let limit = if method == "PUT"
+            && target == "/v1/display/wallpaper"
+            && req
+                .header("content-type")
+                .is_some_and(|v| v.eq_ignore_ascii_case("image/jpeg"))
+        {
+            PHOTO_MAX
+        } else {
+            MAX_BODY
+        };
+        if len > limit {
             return Err(HttpError::TooLarge);
         }
         req.body = vec![0; len];
@@ -275,6 +293,42 @@ mod tests {
     fn bare_newlines_and_leading_empty_line() {
         let r = parse(b"\r\nGET / HTTP/1.1\nHost: x\n\n").unwrap().unwrap();
         assert_eq!(r.header("HOST"), Some("x"));
+    }
+
+    #[test]
+    fn only_wallpaper_accepts_large_jpegs() {
+        let size = MAX_BODY + 1;
+        let upload = |request: &str, mime: &str, count: usize| {
+            let head = format!(
+                "{request} HTTP/1.1\r\nContent-Type: {mime}\r\nContent-Length: {count}\r\n\r\n"
+            );
+            let mut raw = head.into_bytes();
+            raw.resize(raw.len() + size, 0);
+            parse(&raw)
+        };
+        let put = "PUT /v1/display/wallpaper";
+        assert_eq!(
+            upload(put, "image/jpeg", size).unwrap().unwrap().body.len(),
+            size
+        );
+        for request in [
+            "PUT /v1/sound/volume",
+            "GET /v1/display/wallpaper",
+            "PUT /v1/display/wallpaper?x",
+        ] {
+            assert_eq!(
+                upload(request, "image/jpeg", size),
+                Err(HttpError::TooLarge)
+            );
+        }
+        assert_eq!(
+            upload(put, "application/json", size),
+            Err(HttpError::TooLarge)
+        );
+        assert_eq!(
+            upload(put, "image/jpeg", PHOTO_MAX + 1),
+            Err(HttpError::TooLarge)
+        );
     }
 
     #[test]

@@ -78,8 +78,12 @@ data class Ui(
     val info: Fetch<PcInfo> = Fetch.Off,
     /** The PC's lock keys and layouts, read every few seconds while the keyboard page is open. */
     val keyboard: KeyboardState? = null,
+    val monitors: Fetch<List<PcMonitor>> = Fetch.Off,
+    val monitorBusy: Boolean = false,
     /** The power history page, read when it opens. */
     val history: Fetch<PowerHistory> = Fetch.Off,
+    val color: Fetch<DisplayColor> = Fetch.Off,
+    val modes: Fetch<DisplayModes> = Fetch.Off,
     /** Storing the Windows password: Ready once the PC took it. */
     val logonSave: Fetch<Unit> = Fetch.Off,
     /** A sign-in or unlock the phone asked for is under way. */
@@ -95,6 +99,7 @@ data class Ui(
     /** The scene running now and its step. */
     val sceneRun: SceneRun? = null,
     val tag: TagWrite = TagWrite.Off,
+    val mirror: MirrorView = MirrorView(),
 )
 
 /** Something a page asks the PC for once, when it opens. */
@@ -107,6 +112,7 @@ sealed interface Fetch<out T> {
 
 /** What the screens can ask for. */
 interface Actions {
+    val mirror: MirrorSession? get() = null
     fun scan()
     fun scanned(text: String)
     fun pair()
@@ -154,7 +160,11 @@ interface Actions {
     fun setPlan(id: String)
     fun setSchedule(rules: List<PowerRule>)
     fun watchQuiet(quiet: Quiet?)
+    fun loadMonitors()
+    fun setMonitor(id: String, control: String, value: Int)
     fun loadHistory()
+    fun color(profile: String?)
+    fun modes(change: ModeChange?)
     fun loadKeyboard()
     /** Reads the keyboard every few seconds until [closeKeyboard]. */
     fun openKeyboard()
@@ -168,6 +178,7 @@ interface Actions {
     fun lockMedia(on: Boolean)
     fun seek(session: String, ms: Long)
     fun setMediaSleep(minutes: Int?)
+    fun nightSchedule(time: NightSchedule?)
     fun setNightLimit(limit: NightLimit?)
     fun setMic(volume: Int?, muted: Boolean?)
     fun setMicInput(id: String)
@@ -230,7 +241,11 @@ interface Actions {
         override fun setPlan(id: String) {}
         override fun setSchedule(rules: List<PowerRule>) {}
         override fun watchQuiet(quiet: Quiet?) {}
+        override fun loadMonitors() {}
+        override fun setMonitor(id: String, control: String, value: Int) {}
         override fun loadHistory() {}
+        override fun color(profile: String?) {}
+        override fun modes(change: ModeChange?) {}
         override fun loadKeyboard() {}
         override fun openKeyboard() {}
         override fun closeKeyboard() {}
@@ -241,6 +256,7 @@ interface Actions {
         override fun lockMedia(on: Boolean) {}
         override fun seek(session: String, ms: Long) {}
         override fun setMediaSleep(minutes: Int?) {}
+        override fun nightSchedule(time: NightSchedule?) {}
         override fun setNightLimit(limit: NightLimit?) {}
         override fun setMic(volume: Int?, muted: Boolean?) {}
         override fun setMicInput(id: String) {}
@@ -275,11 +291,13 @@ class Remote(
     var ui by mutableStateOf(Ui(store.paired(), Link.Checking, atHome = false))
         private set
 
+    override val mirror = MirrorSession(context, messages, main, work) { ui = ui.copy(mirror = it) }
     private fun update(f: (Ui) -> Ui) = main.post { ui = f(ui) }
 
     fun start() {
         if (running) return
         running = true
+        mirror.resume()
         val g = ++generation
         update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes(), hotkeys = store.hotkeys(), lockMedia = store.lockMedia()) }
         if (store.paired() != null) work.execute { follow(g) }
@@ -289,6 +307,7 @@ class Remote(
 
     fun stop() {
         running = false
+        mirror.pause()
         generation++
         pauseInput()
         stream.getAndSet(null)?.disconnect()
@@ -807,6 +826,49 @@ class Remote(
 
     override fun loadChoices() = fetch({ u, f -> u.copy(choices = f) }) { it.launchChoices() }
     override fun loadInfo() = fetch({ u, f -> u.copy(info = f) }) { it.info() }
+    override fun loadMonitors() = readMonitors(null)
+    override fun setMonitor(id: String, control: String, value: Int) = readMonitors(monitorChange(id, control, value))
+
+    private fun readMonitors(change: String?) {
+        val link = ui.link as? Link.Online ?: return
+        val p = store.paired() ?: return
+        if (monitorRequirement(link.state) != null || ui.monitorBusy) return
+        ui = ui.copy(monitorBusy = true, monitors = if (ui.monitors is Fetch.Ready) ui.monitors else Fetch.Loading)
+        work.execute {
+            val result = try {
+                val pc = agent(p, link.address)
+                if (change != null) pc.call("PUT", "/v1/monitors", change, readMs = 10000)
+                Fetch.Ready(pc.monitors())
+            } catch (e: AgentError) {
+                if (e.status == 401) update { it.copy(link = Link.Refused) }
+                Fetch.Failed(e.message)
+            } catch (_: Exception) {
+                Fetch.Failed("The PC is not answering")
+            }
+            update { it.copy(monitors = if (it.paired?.fingerprint == p.fingerprint) result else Fetch.Off, monitorBusy = false) }
+        }
+    }
+
+    override fun color(profile: String?) {
+        val state = (ui.link as? Link.Online)?.state ?: return
+        if (ui.color == Fetch.Loading || !state.signedIn || !agentAtLeast(state.version, COLOR_AGENT)) return
+        val request = profile?.let { (ui.color as? Fetch.Ready)?.value?.choose(it) ?: return }
+        fetch<DisplayColor>({ u, f -> u.copy(color = f) }) {
+            DisplayColor.parse(String(it.call(if (request == null) "GET" else "PUT", "/v1/display/color", request)))
+        }
+    }
+
+    private var modesBusy = false
+    override fun modes(change: ModeChange?) {
+        val state = (ui.link as? Link.Online)?.state ?: return
+        if (modesBusy || !state.signedIn || !agentAtLeast(state.version, MODES_AGENT)) return
+        modesBusy = true
+        fetch<DisplayModes>({ u, f ->
+            modesBusy = f == Fetch.Loading
+            u.copy(modes = f)
+        }) { it.modes(change) }
+    }
+
     override fun loadHistory() = fetch({ u, f -> u.copy(history = f) }) { it.history() }
     // Quiet: a failed read keeps the last one, the page reads again in a moment.
     private val keyboardTick = object : Runnable {
@@ -1013,6 +1075,7 @@ class Remote(
 
     override fun seek(session: String, ms: Long) = control("seek") { it.seek(session, ms) }
     override fun setMediaSleep(minutes: Int?) = control("set the media sleep timer") { it.mediaSleep(minutes) }
+    override fun nightSchedule(time: NightSchedule?) = control("schedule night light") { it.nightSchedule(time) }
     override fun setNightLimit(limit: NightLimit?) = control("set the night limit") { it.nightLimit(limit) }
     override fun setMic(volume: Int?, muted: Boolean?) = control("change the microphone") { it.mic(volume, muted) }
     override fun setMicInput(id: String) = control("switch the microphone") { it.micInput(id) }

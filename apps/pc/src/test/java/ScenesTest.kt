@@ -116,7 +116,7 @@ class ScenesTest {
     @Test fun searchFindsByEveryWord() {
         val ui = Ui(null, Link.Asleep, atHome = true, scenes = listOf(Scene("g1", "Game night", listOf(Step.Wake))))
         val all = Search.all(ui)
-        assertEquals(listOf("Game night", "Night volume limit", "Night light on", "Night light off"), Search.find("night", all).map { it.title })
+        assertEquals(listOf("Game night", "Night volume limit", "Night light schedule", "Night light on", "Night light off"), Search.find("night", all).map { it.title })
         assertEquals(listOf("Night light off"), Search.find("night OFF", all).map { it.title })
         assertEquals(listOf("Mute", "Unmute"), Search.find("silence", all).map { it.title }.take(1) + Search.find("unmute", all).map { it.title })
         assertTrue(Search.find("zzz", all).isEmpty())

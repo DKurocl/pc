@@ -1,0 +1,22 @@
+{
+  "monitors": [
+    {
+      "id": "ef3421ac3af45331",
+      "name": "Display 1",
+      "brightness": { "value": 50, "max": 50 },
+      "contrast": { "value": 30, "max": 50 },
+      "input": 15,
+      "inputs": [17, 15],
+      "asleep": null
+    },
+    {
+      "id": "27547ac0c5627c90",
+      "name": "Display 2",
+      "brightness": { "value": 45, "max": 100 },
+      "contrast": null,
+      "input": null,
+      "inputs": [],
+      "asleep": false
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 //! Everything that touches Windows.
 
 pub mod audio;
+mod color;
 pub mod display;
 pub mod dnssd;
 pub mod dpapi;
@@ -12,7 +13,11 @@ pub mod launch;
 pub mod logon;
 mod loopback;
 pub mod media;
+mod mirror;
+pub mod modes;
+pub mod monitor;
 pub mod net;
+mod ocr;
 pub mod pipe;
 pub mod power;
 pub mod sensors;
@@ -20,6 +25,7 @@ pub mod service;
 pub mod session;
 pub mod speech;
 pub mod tray;
+mod wallpaper;
 
 use std::path::PathBuf;
 use windows::core::PCWSTR;

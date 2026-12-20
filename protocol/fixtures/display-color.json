@@ -1,0 +1,9 @@
+{
+  "monitor":"Odyssey G5",
+  "hdr":false,
+  "current":"Odyssey G5.icc",
+  "profiles":["Odyssey G5.icc","sRGB Color Space Profile.icm"],
+  "gsync":"fullscreen",
+  "vsync":"app",
+  "vrr":"enabled"
+}

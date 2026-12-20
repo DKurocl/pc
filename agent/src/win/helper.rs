@@ -53,6 +53,7 @@ impl Handler for HelperHandler {
                 .ok_or_else(|| "Media sessions are not available".to_string())
         };
         match op {
+            "mirror" => return super::mirror::request(args),
             "sound.output" => self
                 .audio
                 .set_output(args["id"].as_str().ok_or("Which output?")?),
@@ -103,6 +104,15 @@ impl Handler for HelperHandler {
             }
             "keyboard.layout" => {
                 super::input::set_layout(args["id"].as_str().ok_or("Which layout?")?)
+            }
+            "monitor.list" | "monitor.set" => return super::monitor::request(op, &args),
+            "display.color" => return super::color::request(&args),
+            "display.modes" => return super::modes::request(&args),
+            "display.refresh" | "display.hdr" => {
+                super::modes::stable(|| super::display::request(op, &args))
+            }
+            "display.wallpaper" => {
+                super::wallpaper::set(args["jpeg"].as_str().ok_or("Missing photo")?)
             }
             op if op.starts_with("display.") => super::display::request(op, &args),
             op if op.starts_with("launch.") => return super::launch::request(op, &args),
@@ -156,6 +166,7 @@ pub fn run() -> Result<(), String> {
     let l = link.clone();
     std::thread::spawn(move || {
         l.run(from_service, handler);
+        super::modes::disconnect();
         crate::log("the service closed the link");
         ui.post(Post::Quit);
     });

@@ -132,6 +132,21 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
         }
     }
 
+    fun wallpaper(jpeg: ByteArray) {
+        require(jpeg.size in 1..WALLPAPER_MAX)
+        val c = open("PUT", "/v1/display/wallpaper", 3000, 15000)
+        try {
+            c.doOutput = true
+            c.setRequestProperty("Content-Type", "image/jpeg")
+            c.setFixedLengthStreamingMode(jpeg.size)
+            c.outputStream.use { it.write(jpeg) }
+            val status = c.responseCode
+            if (status != 204) throw Json.error(status, (c.errorStream?.use { String(it.readBytes(MAX_BODY)) }).orEmpty())
+        } finally {
+            c.disconnect()
+        }
+    }
+
     fun state(connectMs: Int = 3000): PcState = Json.state(String(call("GET", "/v1/state", connectMs = connectMs)))
 
     fun pair(secret: String, name: String): String =
@@ -157,6 +172,9 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     fun volume(v: Int) { call("PUT", "/v1/sound/volume", Json.obj("volume" to v.coerceIn(0, 100))) }
     fun seek(session: String, ms: Long) { call("POST", "/v1/media", Json.obj("action" to "seek", "session" to session, "positionMs" to ms.coerceAtLeast(0))) }
     fun mediaSleep(minutes: Int?) { if (minutes == null) call("DELETE", "/v1/media/sleep") else call("PUT", "/v1/media/sleep", Json.obj("minutes" to minutes)) }
+    fun nightSchedule(time: NightSchedule?) {
+        call(if (time == null) "DELETE" else "PUT", "/v1/display/night-schedule", time?.json())
+    }
     fun nightLimit(l: NightLimit?) { if (l == null) call("DELETE", "/v1/sound/night-limit") else call("PUT", "/v1/sound/night-limit", l.json()) }
     fun mic(volume: Int?, muted: Boolean?) { call("PUT", "/v1/sound/mic", Json.obj("volume" to volume?.coerceIn(0, 100), "muted" to muted)) }
     fun micInput(id: String) { call("PUT", "/v1/sound/mic/input", Json.obj("id" to id)) }

@@ -28,12 +28,20 @@ data class PcState(
     val mediaSleep: Long? = null,
     /** Reminders and countdowns waiting on the PC (M13b), soonest first. */
     val reminders: List<Reminder> = emptyList(),
+    val nightSchedule: NightSchedule? = null,
 )
 
 /** A reminder shows on the PC's screen at [atUnix]; a countdown shows at once and counts down to it (M13b). */
 data class Reminder(val id: String, val text: String, val atUnix: Long, val countdown: Boolean)
 
-/** From [from] to [to] (minutes after midnight on the PC; the window may cross midnight) the volume stays at or below [max]. */
+const val COLOR_AGENT = "1.16.0"
+const val NIGHT_AGENT = "1.16.0"
+
+data class NightSchedule(val from: Int, val to: Int) {
+    fun json() = Json.obj("from" to from, "to" to to)
+}
+
+/** Cap the PC volume from [from] to [to] in local minutes, including intervals across midnight. */
 data class NightLimit(val from: Int, val to: Int, val max: Int) {
     fun json(): String = org.json.JSONObject().put("from", from).put("to", to).put("max", max).toString()
 }
@@ -186,6 +194,7 @@ enum class MediaAction(val wire: String) { PLAY_PAUSE("playpause"), NEXT("next")
 /** The first agent that knows media "play", messages, speech and reminders (M13b). */
 const val PLAY_AGENT = "1.14.0"
 const val AUDIO_AGENT = "1.15.0"
+const val MIRROR_AGENT = "1.16.0"
 
 /** A refusal from the agent: `{ "error": ..., "message": ... }` with its HTTP status. */
 class AgentError(val status: Int, val code: String, override val message: String) : Exception(message)
@@ -203,6 +212,7 @@ object Json {
         var monitor: Monitor? = null
         var logon = Logon(null, null, false)
         var power = PowerState(null, emptyList(), null)
+        var nightSchedule: NightSchedule? = null
         var nightLimit: NightLimit? = null
         var mediaSleep: Long? = null
         var reminders = emptyList<Reminder>()
@@ -299,6 +309,11 @@ object Json {
                         else -> r.skipValue() } }
                     PowerState(until, plans, plan, schedule, quiet)
                 } ?: power
+                "nightSchedule" -> nightSchedule = r.orNull {
+                    var from = 0; var to = 0
+                    r.obj { k -> when (k) { "from" -> from = r.nextInt(); "to" -> to = r.nextInt(); else -> r.skipValue() } }
+                    NightSchedule(from, to)
+                }
                 "nightLimit" -> nightLimit = r.orNull {
                     var from = 0; var to = 0; var max = 0
                     r.obj { k -> when (k) { "from" -> from = r.nextInt(); "to" -> to = r.nextInt(); "max" -> max = r.nextInt(); else -> r.skipValue() } }
@@ -316,7 +331,7 @@ object Json {
         }
         val (name, version, signedIn) = pc ?: error("no pc")
         PcState(name, version, signedIn, wake ?: Wake(false, emptyList(), "", null), addresses ?: Addresses(null, null, PORT),
-            timer, sound, media, display, launch, monitor, logon, power, nightLimit, mediaSleep, reminders)
+            timer, sound, media, display, launch, monitor, logon, power, nightLimit, mediaSleep, reminders, nightSchedule)
     }
 
     private fun output(r: JsonReader): Output {

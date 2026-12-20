@@ -68,7 +68,12 @@ class GalleryTest {
         compose.waitForIdle()
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         val folder = File("build/reports/ui-previews").apply { mkdirs() }
-        folder.resolve("$screen-$variant.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        try {
+            folder.resolve("$screen-$variant.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        } finally {
+            // Release the native allocation as soon as this capture has its own PNG.
+            bitmap.recycle()
+        }
     }
 
     private fun gallery(variant: String, dark: Boolean, scale: Float) {
@@ -115,6 +120,89 @@ class GalleryTest {
         tab("Screen")
         compose.onNodeWithText("Night light").scrolled()
         capture("online-display", variant)
+        ui = ui.copy(link = Link.Online(online.copy(version = WALLPAPER_AGENT), Via.HOME, "192.168.31.166"))
+        compose.onNodeWithText("Wallpaper").scrolled().performClick()
+        capture("wallpaper", variant)
+        ui = ui.copy(link = Link.Online(online.copy(version = "1.15.0"), Via.HOME, "192.168.31.166"))
+        capture("wallpaper-update", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(link = Link.Online(online, Via.HOME, "192.168.31.166"))
+        val beforeMirror = ui.link
+        ui = ui.copy(link = Link.Online(online.copy(version = MIRROR_AGENT), Via.HOME, "192.168.31.166"))
+        compose.onNodeWithText("Mirror").scrolled().performClick()
+        capture("mirror-loading", variant)
+        // A synthetic note card. The gallery never reads or stores a real desktop image.
+        val card = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888).also { bitmap ->
+            val canvas = android.graphics.Canvas(bitmap)
+            val pen = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            canvas.drawColor(0xffdce6fc.toInt())
+            pen.color = 0xfffdfcff.toInt()
+            canvas.drawRoundRect(76f, 48f, 564f, 312f, 16f, 16f, pen)
+            pen.color = 0xff254380.toInt()
+            pen.textSize = 36f
+            canvas.drawText("Meeting notes", 118f, 148f, pen)
+            pen.textSize = 26f
+            canvas.drawText("Friday at 14:00", 118f, 205f, pen)
+        }.asImageBitmap()
+        val windows = MirrorWire.windows(File("../../protocol/fixtures/mirror-windows.json").readText())
+        ui = ui.copy(mirror = MirrorView(frame = Fetch.Ready(card), windows = windows))
+        capture("mirror", variant)
+        ui = ui.copy(mirror = ui.mirror.copy(recording = true))
+        capture("mirror-recording", variant)
+        ui = ui.copy(mirror = ui.mirror.copy(recording = false))
+        compose.onNodeWithText("Notes").scrolled().performClick()
+        ui = ui.copy(mirror = ui.mirror.copy(source = windows.first().id))
+        capture("mirror-window", variant)
+        ui = ui.copy(mirror = ui.mirror.copy(text = Fetch.Ready("Meeting notes\nFriday at 14:00")))
+        compose.onNodeWithText("Text from the screenshot").scrolled()
+        capture("mirror-ocr", variant)
+        ui = ui.copy(mirror = MirrorView(frame = Fetch.Failed("Restore the window on the PC.")))
+        compose.onNodeWithText("Mirror paused").scrolled()
+        capture("mirror-paused", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(link = beforeMirror, mirror = MirrorView())
+        val ddcLink = Link.Online(online.copy(version = MONITOR_AGENT), Via.HOME, "192.168.31.166")
+        ui = ui.copy(link = ddcLink)
+        compose.onNodeWithText("Monitors").scrolled().performClick()
+        capture("monitor-loading", variant)
+        ui = ui.copy(monitors = Fetch.Failed("Turn on DDC/CI in the monitor menu."))
+        capture("monitor-retry", variant)
+        val ddc = monitorsFrom(File("../../protocol/fixtures/monitor-ddc.json").readText())
+        ui = ui.copy(monitors = Fetch.Ready(ddc))
+        capture("monitors", variant)
+        compose.onNodeWithText("Sleep this display").scrolled()
+        capture("monitor-sleep", variant)
+        compose.onNodeWithText("Video input").scrolled().performClick()
+        capture("monitor-input", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(monitors = Fetch.Ready(listOf(ddc.first().copy(brightness = null, contrast = null, input = null, inputs = emptyList()))))
+        capture("monitor-limited", variant)
+        ui = ui.copy(link = Link.Online(online.copy(version = "1.15.0"), Via.HOME, "192.168.31.166"), monitors = Fetch.Off)
+        capture("monitor-update", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(link = Link.Online(online, Via.HOME, "192.168.31.166"))
+        ui = ui.copy(link = Link.Online(online.copy(version = NIGHT_AGENT), Via.HOME, "192.168.31.166"))
+        compose.onNodeWithText("Night light schedule").scrolled().performClick()
+        capture("night-schedule", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        val color = DisplayColor.parse(File("../../protocol/fixtures/display-color.json").readText())
+        ui = ui.copy(link = Link.Online(online.copy(version = COLOR_AGENT), Via.HOME, "192.168.31.166"), color = Fetch.Ready(color))
+        compose.onNodeWithText("Color and sync").scrolled().performClick()
+        capture("color", variant)
+        ui = ui.copy(color = Fetch.Ready(color.copy(current = null, profiles = emptyList())))
+        capture("color-default", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(color = Fetch.Off)
+        val displayModes = DisplayModes.parse(File("../../protocol/fixtures/display-modes.json").readText())
+        ui = ui.copy(link = Link.Online(online.copy(version = MODES_AGENT), Via.HOME, "192.168.31.166"), modes = Fetch.Ready(displayModes))
+        compose.onNodeWithText("Display modes").scrolled().performClick()
+        capture("display-modes", variant)
+        compose.onNodeWithText("1920 x 1080").scrolled()
+        capture("display-resolutions", variant)
+        ui = ui.copy(modes = Fetch.Ready(displayModes.copy(resolution = Resolution(1920, 1080), trial = ModeTrial("a43b78186a006080", 20000))))
+        capture("display-preview", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(modes = Fetch.Off, link = Link.Online(online, Via.HOME, "192.168.31.166"))
         // A monitor without HDR, the screen in standby, night light in a format the agent does not know.
         val limited = online.copy(display = online.display!!.copy(screenOn = false, hdr = null, nightLight = null))
         ui = ui.copy(link = Link.Online(limited, Via.HOME, "192.168.31.166"))
@@ -439,6 +527,26 @@ class GalleryTest {
         refused = true
         capture("scan-refused", variant)
     }
+
+    private fun wallpaper(variant: String, dark: Boolean, scale: Float) {
+        val photo = WallpaperPhoto(byteArrayOf(), art, 64, 64)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                FamilyTheme(dark = dark) {
+                    Surface(Modifier.fillMaxSize(), color = Surfaces.page) {
+                        WallpaperContent(photo, false, null, true, {}, {}, {})
+                    }
+                }
+            }
+        }
+        capture("wallpaper-selected", variant)
+    }
+
+    @Test fun wallpaperLight() = wallpaper("light", false, 1f)
+    @Test fun wallpaperDark() = wallpaper("dark", true, 1f)
+    @Test fun wallpaperLargeLight() = wallpaper("light-200", false, 2f)
+    @Test fun wallpaperLargeDark() = wallpaper("dark-200", true, 2f)
 
     @Test fun light() = gallery("light", false, 1f)
     @Test fun dark() = gallery("dark", true, 1f)

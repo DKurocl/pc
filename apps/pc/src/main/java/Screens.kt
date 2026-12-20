@@ -62,13 +62,16 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
         { Scenes.encode(listOfNotNull(it)) }, { Scenes.decode(it).firstOrNull() })) { mutableStateOf(null) }
     // The schedule's time being edited; -1 adds one.
     var rule by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var monitorId by rememberSaveable { mutableStateOf("") }
     val parent = { k: String? -> when (k) {
+        "monitor-input" -> "monitors"
         "licences" -> if (ui.paired != null) "settings" else null
         "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "plan", "power-schedule", "power-quiet", "power-history" -> "power"; "power-rule" -> "power-schedule"
         "power-wake" -> "power-history"; "hotkey-add" -> "hotkeys"; "mic-input" -> "mic"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
         else -> null
     } }
     val depth = { k: String? -> when (k) {
+        "monitor-input" -> 2
         null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet", "power-history", "hotkey-add", "mic-input" -> 2
         "scene-step", "scene-time", "scene-nfc", "scene-when", "power-rule", "power-wake" -> 3
         else -> 1
@@ -98,10 +101,17 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "mic" -> MicPage(ui, actions, { page = it }, back)
                 "mic-input" -> MicInputPage(ui, actions, back)
                 "night-limit" -> NightLimitPage(ui, actions, back)
+                "night-schedule" -> NightSchedulePage(ui, actions, back)
                 "listen" -> ListenPage(ui, back)
                 "pc-screen" -> PcScreenPage(ui, actions, now, back)
                 "media-sleep" -> MediaSleepPage(ui, actions, back)
+                "monitors" -> MonitorPage(ui, actions, { monitorId = it; page = "monitor-input" }, back)
+                "monitor-input" -> MonitorInputPage(ui, actions, monitorId, back)
+                "mirror" -> MirrorPage(ui, actions, shown == "mirror", back)
+                "color" -> ColorPage(ui, actions, back)
+                "wallpaper" -> WallpaperPage(ui, back)
                 "refresh" -> RefreshPage(ui, actions, back)
+                "modes" -> ModesPage(ui, actions, back)
                 "touchpad" -> TouchpadPage(ui, actions, back)
                 "keyboard" -> KeyboardPage(ui, actions, back)
                 "hotkeys" -> HotkeysPage(ui, actions, { page = it }, back)
@@ -453,6 +463,21 @@ private fun DisplayGroup(state: PcState, actions: Actions, open: (String) -> Uni
     rows += { place -> FamilyRow(place, "Refresh rate", "${d.refresh} Hz at ${d.width} x ${d.height}", leading = { EntryIcon(Glyph.SPEED) },
         enabled = d.rates.size > 1) { open("refresh") } }
     d.nightLight?.let { on -> rows += { place -> SwitchRow(place, "Night light", null, on) { actions.nightLight(it) } } }
+    if (d.nightLight != null || state.nightSchedule != null) rows += { place ->
+        FamilyRow(place, "Night light schedule", if (!agentAtLeast(state.version, NIGHT_AGENT)) "Needs PC Agent $NIGHT_AGENT"
+            else state.nightSchedule?.let { "${dayTime(it.from)} to ${dayTime(it.to)}" } ?: "Off",
+            leading = { EntryIcon(Glyph.SCHEDULE) }) { open("night-schedule") }
+    }
+    rows += { place -> FamilyRow(place, "Monitors", monitorRequirement(state) ?: "Brightness, contrast, video input and sleep",
+        leading = { EntryIcon(Glyph.TV) }) { open("monitors") } }
+    rows += { place -> FamilyRow(place, "Mirror", "View a screen or window, click and save screenshots",
+        leading = { EntryIcon(Glyph.TV) }) { open("mirror") } }
+    rows += { place -> FamilyRow(place, "Display modes", "Resolution, rotation, scale and projection",
+        leading = { EntryIcon(Glyph.TV) }) { open("modes") } }
+    rows += { place -> FamilyRow(place, "Color and sync", "Color profile, G-Sync and V-Sync",
+        leading = { EntryIcon(Glyph.GRAPHIC_EQ) }) { open("color") } }
+    rows += { place -> FamilyRow(place, "Wallpaper", wallpaperIssue(state) ?: "Choose a photo from this phone",
+        leading = { EntryIcon(Glyph.IMAGE) }) { open("wallpaper") } }
     FamilyGroup("Display", rows)
 }
 
