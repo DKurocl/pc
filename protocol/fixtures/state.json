@@ -15,12 +15,20 @@
       { "id": "system", "name": "System sounds", "volume": 100, "muted": false },
       { "id": "c:\\users\\owner\\appdata\\roaming\\spotify\\spotify.exe", "name": "Spotify", "volume": 80, "muted": false },
       { "id": "c:\\program files\\google\\chrome\\application\\chrome.exe", "name": "Google Chrome", "volume": 100, "muted": true }
-    ]
+    ],
+    "mic": {
+      "inputs": [
+        { "id": "{0.0.1.00000000}.{d4}", "name": "Microphone (Razer Barracuda X 2.4)", "isDefault": true },
+        { "id": "{0.0.1.00000000}.{e5}", "name": "Microphone (Logitech BRIO)", "isDefault": false }
+      ],
+      "volume": 70,
+      "muted": false
+    }
   },
   "media": {
     "sessions": [
-      { "id": "Spotify.exe", "app": "Spotify", "title": "Windowlicker", "artist": "Aphex Twin", "playing": true, "canPlayPause": true, "canNext": true, "canPrevious": true, "art": "3f2a9c1d" },
-      { "id": "chrome", "app": "Google Chrome", "title": "A video", "artist": "", "playing": false, "canPlayPause": true, "canNext": false, "canPrevious": false, "art": null }
+      { "id": "Spotify.exe", "app": "Spotify", "title": "Windowlicker", "artist": "Aphex Twin", "playing": true, "canPlayPause": true, "canNext": true, "canPrevious": true, "art": "3f2a9c1d", "positionMs": 95000, "durationMs": 366000, "updatedMs": 1766179800000, "canSeek": true },
+      { "id": "chrome", "app": "Google Chrome", "title": "A video", "artist": "", "playing": false, "canPlayPause": true, "canNext": false, "canPrevious": false, "art": null, "positionMs": null, "durationMs": null, "updatedMs": null, "canSeek": false }
     ],
     "current": "Spotify.exe"
   },
@@ -47,5 +55,7 @@
       { "days": [7], "hour": 2, "minute": 0, "action": "shutdown" }
     ],
     "quiet": { "action": "sleep", "downloads": true, "work": false, "idleMinutes": 30 }
-  }
+  },
+  "nightLimit": { "from": 1380, "to": 420, "max": 20 },
+  "mediaSleep": 1766181600
 }

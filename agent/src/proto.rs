@@ -29,6 +29,47 @@ pub struct State {
     /// Keep awake and the power plan (M11a).
     #[serde(default)]
     pub power: PowerState,
+    /// The night volume limit (M13a), kept by the service.
+    #[serde(default)]
+    pub night_limit: Option<NightLimit>,
+    /// When the media sleep timer pauses the media (Unix seconds).
+    #[serde(default)]
+    pub media_sleep: Option<i64>,
+}
+
+/// PUT /v1/sound/night-limit (M13a): from `from` to `to` (minutes after local midnight; the window may cross
+/// midnight) the volume is kept at or below `max`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NightLimit {
+    pub from: u16,
+    pub to: u16,
+    pub max: u8,
+}
+
+/// PUT /v1/media/sleep (M13a).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MediaSleepRequest {
+    pub minutes: u32,
+}
+
+/// The default microphone (M13a), read by the tray helper.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Mic {
+    pub inputs: Vec<Output>,
+    /// 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
+}
+
+/// PUT /v1/sound/mic (M13a).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MicRequest {
+    pub volume: Option<u8>,
+    pub muted: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -365,6 +406,9 @@ pub struct Sound {
     /// The volume mixer's apps (SPEC.md 1.7), by name.
     #[serde(default)]
     pub apps: Vec<AppVolume>,
+    /// The default microphone, when there is one (M13a).
+    #[serde(default)]
+    pub mic: Option<Mic>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -420,6 +464,15 @@ pub struct MediaSession {
     pub can_previous: bool,
     /// Changes whenever the artwork changes; `None` when the session has none.
     pub art: Option<String>,
+    /// Where it was at `updated_ms` (Unix milliseconds), and how long it is, when the app tells (M13a).
+    #[serde(default)]
+    pub position_ms: Option<u64>,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+    #[serde(default)]
+    pub updated_ms: Option<i64>,
+    #[serde(default)]
+    pub can_seek: bool,
 }
 
 /// The monitor (SPEC.md 1.5), read by the tray helper.
@@ -481,6 +534,10 @@ pub enum MediaAction {
     Playpause,
     Next,
     Previous,
+    /// To `position_ms` (M13a).
+    Seek,
+    /// Only pauses; the media sleep timer uses it.
+    Pause,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -534,6 +591,9 @@ pub struct MediaRequest {
     pub action: MediaAction,
     /// The session to control; the current one when absent.
     pub session: Option<String>,
+    /// For a seek.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position_ms: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

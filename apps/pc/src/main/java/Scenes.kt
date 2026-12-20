@@ -37,6 +37,7 @@ sealed interface Step {
     /** A shortcut pressed on the PC: a macro's keys (docs/IDEAS.md 95). */
     data class Keys(val mods: Int, val vk: Int) : Step
     data class Type(val text: String) : Step
+    data class MicMute(val on: Boolean) : Step
 
     /** Lower case; [Scene.summary] capitalises the first. */
     fun label(): String = when (this) {
@@ -56,6 +57,7 @@ sealed interface Step {
         is Output -> "output $name"
         is Launch -> "start $name"
         is Wait -> "wait $seconds s"
+        is MicMute -> if (on) "mute the microphone" else "unmute the microphone"
         is Keys -> "press ${keyLabel(mods, vk)}"
         is Type -> "type \"${if (text.length > 24) text.take(23) + "..." else text}\""
     }
@@ -74,6 +76,7 @@ sealed interface Step {
         is Output -> JSONObject().put("kind", "output").put("id", id).put("name", name)
         is Launch -> JSONObject().put("kind", "launch").put("id", id).put("name", name)
         is Wait -> JSONObject().put("kind", "wait").put("seconds", seconds)
+        is MicMute -> JSONObject().put("kind", "micmute").put("on", on)
         is Keys -> JSONObject().put("kind", "keys").put("mods", mods).put("vk", vk)
         is Type -> JSONObject().put("kind", "type").put("text", text)
     }
@@ -94,6 +97,7 @@ sealed interface Step {
             "output" -> Output(j.getString("id"), j.getString("name"))
             "launch" -> Launch(j.getString("id"), j.getString("name"))
             "wait" -> Wait(j.getInt("seconds").coerceIn(1, 600))
+            "micmute" -> MicMute(j.getBoolean("on"))
             "keys" -> Keys(j.getInt("mods") and 15, j.getInt("vk")).takeIf { it.vk in 1..255 }
             "type" -> Type(j.getString("text").take(Input.MAX_TEXT / 4)).takeIf { it.text.isNotEmpty() }
             else -> null

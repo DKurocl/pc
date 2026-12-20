@@ -16,6 +16,7 @@ mod proto;
 mod quiet;
 mod sensors;
 mod server;
+mod sound;
 mod timer;
 mod tls;
 #[cfg(windows)]

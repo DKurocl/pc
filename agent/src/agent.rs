@@ -104,6 +104,8 @@ struct Inner {
     awake_until: Option<i64>,
     plans: (Vec<PowerPlan>, Option<String>),
     schedule: Vec<PowerRule>,
+    night_limit: Option<NightLimit>,
+    media_sleep: Option<i64>,
     /// The schedule's time last turned into a timer, so a cancelled one is not set again.
     schedule_armed: Option<i64>,
     quiet: Option<crate::quiet::Watch>,
@@ -156,6 +158,7 @@ impl Agent {
         let launch = load(&dir, "launch.json").unwrap_or_default();
         let relay = load(&dir, "relay.json");
         let schedule = load(&dir, "schedule.json").unwrap_or_default();
+        let night_limit = load(&dir, "night-limit.json").unwrap_or_default();
         let own = load(&dir, "power-log.json").unwrap_or_default();
         let wake_off = load(&dir, "wake-off.json").unwrap_or_default();
         let restarted = dir
@@ -193,6 +196,8 @@ impl Agent {
                 awake_until: None,
                 plans: (Vec::new(), None),
                 schedule,
+                night_limit,
+                media_sleep: None,
                 schedule_armed: None,
                 quiet: None,
                 timer_by: By::Timer,
@@ -367,6 +372,7 @@ impl Agent {
             schedule: g.schedule.clone(),
             quiet: g.quiet.as_ref().map(|w| w.want.clone()),
         };
+        let (night_limit, media_sleep) = (g.night_limit.clone(), g.media_sleep);
         let (timer, sound, media, display, launch, monitor) = (
             g.timers.current.clone(),
             g.sound.clone(),
@@ -392,6 +398,8 @@ impl Agent {
             monitor,
             logon,
             power,
+            night_limit,
+            media_sleep,
         }
     }
 
@@ -644,9 +652,32 @@ impl Agent {
                 }
                 self.call("sound.app", json!(r))
             }),
-            ("POST", "/v1/media") => {
-                parse::<MediaRequest>(req).and_then(|r| self.call("media.command", json!(r)))
+            ("POST", "/v1/media") => parse::<MediaRequest>(req).and_then(|r| {
+                if r.action == MediaAction::Seek && r.position_ms.is_none() {
+                    return Err(Response::error(
+                        400,
+                        "bad_request",
+                        "A seek needs positionMs",
+                    ));
+                }
+                self.call("media.command", json!(r))
+            }),
+            ("PUT", "/v1/media/sleep") => {
+                parse::<MediaSleepRequest>(req).and_then(|r| self.set_media_sleep(Some(r.minutes)))
             }
+            ("DELETE", "/v1/media/sleep") => self.set_media_sleep(None),
+            ("PUT", "/v1/sound/night-limit") => {
+                parse::<NightLimit>(req).and_then(|l| self.set_night_limit(Some(l)))
+            }
+            ("DELETE", "/v1/sound/night-limit") => self.set_night_limit(None),
+            ("PUT", "/v1/sound/mic") => parse::<MicRequest>(req).and_then(|r| {
+                if r.volume.is_some_and(|v| v > 100) || (r.volume.is_none() && r.muted.is_none()) {
+                    return Err(Response::error(400, "bad_request", "Volume is 0 to 100"));
+                }
+                self.call("sound.mic", json!(r))
+            }),
+            ("PUT", "/v1/sound/mic/input") => parse::<OutputRequest>(req)
+                .and_then(|r| self.call("sound.mic.input", json!({"id": r.id}))),
             ("GET", "/v1/media/art") => self.art(req),
             ("PUT", "/v1/display/screen") => parse::<SwitchRequest>(req)
                 .and_then(|r| self.call("display.screen", json!({"on": r.on}))),
@@ -1043,6 +1074,136 @@ impl Agent {
         Ok(Response::empty(204))
     }
 
+    /// Turns the volume down to the night limit when it is above it (on its own thread: the helper's reply would
+    /// come on the thread that delivers this event).
+    fn keep_night_limit(&self, g: &Inner, volume: Option<u8>) {
+        let Some(max) = volume.and_then(|v| {
+            crate::sound::clamp(
+                g.night_limit.as_ref(),
+                v,
+                self.sys.now(),
+                self.sys.utc_offset(),
+            )
+        }) else {
+            return;
+        };
+        if let Some(h) = self.helper() {
+            std::thread::spawn(move || {
+                if let Err(e) = h.call("sound.volume", json!({"volume": max})) {
+                    crate::log(&format!("night limit: {e}"));
+                }
+            });
+        }
+    }
+
+    fn set_night_limit(&self, limit: Option<NightLimit>) -> Result<Response, Response> {
+        if limit.as_ref().is_some_and(|l| !crate::sound::valid(l)) {
+            return Err(Response::error(
+                400,
+                "bad_request",
+                "The limit is from and to a minute of the day (0 to 1439, not the same) and a volume of 0 to 100",
+            ));
+        }
+        let mut g = self.lock();
+        match &limit {
+            Some(l) => self.save("night-limit.json", l),
+            None => self.save("night-limit.json", &Value::Null),
+        }
+        g.night_limit = limit;
+        let volume = g.sound.as_ref().map(|s| s.volume);
+        self.keep_night_limit(&g, volume);
+        self.bump(&mut g);
+        Ok(Response::empty(204))
+    }
+
+    /// Pauses the media in `minutes`, fading the volume over the last [`crate::sound::FADE`] seconds, or stops.
+    fn set_media_sleep(&self, minutes: Option<u32>) -> Result<Response, Response> {
+        if minutes.is_some_and(|m| m == 0 || m > crate::sound::MAX_SLEEP_MINUTES) {
+            return Err(Response::error(
+                400,
+                "bad_request",
+                "The media sleep timer is 1 to 240 minutes",
+            ));
+        }
+        if minutes.is_some() && self.helper().is_none() {
+            return Err(not_signed_in());
+        }
+        let mut g = self.lock();
+        let start = g.media_sleep.is_none() && minutes.is_some();
+        g.media_sleep = minutes.map(|m| self.sys.now() + m as i64 * 60);
+        self.bump(&mut g);
+        drop(g);
+        self.timer_cv.notify_all();
+        if start && let Some(me) = self.me.upgrade() {
+            std::thread::spawn(move || me.media_sleep_loop());
+        }
+        Ok(Response::empty(204))
+    }
+
+    /// Waits for the media sleep timer, fades and pauses; a cancelled timer puts the volume back.
+    fn media_sleep_loop(&self) {
+        let mut start: Option<u8> = None;
+        let restore = |start: Option<u8>| {
+            if let (Some(v), Some(h)) = (start, self.helper()) {
+                let _ = h.call("sound.volume", json!({"volume": v}));
+            }
+        };
+        loop {
+            let g = self.lock();
+            if g.stopping {
+                return;
+            }
+            let Some(due) = g.media_sleep else {
+                drop(g);
+                restore(start);
+                return;
+            };
+            let volume = g.sound.as_ref().map(|s| s.volume);
+            drop(g);
+            let left = due - self.sys.now();
+            if left <= 0 {
+                if let Some(h) = self.helper() {
+                    let media: Option<Media> = self.lock().media.clone();
+                    for s in media.iter().flat_map(|m| &m.sessions).filter(|s| s.playing) {
+                        let _ =
+                            h.call("media.command", json!({"action": "pause", "session": s.id}));
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(
+                    self.power_delay_ms
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                ));
+                restore(start);
+                let mut g = self.lock();
+                if g.media_sleep == Some(due) {
+                    g.media_sleep = None;
+                    self.bump(&mut g);
+                }
+                crate::log("the media sleep timer paused the media");
+                return;
+            }
+            if left <= crate::sound::FADE {
+                let from = *start.get_or_insert(volume.unwrap_or(0));
+                let v = crate::sound::faded(from, left);
+                if volume != Some(v)
+                    && let Some(h) = self.helper()
+                {
+                    let _ = h.call("sound.volume", json!({"volume": v}));
+                }
+            }
+            let wait = if left <= crate::sound::FADE + 1 {
+                1
+            } else {
+                (left - crate::sound::FADE).min(30)
+            };
+            let g = self.lock();
+            let _ = self
+                .timer_cv
+                .wait_timeout(g, Duration::from_secs(wait as u64))
+                .unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
     /// Starts watching for the PC to go quiet, or stops.
     fn set_quiet(&self, want: Option<Quiet>) -> Result<Response, Response> {
         if let Some(q) = &want {
@@ -1108,9 +1269,15 @@ impl Agent {
         }
     }
 
-    /// Reads the power plans again, ends a keep awake that ran out, and turns the schedule's next time into a
-    /// timer [`crate::quiet::ARM_LEAD`] ahead of it.
+    /// Reads the power plans again, ends a keep awake that ran out, keeps the night volume limit as its window
+    /// starts, and turns the schedule's next time into a timer [`crate::quiet::ARM_LEAD`] ahead of it.
     pub fn power_tick(&self) {
+        {
+            let g = self.lock();
+            if g.media_sleep.is_none() {
+                self.keep_night_limit(&g, g.sound.as_ref().map(|s| s.volume));
+            }
+        }
         let plans = self.sys.plans();
         let now = self.sys.now();
         let offset = self.sys.utc_offset();
@@ -1302,7 +1469,14 @@ impl Agent {
     pub fn on_helper_event(&self, op: &str, args: Value) {
         let mut g = self.lock();
         match op {
-            "sound" => g.sound = serde_json::from_value(args).ok(),
+            "sound" => {
+                g.sound = serde_json::from_value(args).ok();
+                let volume = g.sound.as_ref().map(|s| s.volume);
+                // Not while the media sleep timer fades: it turns the volume down itself and back up after.
+                if g.media_sleep.is_none() {
+                    self.keep_night_limit(&g, volume);
+                }
+            }
             "media" => g.media = serde_json::from_value(args).ok(),
             "display" => g.display = serde_json::from_value(args).ok(),
             _ => return,
@@ -1466,6 +1640,10 @@ const KNOWN: &[&str] = &[
     "/v1/sound/volume",
     "/v1/sound/mute",
     "/v1/sound/app",
+    "/v1/sound/mic",
+    "/v1/sound/mic/input",
+    "/v1/sound/night-limit",
+    "/v1/media/sleep",
     "/v1/launch",
     "/v1/info",
     "/v1/relay",
@@ -2195,6 +2373,187 @@ pub mod tests {
             json!({"action": "playpause", "session": "Spotify.exe"})
         );
         assert_eq!(calls[6].1, json!({"action": "next", "session": null}));
+    }
+
+    #[test]
+    fn mic_seek_and_night_limit() {
+        let r = rig();
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let mic = include_str!("../../protocol/fixtures/mic-request.json");
+        assert_eq!(r.ok("PUT", "/v1/sound/mic", mic).status, 204);
+        assert_eq!(r.ok("PUT", "/v1/sound/mic", "{}").status, 400);
+        assert_eq!(
+            r.ok(
+                "PUT",
+                "/v1/sound/mic/input",
+                r#"{"id":"{0.0.1.00000000}.{e5}"}"#
+            )
+            .status,
+            204
+        );
+        let seek = include_str!("../../protocol/fixtures/media-seek.json");
+        assert_eq!(r.ok("POST", "/v1/media", seek).status, 204);
+        assert_eq!(
+            r.ok("POST", "/v1/media", r#"{"action":"seek"}"#).status,
+            400
+        );
+        {
+            let calls = h.calls.lock().unwrap();
+            let ops: Vec<&str> = calls.iter().map(|(o, _)| o.as_str()).collect();
+            assert_eq!(ops, ["sound.mic", "sound.mic.input", "media.command"]);
+            assert_eq!(calls[0].1, json!({"volume": 55, "muted": true}));
+            assert_eq!(calls[2].1, serde_json::from_str::<Value>(seek).unwrap());
+        }
+        // 01:00 in Kyiv: the night limit is on.
+        r.now.store(1_797_724_800 - KYIV + 3600, Ordering::SeqCst);
+        let fixture: State =
+            serde_json::from_str(include_str!("../../protocol/fixtures/state.json")).unwrap();
+        r.agent.on_helper_event("sound", json!(fixture.sound));
+        let limit = include_str!("../../protocol/fixtures/night-limit.json");
+        assert_eq!(
+            r.ok(
+                "PUT",
+                "/v1/sound/night-limit",
+                r#"{"from":60,"to":60,"max":20}"#
+            )
+            .status,
+            400
+        );
+        assert_eq!(r.ok("PUT", "/v1/sound/night-limit", limit).status, 204);
+        let state: State = serde_json::from_slice(&r.ok("GET", "/v1/state", "").body).unwrap();
+        assert_eq!(
+            state.night_limit,
+            Some(NightLimit {
+                from: 1380,
+                to: 420,
+                max: 20
+            })
+        );
+        let turned = || {
+            for _ in 0..50 {
+                let c = h
+                    .calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|(o, a)| o == "sound.volume" && a["volume"] == 20)
+                    .count();
+                if c > 0 {
+                    return c;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            0
+        };
+        assert_eq!(turned(), 1);
+        // A volume turned up again in the night comes back down.
+        r.agent.on_helper_event("sound", json!(fixture.sound));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            h.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(o, a)| o == "sound.volume" && a["volume"] == 20)
+                .count(),
+            2
+        );
+        // In the day it is left alone.
+        r.now
+            .store(1_797_724_800 - KYIV + 12 * 3600, Ordering::SeqCst);
+        r.agent.on_helper_event("sound", json!(fixture.sound));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(
+            h.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(o, _)| o == "sound.volume")
+                .count(),
+            2
+        );
+        assert_eq!(r.ok("DELETE", "/v1/sound/night-limit", "").status, 204);
+    }
+
+    #[test]
+    fn media_sleep_fades_then_pauses() {
+        let r = rig();
+        r.agent.power_delay_ms.store(0, Ordering::SeqCst);
+        assert_eq!(
+            r.ok(
+                "PUT",
+                "/v1/media/sleep",
+                include_str!("../../protocol/fixtures/media-sleep.json")
+            )
+            .status,
+            503
+        );
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let fixture: State =
+            serde_json::from_str(include_str!("../../protocol/fixtures/state.json")).unwrap();
+        r.agent.on_helper_event("sound", json!(fixture.sound));
+        r.agent.on_helper_event("media", json!(fixture.media));
+        assert_eq!(
+            r.ok("PUT", "/v1/media/sleep", r#"{"minutes":0}"#).status,
+            400
+        );
+        let now = r.now.load(Ordering::SeqCst);
+        assert_eq!(
+            r.ok(
+                "PUT",
+                "/v1/media/sleep",
+                include_str!("../../protocol/fixtures/media-sleep.json")
+            )
+            .status,
+            204
+        );
+        let due = now + 30 * 60;
+        assert_eq!(r.agent.state().media_sleep, Some(due));
+        type Calls = [(String, Value)];
+        let wait_for = |pred: &dyn Fn(&Calls) -> bool| {
+            for _ in 0..100 {
+                if pred(&h.calls.lock().unwrap()) {
+                    return true;
+                }
+                r.agent.timer_cv.notify_all();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            false
+        };
+        // Half way through the fade: 42 is down to 21.
+        r.now.store(due - 15, Ordering::SeqCst);
+        assert!(wait_for(&|c| c
+            .iter()
+            .any(|(o, a)| o == "sound.volume" && a["volume"] == 21)));
+        r.now.store(due, Ordering::SeqCst);
+        assert!(wait_for(&|c| c
+            .iter()
+            .any(|(o, a)| o == "media.command" && a["action"] == "pause")));
+        // Only the playing session is paused, and the volume goes back to where it was.
+        assert!(wait_for(&|c| c
+            .last()
+            .is_some_and(|(o, a)| o == "sound.volume" && a["volume"] == 42)));
+        let paused: Vec<Value> = h
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(o, _)| o == "media.command")
+            .map(|(_, a)| a.clone())
+            .collect();
+        assert_eq!(
+            paused,
+            [json!({"action": "pause", "session": "Spotify.exe"})]
+        );
+        for _ in 0..50 {
+            if r.agent.state().media_sleep.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(r.agent.state().media_sleep, None);
     }
 
     #[test]

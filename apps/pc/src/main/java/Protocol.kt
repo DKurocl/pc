@@ -22,7 +22,19 @@ data class PcState(
     val monitor: Monitor? = null,
     val logon: Logon = Logon(null, null, false),
     val power: PowerState = PowerState(null, emptyList(), null),
+    /** The night volume limit (M13a), kept on the PC. */
+    val nightLimit: NightLimit? = null,
+    /** When the media sleep timer pauses the media (Unix seconds). */
+    val mediaSleep: Long? = null,
 )
+
+/** From [from] to [to] (minutes after midnight on the PC; the window may cross midnight) the volume stays at or below [max]. */
+data class NightLimit(val from: Int, val to: Int, val max: Int) {
+    fun json(): String = org.json.JSONObject().put("from", from).put("to", to).put("max", max).toString()
+}
+
+/** The default microphone (M13a). */
+data class Mic(val inputs: List<Output>, val volume: Int, val muted: Boolean)
 
 /** Keep awake and Windows' power plans (M11a), the weekly schedule and the watch for quiet (M11b). */
 data class PowerState(
@@ -119,7 +131,7 @@ data class PcInfo(val cpu: String, val gpu: String, val board: String, val memor
 data class Wake(val ready: Boolean, val missing: List<String>, val mac: String, val broadcast: String?)
 data class Addresses(val home: String?, val tailscale: String?, val port: Int)
 data class Output(val id: String, val name: String, val isDefault: Boolean)
-data class Sound(val outputs: List<Output>, val volume: Int, val muted: Boolean, val apps: List<AppVolume> = emptyList())
+data class Sound(val outputs: List<Output>, val volume: Int, val muted: Boolean, val apps: List<AppVolume> = emptyList(), val mic: Mic? = null)
 /** An app in the PC's volume mixer (SPEC.md 1.7); [id] is its program path, or `system`. */
 data class AppVolume(val id: String, val name: String, val volume: Int, val muted: Boolean)
 
@@ -135,7 +147,16 @@ data class LaunchChoices(val apps: List<LaunchChoice>, val games: List<LaunchCho
 data class Session(
     val id: String, val app: String, val title: String, val artist: String, val playing: Boolean,
     val canPlayPause: Boolean, val canNext: Boolean, val canPrevious: Boolean, val art: String?,
-)
+    /** Where it was at [updatedMs] (Unix milliseconds) and how long it is, when the app tells (M13a). */
+    val positionMs: Long? = null, val durationMs: Long? = null, val updatedMs: Long? = null, val canSeek: Boolean = false,
+) {
+    /** Where it is at [nowMs]: still while paused, moving on while playing, never past the end. */
+    fun positionAt(nowMs: Long): Long? {
+        val p = positionMs ?: return null
+        val moved = if (playing && updatedMs != null) (nowMs - updatedMs).coerceAtLeast(0) else 0
+        return (p + moved).coerceAtMost(durationMs ?: Long.MAX_VALUE)
+    }
+}
 data class Media(val sessions: List<Session>, val current: String?)
 
 /** The monitor (SPEC.md 1.5). [hdr] is null without HDR; [nightLight] is null when the agent does not know Windows' format. */
@@ -172,6 +193,8 @@ object Json {
         var monitor: Monitor? = null
         var logon = Logon(null, null, false)
         var power = PowerState(null, emptyList(), null)
+        var nightLimit: NightLimit? = null
+        var mediaSleep: Long? = null
         r.obj { key ->
             when (key) {
                 "pc" -> {
@@ -197,12 +220,13 @@ object Json {
                     action?.let { Timer(it, due) }
                 }
                 "sound" -> sound = r.orNull {
-                    var outputs = emptyList<Output>(); var volume = 0; var muted = false; var apps = emptyList<AppVolume>()
+                    var outputs = emptyList<Output>(); var volume = 0; var muted = false; var apps = emptyList<AppVolume>(); var mic: Mic? = null
                     r.obj { when (it) {
-                        "outputs" -> outputs = r.list {
-                            var id = ""; var name = ""; var isDefault = false
-                            r.obj { k -> when (k) { "id" -> id = r.nextString(); "name" -> name = r.nextString(); "isDefault" -> isDefault = r.nextBoolean(); else -> r.skipValue() } }
-                            Output(id, name, isDefault)
+                        "outputs" -> outputs = r.list { output(r) }
+                        "mic" -> mic = r.orNull {
+                            var inputs = emptyList<Output>(); var v = 0; var m = false
+                            r.obj { k -> when (k) { "inputs" -> inputs = r.list { output(r) }; "volume" -> v = r.nextInt(); "muted" -> m = r.nextBoolean(); else -> r.skipValue() } }
+                            Mic(inputs, v, m)
                         }
                         "apps" -> apps = r.list {
                             var id = ""; var name = ""; var v = 0; var m = false
@@ -210,7 +234,7 @@ object Json {
                             AppVolume(id, name, v, m)
                         }
                         "volume" -> volume = r.nextInt(); "muted" -> muted = r.nextBoolean(); else -> r.skipValue() } }
-                    Sound(outputs, volume, muted, apps)
+                    Sound(outputs, volume, muted, apps, mic)
                 }
                 "media" -> media = r.orNull {
                     var sessions = emptyList<Session>(); var current: String? = null
@@ -264,12 +288,24 @@ object Json {
                         else -> r.skipValue() } }
                     PowerState(until, plans, plan, schedule, quiet)
                 } ?: power
+                "nightLimit" -> nightLimit = r.orNull {
+                    var from = 0; var to = 0; var max = 0
+                    r.obj { k -> when (k) { "from" -> from = r.nextInt(); "to" -> to = r.nextInt(); "max" -> max = r.nextInt(); else -> r.skipValue() } }
+                    NightLimit(from, to, max)
+                }
+                "mediaSleep" -> mediaSleep = r.orNull { r.nextLong() }
                 else -> r.skipValue()
             }
         }
         val (name, version, signedIn) = pc ?: error("no pc")
         PcState(name, version, signedIn, wake ?: Wake(false, emptyList(), "", null), addresses ?: Addresses(null, null, PORT),
-            timer, sound, media, display, launch, monitor, logon, power)
+            timer, sound, media, display, launch, monitor, logon, power, nightLimit, mediaSleep)
+    }
+
+    private fun output(r: JsonReader): Output {
+        var id = ""; var name = ""; var isDefault = false
+        r.obj { k -> when (k) { "id" -> id = r.nextString(); "name" -> name = r.nextString(); "isDefault" -> isDefault = r.nextBoolean(); else -> r.skipValue() } }
+        return Output(id, name, isDefault)
     }
 
     private fun monitor(r: JsonReader): Monitor {
@@ -379,13 +415,15 @@ object Json {
         val s = HashMap<String, Any?>()
         r.obj { k ->
             when (k) {
-                "playing", "canPlayPause", "canNext", "canPrevious" -> s[k] = r.nextBoolean()
+                "playing", "canPlayPause", "canNext", "canPrevious", "canSeek" -> s[k] = r.nextBoolean()
                 "id", "app", "title", "artist", "art" -> s[k] = r.stringOrNull()
+                "positionMs", "durationMs", "updatedMs" -> s[k] = r.orNull { r.nextLong() }
                 else -> r.skipValue()
             }
         }
         return Session(s["id"] as? String ?: "", s["app"] as? String ?: "", s["title"] as? String ?: "", s["artist"] as? String ?: "",
-            s["playing"] == true, s["canPlayPause"] == true, s["canNext"] == true, s["canPrevious"] == true, s["art"] as? String)
+            s["playing"] == true, s["canPlayPause"] == true, s["canNext"] == true, s["canPrevious"] == true, s["art"] as? String,
+            s["positionMs"] as? Long, s["durationMs"] as? Long, s["updatedMs"] as? Long, s["canSeek"] == true)
     }
 
     /** The token from a pairing answer. */

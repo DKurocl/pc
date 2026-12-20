@@ -321,3 +321,16 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   (10 minutes quiet, 2 minutes out of reach), so it never sits in the shade all day. Media notifications need no
   notification permission.
 - The icons come from the kit's Material Symbols font (filled), like the scene shortcut icon.
+
+## Microphone, night limit, media sleep and seeking (M13a, 2026-12-20)
+
+- The night limit and the media sleep timer live on the PC, not the phone, so they hold with the phone asleep or
+  away. The limit acts on every volume change and every 30 s (so it starts on time); it waits while the sleep
+  timer fades, which turns the volume down itself and puts it back after pausing.
+- The sleep timer pauses only what plays, with a plain pause, never a toggle, so a paused app does not start.
+- Sound profiles are scenes: a scene already holds output, volume and mute, runs with one tap, can be pinned,
+  scheduled and put on a tag. "Save the sound as a scene" makes one from the PC's sound now.
+- The position is sent as where it was and when, and the phone moves it on while it plays, so the events stream
+  carries no tick every second.
+- Loudness equalisation (23) is a per-device enhancement with no public API in Windows 11; flipping it means
+  writing driver property keys, which differ by driver. Left out.

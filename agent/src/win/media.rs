@@ -21,7 +21,7 @@ const MAX_ART: u64 = 2 * 1024 * 1024;
 struct Inner {
     mgr: Manager,
     tx: Sender<()>,
-    subscribed: Mutex<Vec<(Session, i64, i64)>>,
+    subscribed: Mutex<Vec<(Session, i64, i64, i64)>>,
     names: Mutex<HashMap<String, String>>,
 }
 
@@ -124,6 +124,25 @@ impl MediaControl {
         let has_art = props.as_ref().is_some_and(|p| p.Thumbnail().is_ok());
         let info = s.GetPlaybackInfo()?;
         let c = info.Controls()?;
+        // TimeSpan and DateTime count 100 ns ticks; DateTime from 1601.
+        let timeline = s.GetTimelineProperties().ok();
+        let end = timeline
+            .as_ref()
+            .and_then(|t| t.EndTime().ok())
+            .map(|d| d.duration)
+            .filter(|d| *d > 0);
+        let (position_ms, duration_ms, updated_ms) = match (&timeline, end) {
+            (Some(t), Some(end)) => (
+                t.Position()
+                    .ok()
+                    .map(|p| (p.duration.max(0) / 10_000) as u64),
+                Some((end / 10_000) as u64),
+                t.LastUpdatedTime()
+                    .ok()
+                    .map(|d| d.universal_time / 10_000 - 11_644_473_600_000),
+            ),
+            _ => (None, None, None),
+        };
         Ok(MediaSession {
             app: self.name(&id),
             playing: info.PlaybackStatus()? == Status::Playing,
@@ -133,6 +152,10 @@ impl MediaControl {
             can_next: c.IsNextEnabled()?,
             can_previous: c.IsPreviousEnabled()?,
             art: has_art.then(|| art_version(&id, &title, &artist)),
+            can_seek: duration_ms.is_some() && c.IsPlaybackPositionEnabled().unwrap_or(false),
+            position_ms,
+            duration_ms,
+            updated_ms,
             id,
             title,
             artist,
@@ -158,12 +181,13 @@ impl MediaControl {
 
     fn resubscribe(&self) -> windows::core::Result<()> {
         let mut subs = self.0.subscribed.lock().unwrap_or_else(|e| e.into_inner());
-        for (s, a, b) in subs.drain(..) {
+        for (s, a, b, c) in subs.drain(..) {
             let _ = s.RemoveMediaPropertiesChanged(a);
             let _ = s.RemovePlaybackInfoChanged(b);
+            let _ = s.RemoveTimelinePropertiesChanged(c);
         }
         for s in self.0.mgr.GetSessions()? {
-            let (t1, t2) = (self.0.tx.clone(), self.0.tx.clone());
+            let (t1, t2, t3) = (self.0.tx.clone(), self.0.tx.clone(), self.0.tx.clone());
             let a = s.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
                 let _ = t1.send(());
                 Ok(())
@@ -172,12 +196,22 @@ impl MediaControl {
                 let _ = t2.send(());
                 Ok(())
             }))?;
-            subs.push((s, a, b));
+            // Apps send the timeline when a track starts, on a seek and every few seconds while playing.
+            let c = s.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+                let _ = t3.send(());
+                Ok(())
+            }))?;
+            subs.push((s, a, b, c));
         }
         Ok(())
     }
 
-    pub fn command(&self, action: MediaAction, session: Option<&str>) -> Result<(), String> {
+    pub fn command(
+        &self,
+        action: MediaAction,
+        session: Option<&str>,
+        position_ms: Option<u64>,
+    ) -> Result<(), String> {
         let s = self
             .session(session)
             .map_err(|_| "Nothing playing".to_string())?;
@@ -185,6 +219,11 @@ impl MediaControl {
             MediaAction::Playpause => s.TryTogglePlayPauseAsync(),
             MediaAction::Next => s.TrySkipNextAsync(),
             MediaAction::Previous => s.TrySkipPreviousAsync(),
+            MediaAction::Pause => s.TryPauseAsync(),
+            // TimeSpan counts 100 ns ticks.
+            MediaAction::Seek => {
+                s.TryChangePlaybackPositionAsync(position_ms.unwrap_or(0) as i64 * 10_000)
+            }
         };
         let done = op.and_then(|o| o.join()).map_err(|e| e.to_string())?;
         if done {

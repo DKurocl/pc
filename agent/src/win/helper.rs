@@ -56,9 +56,16 @@ impl Handler for HelperHandler {
                 args["volume"].as_u64().map(|v| v.min(100) as u8),
                 args["muted"].as_bool(),
             ),
+            "sound.mic" => self.audio.set_mic(
+                args["volume"].as_u64().map(|v| v.min(100) as u8),
+                args["muted"].as_bool(),
+            ),
+            "sound.mic.input" => self
+                .audio
+                .set_mic_input(args["id"].as_str().ok_or("Which microphone?")?),
             "media.command" => {
                 let r: MediaRequest = serde_json::from_value(args).map_err(|e| e.to_string())?;
-                media()?.command(r.action, r.session.as_deref())
+                media()?.command(r.action, r.session.as_deref(), r.position_ms)
             }
             "media.art" => {
                 let (mime, data) =

@@ -65,11 +65,11 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
     val parent = { k: String? -> when (k) {
         "licences" -> if (ui.paired != null) "settings" else null
         "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "plan", "power-schedule", "power-quiet", "power-history" -> "power"; "power-rule" -> "power-schedule"
-        "power-wake" -> "power-history"; "hotkey-add" -> "hotkeys"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
+        "power-wake" -> "power-history"; "hotkey-add" -> "hotkeys"; "mic-input" -> "mic"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
         else -> null
     } }
     val depth = { k: String? -> when (k) {
-        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet", "power-history", "hotkey-add" -> 2
+        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet", "power-history", "hotkey-add", "mic-input" -> 2
         "scene-step", "scene-time", "scene-nfc", "scene-when", "power-rule", "power-wake" -> 3
         else -> 1
     } }
@@ -95,6 +95,10 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }
                 "timer" -> TimerPage(actions, now, back)
                 "output" -> OutputPage(ui, actions, back)
+                "mic" -> MicPage(ui, actions, { page = it }, back)
+                "mic-input" -> MicInputPage(ui, actions, back)
+                "night-limit" -> NightLimitPage(ui, actions, back)
+                "media-sleep" -> MediaSleepPage(ui, actions, back)
                 "refresh" -> RefreshPage(ui, actions, back)
                 "touchpad" -> TouchpadPage(ui, actions, back)
                 "keyboard" -> KeyboardPage(ui, actions, back)
@@ -365,6 +369,14 @@ private fun SoundGroup(state: PcState, actions: Actions, open: (String) -> Unit)
         { place -> FamilyRow(place, "Output", output?.name ?: "No output", leading = { EntryIcon(Glyph.SPEAKER) },
             enabled = sound.outputs.isNotEmpty()) { open("output") } },
         { place -> FamilyRow(place, "App volumes", appsLine(sound.apps), leading = { EntryIcon(Glyph.EQUALIZER) }) { open("apps") } },
+        { place -> FamilyRow(place, "Microphone", sound.mic?.let { m -> (if (m.muted) "Muted, " else "") + (m.inputs.firstOrNull { it.isDefault }?.name ?: "${m.volume} %") } ?: "None",
+            leading = { EntryIcon(Glyph.MIC) }) { open("mic") } },
+        { place -> FamilyRow(place, "Night volume limit", state.nightLimit?.let { "${dayTime(it.from)} to ${dayTime(it.to)}, at most ${it.max} %" } ?: "Off",
+            leading = { EntryIcon(Glyph.BEDTIME) }) { open("night-limit") } },
+        { place -> FamilyRow(place, "Media sleep timer", state.mediaSleep?.let { "Pauses in ${((it - System.currentTimeMillis() / 1000) / 60).coerceAtLeast(0) + 1} min" } ?: "Off",
+            leading = { EntryIcon(Glyph.TIMER) }) { open("media-sleep") } },
+        { place -> FamilyRow(place, "Save the sound as a scene", "Output, volume and microphone, to come back to with one tap",
+            leading = { EntryIcon(Glyph.ADD) }) { actions.saveSoundScene() } },
     ))
 }
 
@@ -405,6 +417,7 @@ private fun MediaGroup(state: PcState, ui: Ui, actions: Actions) {
                     Text(by, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (session.canSeek) SeekBar(session, actions)
             MediaTransport(session.playing,
                 { actions.media(MediaAction.PREVIOUS, session.id) }, { actions.media(MediaAction.PLAY_PAUSE, session.id) }, { actions.media(MediaAction.NEXT, session.id) },
                 canPrevious = session.canPrevious, canPlayPause = session.canPlayPause, canNext = session.canNext)

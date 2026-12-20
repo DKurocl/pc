@@ -1,7 +1,7 @@
 //! Sound (SPEC.md 1.3, 1.7): the playback devices, the default one for every role, its volume and mute, and the
 //! volume mixer's apps on it. Changes made anywhere on the PC arrive as Core Audio notifications; nothing is polled.
 
-use crate::proto::{AppVolume, Output, Sound};
+use crate::proto::{AppVolume, Mic, Output, Sound};
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
@@ -16,7 +16,7 @@ use windows::Win32::Media::Audio::{
     IAudioSessionControl, IAudioSessionControl2, IAudioSessionEvents, IAudioSessionEvents_Impl,
     IAudioSessionManager2, IAudioSessionNotification, IAudioSessionNotification_Impl, IMMDevice,
     IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl, ISimpleAudioVolume,
-    MMDeviceEnumerator, eCommunications, eConsole, eMultimedia, eRender,
+    MMDeviceEnumerator, eCapture, eCommunications, eConsole, eMultimedia, eRender,
 };
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, STGM_READ,
@@ -89,6 +89,9 @@ enum Cmd {
     Volume(u8, Sender<Result<(), String>>),
     Mute(bool, Sender<Result<(), String>>),
     App(String, Option<u8>, Option<bool>, Sender<Result<(), String>>),
+    MicChanged,
+    MicInput(String, Sender<Result<(), String>>),
+    Mic(Option<u8>, Option<bool>, Sender<Result<(), String>>),
 }
 
 /// A new app started playing on the default output.
@@ -165,6 +168,9 @@ impl IMMNotificationClient_Impl for Devices_Impl {
         if flow == eRender && role == eConsole {
             let _ = self.0.send(Cmd::DefaultChanged);
         }
+        if flow == eCapture && role == eConsole {
+            let _ = self.0.send(Cmd::MicChanged);
+        }
         Ok(())
     }
     fn OnPropertyValueChanged(&self, _: &PCWSTR, key: &PROPERTYKEY) -> windows::core::Result<()> {
@@ -208,6 +214,14 @@ impl Audio {
     }
     pub fn set_mute(&self, m: bool) -> Result<(), String> {
         ask(&self.0, |r| Cmd::Mute(m, r))
+    }
+    /// Makes `id` the default microphone for every role.
+    pub fn set_mic_input(&self, id: &str) -> Result<(), String> {
+        ask(&self.0, |r| Cmd::MicInput(id.into(), r))
+    }
+    /// Sets the default microphone's level and/or mute.
+    pub fn set_mic(&self, volume: Option<u8>, muted: Option<bool>) -> Result<(), String> {
+        ask(&self.0, |r| Cmd::Mic(volume.map(|v| v.min(100)), muted, r))
     }
     /// Sets one app's volume and/or mute, for every session it has on the default output.
     pub fn set_app(&self, id: &str, volume: Option<u8>, muted: Option<bool>) -> Result<(), String> {
@@ -436,14 +450,44 @@ fn default_endpoint(e: &IMMDeviceEnumerator, tx: &Sender<Cmd>) -> Option<(String
     }
 }
 
-fn read(
-    e: &IMMDeviceEnumerator,
-    default: &Option<(String, Endpoint)>,
-    tx: &Sender<Cmd>,
-) -> windows::core::Result<Sound> {
-    let mut outputs = Vec::new();
+/// The default microphone's volume control, watched for changes.
+struct Capture {
+    id: String,
+    volume: IAudioEndpointVolume,
+    callback: IAudioEndpointVolumeCallback,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.volume.UnregisterControlChangeNotify(&self.callback);
+        }
+    }
+}
+
+fn default_mic(e: &IMMDeviceEnumerator, tx: &Sender<Cmd>) -> Option<Capture> {
     unsafe {
-        let list = e.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE)?;
+        let d = e.GetDefaultAudioEndpoint(eCapture, eConsole).ok()?;
+        let volume: IAudioEndpointVolume = d.Activate(CLSCTX_ALL, None).ok()?;
+        let callback: IAudioEndpointVolumeCallback = Volume(tx.clone()).into();
+        volume.RegisterControlChangeNotify(&callback).ok()?;
+        Some(Capture {
+            id: device_id(&d).ok()?,
+            volume,
+            callback,
+        })
+    }
+}
+
+/// The active devices of one direction, by name, marking `default`.
+fn devices(
+    e: &IMMDeviceEnumerator,
+    flow: EDataFlow,
+    default: Option<&str>,
+) -> windows::core::Result<Vec<Output>> {
+    let mut out = Vec::new();
+    unsafe {
+        let list = e.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)?;
         for i in 0..list.GetCount()? {
             let d = list.Item(i)?;
             let id = device_id(&d)?;
@@ -451,15 +495,35 @@ fn read(
                 .OpenPropertyStore(STGM_READ)?
                 .GetValue(&PKEY_Device_FriendlyName)?
                 .to_string();
-            let is_default = default.as_ref().is_some_and(|(did, _)| *did == id);
-            outputs.push(Output {
+            let is_default = default == Some(id.as_str());
+            out.push(Output {
                 id,
                 name,
                 is_default,
             });
         }
     }
-    outputs.sort_by_key(|a| a.name.to_lowercase());
+    out.sort_by_key(|a| a.name.to_lowercase());
+    Ok(out)
+}
+
+fn read(
+    e: &IMMDeviceEnumerator,
+    default: &Option<(String, Endpoint)>,
+    mic: &Option<Capture>,
+    tx: &Sender<Cmd>,
+) -> windows::core::Result<Sound> {
+    let outputs = devices(e, eRender, default.as_ref().map(|(id, _)| id.as_str()))?;
+    let mic = match mic {
+        Some(c) => unsafe {
+            Some(Mic {
+                inputs: devices(e, eCapture, Some(&c.id))?,
+                volume: (c.volume.GetMasterVolumeLevelScalar()? * 100.0).round() as u8,
+                muted: c.volume.GetMute()?.as_bool(),
+            })
+        },
+        None => None,
+    };
     let (volume, muted) = match default {
         Some((_, ep)) => unsafe {
             (
@@ -478,6 +542,7 @@ fn read(
         volume,
         muted,
         apps,
+        mic,
     })
 }
 
@@ -490,20 +555,52 @@ fn run(tx: Sender<Cmd>, rx: Receiver<Cmd>, changed: impl Fn(Sound)) -> windows::
     let policy: IPolicyConfig =
         unsafe { CoCreateInstance(&CLSID_POLICY_CONFIG, None, CLSCTX_ALL)? };
     let mut default = default_endpoint(&e, &tx);
+    let mut mic = default_mic(&e, &tx);
     let mut last: Option<Sound> = None;
-    let publish = |default: &Option<(String, Endpoint)>, last: &mut Option<Sound>| {
-        if let Ok(s) = read(&e, default, &tx)
-            && last.as_ref() != Some(&s)
-        {
-            *last = Some(s.clone());
-            changed(s);
-        }
-    };
-    publish(&default, &mut last);
+    let publish =
+        |default: &Option<(String, Endpoint)>, mic: &Option<Capture>, last: &mut Option<Sound>| {
+            if let Ok(s) = read(&e, default, mic, &tx)
+                && last.as_ref() != Some(&s)
+            {
+                *last = Some(s.clone());
+                changed(s);
+            }
+        };
+    publish(&default, &mic, &mut last);
     while let Ok(cmd) = rx.recv() {
         match cmd {
             Cmd::Refresh => {}
             Cmd::DefaultChanged => default = default_endpoint(&e, &tx),
+            Cmd::MicChanged => mic = default_mic(&e, &tx),
+            Cmd::MicInput(id, reply) => {
+                let w = super::wide(&id);
+                let r = [eConsole, eMultimedia, eCommunications]
+                    .into_iter()
+                    .try_for_each(|role| policy::set_default(&policy, super::pcwstr(&w), role).ok())
+                    .map_err(|e| format!("cannot switch the microphone: {e}"));
+                let _ = reply.send(r);
+                mic = default_mic(&e, &tx);
+            }
+            Cmd::Mic(volume, muted, reply) => {
+                let r = match &mic {
+                    Some(c) => unsafe {
+                        volume
+                            .map(|v| {
+                                c.volume
+                                    .SetMasterVolumeLevelScalar(v as f32 / 100.0, std::ptr::null())
+                            })
+                            .unwrap_or(Ok(()))
+                            .and_then(|_| {
+                                muted
+                                    .map(|m| c.volume.SetMute(m, std::ptr::null()))
+                                    .unwrap_or(Ok(()))
+                            })
+                    }
+                    .map_err(|e| e.to_string()),
+                    None => Err("No microphone".into()),
+                };
+                let _ = reply.send(r);
+            }
             Cmd::Output(id, reply) => {
                 let w = super::wide(&id);
                 let r = [eConsole, eMultimedia, eCommunications]
@@ -545,6 +642,7 @@ fn run(tx: Sender<Cmd>, rx: Receiver<Cmd>, changed: impl Fn(Sound)) -> windows::
         while let Ok(more) = rx.recv_timeout(Duration::from_millis(30)) {
             match more {
                 Cmd::DefaultChanged => default = default_endpoint(&e, &tx),
+                Cmd::MicChanged => mic = default_mic(&e, &tx),
                 Cmd::Refresh => {}
                 other => {
                     let _ = tx.send(other);
@@ -552,7 +650,7 @@ fn run(tx: Sender<Cmd>, rx: Receiver<Cmd>, changed: impl Fn(Sound)) -> windows::
                 }
             }
         }
-        publish(&default, &mut last);
+        publish(&default, &mic, &mut last);
     }
     Ok(())
 }
@@ -571,7 +669,7 @@ mod tests {
             let _ = tx.send(s);
         });
         if let Ok(s) = rx.recv_timeout(Duration::from_secs(10)) {
-            eprintln!("{:?}", s.apps);
+            eprintln!("{:?} {:?}", s.apps, s.mic);
             assert!(s.volume <= 100);
             assert!(s.outputs.iter().filter(|o| o.is_default).count() <= 1);
         }

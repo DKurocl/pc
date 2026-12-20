@@ -72,7 +72,7 @@ class ProtocolTest {
         assertFalse(sound.muted)
         val media = s.media!!
         assertEquals("Spotify.exe", media.current)
-        assertEquals(Session("Spotify.exe", "Spotify", "Windowlicker", "Aphex Twin", true, true, true, true, "3f2a9c1d"), media.sessions[0])
+        assertEquals(Session("Spotify.exe", "Spotify", "Windowlicker", "Aphex Twin", true, true, true, true, "3f2a9c1d", 95_000L, 366_000L, 1766179800000L, true), media.sessions[0])
         assertNull(media.sessions[1].art)
         assertFalse(media.sessions[1].canNext)
         assertEquals(Display("Odyssey G5", true, false, 2560, 1440, 165, listOf(59, 60, 75, 100, 120, 165), true), s.display)
@@ -307,5 +307,24 @@ class ProtocolTest {
         assertEquals("A video", LockCard.of(Link.Online(chrome, Via.HOME, "h"))?.title)
         assertEquals(null, LockCard.of(Link.Online(s.copy(media = Media(emptyList(), null)), Via.HOME, "h")))
         assertEquals(null, LockCard.of(Link.Asleep))
+    }
+
+    @Test fun soundPlusMatchesFixtures() {
+        val s = Json.state(fixture("state.json"))
+        val mic = s.sound!!.mic!!
+        assertEquals(2, mic.inputs.size)
+        assertEquals("Microphone (Razer Barracuda X 2.4)", mic.inputs.first { it.isDefault }.name)
+        assertEquals(70, mic.volume)
+        assertEquals(NightLimit(1380, 420, 20), s.nightLimit)
+        assertEquals(1766181600L, s.mediaSleep)
+        assertEquals(org.json.JSONObject(fixture("night-limit.json")).toString(), org.json.JSONObject(NightLimit(1380, 420, 20).json()).toString())
+        val spotify = s.media!!.sessions.first()
+        assertEquals(true, spotify.canSeek)
+        assertEquals(95_000L, spotify.positionAt(1766179800000))
+        assertEquals(105_000L, spotify.positionAt(1766179810000))
+        assertEquals(366_000L, spotify.positionAt(1766189800000))
+        assertEquals(95_000L, spotify.copy(playing = false).positionAt(1766179810000))
+        assertEquals(null, s.media!!.sessions[1].positionAt(1766179810000))
+        assertEquals("6:06", mediaTime(366_000)); assertEquals("23:00", dayTime(1380))
     }
 }

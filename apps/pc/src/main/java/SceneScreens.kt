@@ -38,6 +38,7 @@ internal fun Step.glyph(): Glyph = when (this) {
     is Step.Output -> Glyph.SPEAKER
     is Step.Launch -> Glyph.APPS
     is Step.Wait -> Glyph.SCHEDULE
+    is Step.MicMute -> Glyph.MIC
     is Step.Keys -> Glyph.KEYBOARD
     is Step.Type -> Glyph.TEXT_FIELDS
 }
@@ -174,6 +175,7 @@ internal fun StepPage(ui: Ui, add: (Step) -> Unit, back: () -> Unit) {
                 value = (state?.sound?.volume ?: 30).toFloat(); asking = "volume" } },
             row(Step.Mute(true)), row(Step.Mute(false)),
             row(Step.Media(MediaAction.PLAY_PAUSE)), row(Step.Media(MediaAction.NEXT)), row(Step.Media(MediaAction.PREVIOUS)),
+            row(Step.MicMute(true)), row(Step.MicMute(false)),
         )
         for (o in state?.sound?.outputs.orEmpty()) sound += row(Step.Output(o.id, o.name))
         FamilyGroup("Sound and media", sound)

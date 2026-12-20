@@ -154,6 +154,11 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     fun extendTimer(minutes: Int) { call("POST", "/v1/timer/extend", Json.obj("minutes" to minutes)) }
     fun output(id: String) { call("PUT", "/v1/sound/output", Json.obj("id" to id)) }
     fun volume(v: Int) { call("PUT", "/v1/sound/volume", Json.obj("volume" to v.coerceIn(0, 100))) }
+    fun seek(session: String, ms: Long) { call("POST", "/v1/media", Json.obj("action" to "seek", "session" to session, "positionMs" to ms.coerceAtLeast(0))) }
+    fun mediaSleep(minutes: Int?) { if (minutes == null) call("DELETE", "/v1/media/sleep") else call("PUT", "/v1/media/sleep", Json.obj("minutes" to minutes)) }
+    fun nightLimit(l: NightLimit?) { if (l == null) call("DELETE", "/v1/sound/night-limit") else call("PUT", "/v1/sound/night-limit", l.json()) }
+    fun mic(volume: Int?, muted: Boolean?) { call("PUT", "/v1/sound/mic", Json.obj("volume" to volume?.coerceIn(0, 100), "muted" to muted)) }
+    fun micInput(id: String) { call("PUT", "/v1/sound/mic/input", Json.obj("id" to id)) }
     fun mute(m: Boolean) { call("PUT", "/v1/sound/mute", Json.obj("muted" to m)) }
     fun media(a: MediaAction, session: String?) { call("POST", "/v1/media", Json.obj("action" to a.wire, "session" to session)) }
     fun screen(on: Boolean) { call("PUT", "/v1/display/screen", Json.obj("on" to on)) }

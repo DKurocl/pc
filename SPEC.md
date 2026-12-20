@@ -256,6 +256,22 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   lock screen and in the shade. It follows the PC's live state and goes away when the app opens, when the card is
   swiped away, after 10 minutes with nothing playing, or after 2 minutes without reaching the PC.
 
+### 1.22 Microphone, night limit, media sleep timer and seeking (M13a)
+
+- Microphone: the default recording device's mute and level, and which device is the default
+  (`PUT /v1/sound/mic {volume?, muted?}`, `PUT /v1/sound/mic/input {id}`; `sound.mic` in the state). Scenes gain
+  Mute and Unmute the microphone.
+- Sound profiles: Save the sound as a scene keeps the output, volume, mute and microphone mute as a scene.
+- Night volume limit: from a time to a time (the window may cross midnight) the PC keeps its volume at or below a
+  level, turning it down whenever it goes above (`PUT`/`DELETE /v1/sound/night-limit {from, to, max}` in minutes
+  after midnight; `nightLimit` in the state; kept by the service in `night-limit.json`).
+- Media sleep timer: after 15 to 120 minutes (the agent takes 1 to 240) the PC fades the volume over 30 seconds,
+  pauses what plays and puts the volume back (`PUT /v1/media/sleep {minutes}`, `DELETE`; `mediaSleep` in the state).
+- Seeking: a media session that tells its timeline shows where it is and a slider to seek
+  (`positionMs`, `durationMs`, `updatedMs`, `canSeek`; `POST /v1/media {action: "seek", positionMs}`).
+- Fixtures: `state.json` (mic, timeline, nightLimit, mediaSleep), `mic-request.json`, `media-seek.json`,
+  `night-limit.json`, `media-sleep.json`.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

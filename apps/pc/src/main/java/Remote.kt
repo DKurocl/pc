@@ -166,6 +166,13 @@ interface Actions {
     /** Starts recording what the keyboard pages send; [stopRecording] with a name keeps it as a scene. */
     fun record()
     fun lockMedia(on: Boolean)
+    fun seek(session: String, ms: Long)
+    fun setMediaSleep(minutes: Int?)
+    fun setNightLimit(limit: NightLimit?)
+    fun setMic(volume: Int?, muted: Boolean?)
+    fun setMicInput(id: String)
+    /** Keeps the PC's sound now (output, volume, mute, microphone) as a scene (docs/IDEAS.md 22). */
+    fun saveSoundScene()
     fun stopRecording(name: String?)
     fun setLayout(id: String)
     fun setWakeDevice(name: String, armed: Boolean)
@@ -227,6 +234,12 @@ interface Actions {
         override fun saveHotkeys(scope: String, list: List<Hotkey>) {}
         override fun record() {}
         override fun lockMedia(on: Boolean) {}
+        override fun seek(session: String, ms: Long) {}
+        override fun setMediaSleep(minutes: Int?) {}
+        override fun setNightLimit(limit: NightLimit?) {}
+        override fun setMic(volume: Int?, muted: Boolean?) {}
+        override fun setMicInput(id: String) {}
+        override fun saveSoundScene() {}
         override fun stopRecording(name: String?) {}
         override fun setLayout(id: String) {}
         override fun setWakeDevice(name: String, armed: Boolean) {}
@@ -675,6 +688,7 @@ class Remote(
             is Step.Refresh -> asUser { it.refresh(step.hz) }
             is Step.Output -> asUser { it.output(step.id) }
             is Step.Launch -> asUser { it.runLaunch(step.id) }
+            is Step.MicMute -> asUser { it.mic(null, step.on) }
             is Step.Keys -> asUser { it.inputOnce(listOf(Input.Key(step.mods, step.vk))) }
             is Step.Type -> asUser { it.inputOnce(listOf(Input.Text(step.text))) }
             is Step.Wait -> {
@@ -968,6 +982,21 @@ class Remote(
     }
 
     override fun record() { update { it.copy(recording = emptyList()) } }
+
+    override fun seek(session: String, ms: Long) = control("seek") { it.seek(session, ms) }
+    override fun setMediaSleep(minutes: Int?) = control("set the media sleep timer") { it.mediaSleep(minutes) }
+    override fun setNightLimit(limit: NightLimit?) = control("set the night limit") { it.nightLimit(limit) }
+    override fun setMic(volume: Int?, muted: Boolean?) = control("change the microphone") { it.mic(volume, muted) }
+    override fun setMicInput(id: String) = control("switch the microphone") { it.micInput(id) }
+
+    override fun saveSoundScene() {
+        val sound = (ui.link as? Link.Online)?.state?.sound ?: return
+        val out = sound.outputs.firstOrNull { it.isDefault }
+        val steps = listOfNotNull(out?.let { Step.Output(it.id, it.name) }, Step.Volume(sound.volume), Step.Mute(sound.muted),
+            sound.mic?.let { Step.MicMute(it.muted) })
+        saveScene(Scene(Scenes.newId(), "Sound: ${out?.name?.substringBefore(" (") ?: "${sound.volume} %"}", steps))
+        messages.show("Saved as a scene")
+    }
 
     override fun lockMedia(on: Boolean) {
         store.lockMedia(on)
