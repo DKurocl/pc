@@ -22,3 +22,19 @@ The owner is getting a Xiaomi Mi A3 (Android One, stock Android 11). Steps for t
    The Keystore-backed TLS server has never run on a real device before this step; report what happens.
 
 History: an old Redmi 10C was tried first and died (worn battery and charging port); nothing was written to it.
+
+## Done on 2026-12-20 (what actually worked)
+
+- Bootloader unlocked and rooted: Magisk 31.1 on slot a, boot patched from the official fastboot ROM
+  `laurel_sprout_eea_global_images_V12.0.23.0.RFQEUXM_20220815.0000.00_11.0_2d87b18c16.tgz` (md5 starts 2d87b18c16,
+  from cdnorg.d.miui.com; bigota answers 403). Shell has root (Magisk Superuser).
+- On the owner's Ryzen PC Xiaomi fastboot drops a few seconds after the first command. Fixed by
+  `HKLM\SYSTEM\CurrentControlSet\Control\usbflags\18D1D00D0100`: osvc=0000, SkipContainerIdQuery=01000000,
+  SkipBOSDescriptorQuery=01000000 (REG_BINARY). The fastboot device (18D1:D00D) needs the Google USB driver bound by
+  hand in Device Manager: add `android_winusb.inf` with pnputil, then pick Android Bootloader Interface.
+- `fastboot flashing unlock` is the right command; it answered "unknown command" while
+  `fastboot flashing get_unlock_ability` was 0. Toggling OEM unlocking off and on with Wi-Fi made it 1.
+- The cable sits loosely in the phone's port; reseat it when the PC stops seeing the phone.
+- Charging switch for the 80/70 limit: `/sys/class/power_supply/battery/input_suspend` (1 stops charging).
+- Never relock the bootloader.
+
