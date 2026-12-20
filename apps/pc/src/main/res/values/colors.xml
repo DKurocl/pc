@@ -1,0 +1,9 @@
+<resources>
+    <!-- The widget and the shortcut icon, from the wallpaper's tones (light); never grey, never pastel at night. -->
+    <color name="widget_paper">@android:color/system_accent2_50</color>
+    <color name="widget_chip">@android:color/system_accent1_100</color>
+    <color name="widget_ink">@android:color/system_accent1_900</color>
+    <color name="widget_line">@android:color/system_neutral2_700</color>
+    <color name="shortcut_paper">@android:color/system_accent1_100</color>
+    <color name="shortcut_ink">@android:color/system_accent1_800</color>
+</resources>

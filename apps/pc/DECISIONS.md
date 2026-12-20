@@ -202,3 +202,15 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   sign-in leaves the PC unlocked.
 - Search is a fixed list built from the app's own actions plus the scenes and Launch buttons, matched word by word on
   title and a few common words; no index, no network.
+
+## Scenes from outside the app (M10c, 2026-12-20)
+
+- Shortcuts, the widget and the tiles open the app with the scene to run (`ua.olex.pc.RUN_SCENE`), so a scene runs one
+  way everywhere and the app keeps its rule of no background work. The cost is that the app comes to the front; a
+  background runner (needed anyway for M10d's triggers) can change that later.
+- RemoteViews, not Glance, as the skill says; two sizes in a sized map, root `@android:id/background`, colours from
+  the wallpaper's system tones with a night set, the static preview is the widget's own layout.
+- The scene glyph (`ic_auto_awesome`) is drawn from the kit's Material Symbols font with fontTools, so it matches the
+  in-app glyph exactly.
+- Two tiles, not one per scene: Android declares tiles in the manifest, so their number is fixed; they follow the
+  first two scenes on Home.

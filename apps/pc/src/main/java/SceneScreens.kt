@@ -104,6 +104,10 @@ internal fun SceneEditPage(draft: Scene, change: (Scene) -> Unit, ui: Ui, action
                 leading = { EntryIcon(Glyph.ADD) }, enabled = draft.steps.size < MAX_STEPS) { change(current); addStep() }
         }
         FamilyGroup("Steps", steps + add)
+        if (saved) FamilyGroup(null, listOf(
+            { place -> FamilyRow(place, "Add to home screen", "Or long-press PC's icon; Quick Settings has PC scene tiles too",
+                leading = { EntryIcon(Glyph.OPEN_IN_NEW) }) { actions.pinScene(current) } },
+        ))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             if (saved) FamilyButton("Delete", { deleting = true }, kind = ButtonKind.TEXT)
             FamilyButton("Run", { actions.runScene(current) }, kind = ButtonKind.TONAL, glyph = Glyph.PLAY_ARROW,

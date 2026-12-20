@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">PC</string>
+    <string name="widget_empty">Make a scene in PC and show it on Home</string>
+    <string name="widget_description">Your scenes on the home screen</string>
     <color name="ic_launcher_background">#FFFFFFFF</color>
 </resources>

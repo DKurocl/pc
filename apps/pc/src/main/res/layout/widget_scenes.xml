@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The scenes widget, taller: the PC's name, then up to four scenes. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="@drawable/widget_paper" android:padding="12dp">
+    <TextView android:id="@+id/title" android:layout_width="match_parent" android:layout_height="40dp"
+        android:gravity="center_vertical" android:paddingHorizontal="4dp" android:text="@string/app_name"
+        android:drawableStart="@drawable/ic_tile" android:drawablePadding="8dp" android:drawableTint="@color/widget_ink"
+        android:textColor="@color/widget_ink" android:textSize="16sp" android:fontFamily="sans-serif-medium" android:maxLines="1" android:ellipsize="end" />
+    <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:paddingHorizontal="4dp" android:paddingVertical="8dp" android:text="@string/widget_empty"
+        android:textColor="@color/widget_line" android:textSize="14sp" android:visibility="gone" />
+        <TextView android:id="@+id/scene1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp"
+            android:background="@drawable/widget_chip" android:gravity="center_vertical" android:paddingHorizontal="12dp"
+            android:drawableStart="@drawable/ic_auto_awesome" android:drawablePadding="8dp" android:drawableTint="@color/widget_ink"
+            android:textColor="@color/widget_ink" android:textSize="14sp" android:fontFamily="sans-serif-medium"
+            android:maxLines="1" android:ellipsize="end" android:visibility="gone" />
+        <TextView android:id="@+id/scene2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp"
+            android:background="@drawable/widget_chip" android:gravity="center_vertical" android:paddingHorizontal="12dp"
+            android:drawableStart="@drawable/ic_auto_awesome" android:drawablePadding="8dp" android:drawableTint="@color/widget_ink"
+            android:textColor="@color/widget_ink" android:textSize="14sp" android:fontFamily="sans-serif-medium"
+            android:maxLines="1" android:ellipsize="end" android:visibility="gone" />
+        <TextView android:id="@+id/scene3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp"
+            android:background="@drawable/widget_chip" android:gravity="center_vertical" android:paddingHorizontal="12dp"
+            android:drawableStart="@drawable/ic_auto_awesome" android:drawablePadding="8dp" android:drawableTint="@color/widget_ink"
+            android:textColor="@color/widget_ink" android:textSize="14sp" android:fontFamily="sans-serif-medium"
+            android:maxLines="1" android:ellipsize="end" android:visibility="gone" />
+        <TextView android:id="@+id/scene4" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:layout_marginTop="4dp"
+            android:background="@drawable/widget_chip" android:gravity="center_vertical" android:paddingHorizontal="12dp"
+            android:drawableStart="@drawable/ic_auto_awesome" android:drawablePadding="8dp" android:drawableTint="@color/widget_ink"
+            android:textColor="@color/widget_ink" android:textSize="14sp" android:fontFamily="sans-serif-medium"
+            android:maxLines="1" android:ellipsize="end" android:visibility="gone" />
+</LinearLayout>

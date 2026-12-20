@@ -1,5 +1,6 @@
 package ua.olex.pc
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -44,11 +45,26 @@ class MainActivity : ComponentActivity() {
         setContent {
             FamilyTheme { PcApp(remote.ui, actions, messages, Modifier.splashReveal(reveal)) }
         }
+        if (savedInstanceState == null) asked(intent)
+    }
+
+    /** A scene from a shortcut, a Quick Settings tile or the widget; run once the app is started. */
+    private var scene: String? = null
+
+    private fun asked(intent: Intent?) {
+        if (intent?.action == Outside.RUN) scene = intent.getStringExtra(Outside.SCENE)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        asked(intent)
+        scene?.let { scene = null; remote.runFromOutside(it) }
     }
 
     override fun onStart() {
         super.onStart()
         remote.start()
+        scene?.let { scene = null; remote.runFromOutside(it) }
         if (remote.ui.paired != null && checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) localNetwork.launch(LOCAL_NETWORK)
     }
 

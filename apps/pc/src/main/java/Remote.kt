@@ -135,6 +135,7 @@ interface Actions {
     fun deleteScene(id: String)
     fun runScene(scene: Scene)
     fun stopScene()
+    fun pinScene(scene: Scene)
 
     object None : Actions {
         override fun scan() {}
@@ -177,6 +178,7 @@ interface Actions {
         override fun deleteScene(id: String) {}
         override fun runScene(scene: Scene) {}
         override fun stopScene() {}
+        override fun pinScene(scene: Scene) {}
     }
 }
 
@@ -204,6 +206,8 @@ class Remote(private val context: Context, val messages: Messages, private val o
         val g = ++generation
         update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes()) }
         if (store.paired() != null) work.execute { follow(g) }
+        // After an update, or scenes restored: the launcher, the tiles and the widget show what the app has.
+        work.execute { Outside.refresh(context, store.scenes()) }
     }
 
     fun stop() {
@@ -479,12 +483,26 @@ class Remote(private val context: Context, val messages: Messages, private val o
         if (i >= 0) list[i] = scene else list += scene
         store.scenes(list)
         update { it.copy(scenes = list) }
+        Outside.refresh(context, list)
     }
 
     override fun deleteScene(id: String) {
         val list = ui.scenes.filter { it.id != id }
         store.scenes(list)
         update { it.copy(scenes = list) }
+        Outside.refresh(context, list)
+    }
+
+    override fun pinScene(scene: Scene) {
+        if (!Outside.pin(context, scene)) messages.show("This launcher cannot add shortcuts")
+    }
+
+    /** A scene asked for from a shortcut, a tile or the widget: runs once the phone knows where the PC stands. */
+    fun runFromOutside(id: String) {
+        val scene = store.scenes().firstOrNull { it.id == id }
+        if (scene == null) { messages.show("This scene was deleted"); return }
+        Outside.used(context, id)
+        runScene(scene)
     }
 
     @Volatile private var sceneStop = false
@@ -498,6 +516,9 @@ class Remote(private val context: Context, val messages: Messages, private val o
         val signInLater = scene.steps.contains(Step.SignIn)
         work.execute {
             var error: String? = null
+            // Started with the app (a shortcut, a tile): wait for the first look at the PC before the first step.
+            val settle = System.currentTimeMillis() + 15_000
+            while (ui.link == Link.Checking && System.currentTimeMillis() < settle && !sceneStop) Thread.sleep(200)
             for ((i, step) in scene.steps.withIndex()) {
                 if (sceneStop || !running) break
                 update { it.copy(sceneRun = SceneRun(scene.id, i)) }

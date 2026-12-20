@@ -165,6 +165,10 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 - Scenes marked "Show on Home" sit on Home under Scenes (pinned favourites: a one-step scene pins any action).
 - Search (Home's header): every action and page by name and common words; a tap runs or opens it. Restart and Shut
   down ask first, as on Home.
+- From outside the app (M10c): the first four scenes on Home are the app's launcher shortcuts (long-press the icon),
+  the "PC scenes" widget (one row of three, or the PC's name over four) and two Quick Settings tiles, "PC scene 1"
+  and "PC scene 2". A scene can also be added to the home screen as its own shortcut. Each opens the app, which
+  runs the scene; nothing runs in the background. A deleted scene's pinned shortcut is disabled.
 
 ### Later, at the owner's word
 
