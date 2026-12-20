@@ -43,13 +43,19 @@ jobs:
           packages: ""
       - run: sdkmanager 'platforms;android-37.1' 'build-tools;37.0.0'
       # A release carries the profile measured for its own commit (performance.yml); an ordinary push does not wait for it.
+      # The owner's call (2026-12-20): a failed comparison does not hold a release back, it only warns; the profile it
+      # measured is still used.
       - name: Import the measured profile for this commit
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          id=$(gh run list --workflow performance.yml --commit "$GITHUB_SHA" --status success --event push --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          test -n "$id"
+          run=$(gh run list --workflow performance.yml --commit "$GITHUB_SHA" --status completed --event push --limit 1 --json databaseId,conclusion --jq '.[0] // empty')
+          test -n "$run"
+          id=$(echo "$run" | jq -r .databaseId)
+          if [ "$(echo "$run" | jq -r .conclusion)" != success ]; then
+            echo "::warning::Kit performance did not pass for this commit (run $id); releasing with its measured profile anyway"
+          fi
           gh run download "$id" -n "performance-pc" -D "$RUNNER_TEMP/performance"
           profile=$(find "$RUNNER_TEMP/performance" -name baseline-prof.txt -print -quit)
           test -s "$profile"

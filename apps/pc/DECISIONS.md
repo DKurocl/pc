@@ -145,3 +145,6 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - The relay's tests do real TLS 1.3 handshakes over loopback against its listener with test keys in
   `relay/src/test/resources/tls` (made with keytool, password `testpass`): the paired certificate reaches HTTP, an
   unknown one and none fail the handshake, and a new one gets in only while pairing is open.
+- Kit performance no longer holds a release back (the owner, 2026-12-20): its page journey swings between 0.73 and
+  1.45 on the same code, and a release waited 40 minutes for a rerun. release.yml still takes the profile that run
+  measured for the commit, and warns when the comparison failed.
