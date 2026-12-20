@@ -165,7 +165,10 @@ fn tokens(s: &str) -> Option<Vec<Option<String>>> {
 pub fn parse_kv(s: &str) -> Option<(String, Kv)> {
     let t = tokens(s.trim_start_matches('\u{feff}'))?;
     let mut i = 0;
-    fn group(t: &[Option<String>], i: &mut usize) -> Option<Kv> {
+    fn group(t: &[Option<String>], i: &mut usize, depth: usize) -> Option<Kv> {
+        if depth > 64 {
+            return None;
+        }
         let mut m = BTreeMap::new();
         loop {
             let key = t.get(*i)?.clone()?;
@@ -176,7 +179,7 @@ pub fn parse_kv(s: &str) -> Option<(String, Kv)> {
             match t.get(*i)? {
                 None => {
                     *i += 1;
-                    let g = group(t, i)?;
+                    let g = group(t, i, depth + 1)?;
                     m.insert(key, g);
                 }
                 Some(v) if v != "\u{0}}" => {
@@ -193,7 +196,7 @@ pub fn parse_kv(s: &str) -> Option<(String, Kv)> {
         return None;
     }
     i += 1;
-    let g = group(&t, &mut i)?;
+    let g = group(&t, &mut i, 0)?;
     (i == t.len()).then_some((name, g))
 }
 

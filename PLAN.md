@@ -148,7 +148,11 @@ owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS
   services and tasks, links, standard profile folders and the Game Mode settings page. Remaining work includes
   native Epic and GOG catalogues, custom commands beyond Start menu shortcuts, Game Mode switching and item 140.
   M16 implemented text sharing, clipboard, local file browsing, downloads, recycling from Downloads, screenshots,
-  recent files and video viewing (SPEC 1.36 and 1.37). Remaining items include 52, 141 and 162.
+  recent files and video viewing (SPEC 1.36 and 1.37). Storage cleanup and scheduled full backups are in SPEC 1.38.
+- Additional combined build work: M17 health, alerts, Windows Update, camera and microphone reports (1.39, 1.44),
+  M18 Steam, game profiles and screen time (1.40), M19 devices, power, Discord, OBS and transfers (1.41, 1.43,
+  1.45), M20 connection status, request history, pointer, theme, other Wake targets and links to settings, M21
+  Omni, dashboard, couch and away modes and settings transfer (1.42). See SPEC for the precise supported subset.
 - M15 Apps and processes: launch everywhere, windows and snapping, processes, startup, services, game mode, open
   links, custom commands, close all but the game, free memory, Task Scheduler (37-45, 139, 140, 151).
 - M16 Files and clipboard: clipboard both ways with history, Share to PC, browse drives, last download, open PC

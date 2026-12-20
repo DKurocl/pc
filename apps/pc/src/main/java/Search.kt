@@ -85,13 +85,26 @@ object Search {
             WindowsList.SERVICES -> "windows start stop service"
             WindowsList.TASKS -> "windows task scheduler on demand"
         })
+        for ((id, label) in deskPages) out += Found(label, "Desktop", Glyph.GRID_VIEW, Go.Open(id), "network cursor fans lighting battery couch remote dashboard")
         out += Found("Files", "Drives, downloads, screenshots and videos", Glyph.STORAGE, Go.Open("files"), "recent movies files")
         out += Found("Open on PC", "Link, video, folder or Game Mode", Glyph.LANGUAGE, Go.Open("open-now"),
             "games settings documents downloads music pictures videos desktop links web browser")
+        for (app in StudioApp.entries) out += Found(app.title, app.summary, app.glyph, Go.Open("studio-${app.key}"), when (app) {
+            StudioApp.DISCORD -> "mute deafen disconnect call"
+            StudioApp.OBS -> "record broadcast stream scenes live"
+            StudioApp.QBT -> "torrent transfers seeding downloads"
+        })
         out += Found("Launch buttons", "Add or remove", Glyph.EDIT, Go.Open("launch"), "launch app game link edit")
         out += Found("Scenes", "Several steps with one tap", Glyph.AUTO_AWESOME, Go.Open("scenes"), "scene routine macro automation")
         out += Found("Processes", "CPU, memory and app priority", Glyph.SPEED, Go.Open("processes"),
             "top task manager end close apps priority hung game frozen unresponsive")
+        out += Found("PC devices", "Bluetooth, UPS, printers and displays", Glyph.BLUETOOTH, Go.Open("devices"), "audio output microphone power battery shutdown printer queue monitor")
+        out += Found("Camera and microphone", "App activity", Glyph.MIC, Go.Open("privacy"), "privacy mic camera webcam recording")
+        out += Found("Windows Update", "Local catalog and history", Glyph.UPDATE, Go.Open("updates"), "drivers software restart patches")
+        out += Found("PC health", "Graphs, sensors, SMART and PC alerts", Glyph.SPEED, Go.Open("health"),
+            "history gpu cpu ram vram speed fan power cost temperature thermal uptime drive disk errors restart")
+        out += Found("Games", "Steam, downloads and screen time", Glyph.PLAY_ARROW, Go.Open("games"),
+            "library launch profile playtime game update progress notifications")
         out += Found("PC info", "Processor, graphics, memory", Glyph.INFO, Go.Open("info"), "system hardware specs about")
         out += Found("Windows password", "For Sign in and Unlock", Glyph.VPN_KEY, Go.Open("logon-password"), "sign in logon")
         out += Found("Settings", null, Glyph.SETTINGS, Go.Open("settings"), "pair unpair relay")

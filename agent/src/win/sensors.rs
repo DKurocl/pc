@@ -241,6 +241,35 @@ impl Nvml {
         }
     }
 
+    fn counter(&self, name: &'static [u8]) -> Option<u32> {
+        unsafe {
+            let read: unsafe extern "C" fn(Dev, *mut u32) -> i32 =
+                std::mem::transmute(GetProcAddress(self.lib, PCSTR(name.as_ptr()))?);
+            let mut value = 0;
+            (read(self.dev, &mut value) == 0).then_some(value)
+        }
+    }
+
+    fn thermal_limit(&self) -> Option<bool> {
+        unsafe {
+            let read: unsafe extern "C" fn(Dev, *mut u64) -> i32 = std::mem::transmute(
+                GetProcAddress(
+                    self.lib,
+                    windows::core::s!("nvmlDeviceGetCurrentClocksEventReasons"),
+                )
+                .or_else(|| {
+                    GetProcAddress(
+                        self.lib,
+                        windows::core::s!("nvmlDeviceGetCurrentClocksThrottleReasons"),
+                    )
+                })?,
+            );
+            let mut mask = 0;
+            // NVML software and hardware thermal slowdown bits.
+            (read(self.dev, &mut mask) == 0).then_some(mask & (0x20 | 0x40) != 0)
+        }
+    }
+
     pub fn read(&self) -> Option<Gpu> {
         let (mut u, mut t, mut m) = (NvUtil::default(), 0u32, NvMemory::default());
         unsafe {
@@ -257,6 +286,9 @@ impl Nvml {
             temp: t.min(255) as u8,
             vram_used: m.used,
             vram_total: m.total,
+            fan: self.counter(b"nvmlDeviceGetFanSpeed\0"),
+            milliwatts: self.counter(b"nvmlDeviceGetPowerUsage\0"),
+            throttled: self.thermal_limit(),
         })
     }
 }
@@ -267,6 +299,17 @@ impl Drop for Nvml {
             (self.shutdown)();
             let _ = FreeLibrary(self.lib);
         }
+    }
+}
+
+fn mains() -> Option<bool> {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut status = SYSTEM_POWER_STATUS::default();
+    unsafe { GetSystemPowerStatus(&mut status) }.ok()?;
+    match status.ACLineStatus {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
     }
 }
 
@@ -296,6 +339,7 @@ pub fn sample(nvml: Option<&Nvml>, with_batteries: bool) -> Sample {
         disks: disks(),
         gpu: nvml.and_then(Nvml::read),
         batteries: if with_batteries { batteries() } else { vec![] },
+        mains: mains(),
     }
 }
 

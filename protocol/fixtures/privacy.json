@@ -1,0 +1,5 @@
+{
+  "at": 1800000000,
+  "camera": [{"app":"Example.Camera", "since":1799999740}],
+  "mic": [{"app":"Meeting.exe", "since":1799999420}, {"app":"VoiceNotes.exe", "since":1799999300}]
+}

@@ -7,6 +7,8 @@ mod agent;
 mod audio_stream;
 mod clipboard;
 mod files;
+mod games;
+mod health;
 mod history;
 mod http;
 mod input;

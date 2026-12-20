@@ -77,6 +77,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
         "process" -> "processes"
         "process-review" -> "process"
         "monitor-input" -> "monitors"
+        "wake-other", "transfer" -> "settings"
         "window" -> "windows"
         "licences" -> if (ui.paired != null) "settings" else null
         "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "plan", "power-schedule", "power-quiet", "power-history" -> "power"; "power-rule" -> "power-schedule"
@@ -87,6 +88,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
         "process" -> 2
         "process-review" -> 3
         "monitor-input" -> 2
+        "wake-other", "transfer" -> 2
         "window" -> 2
         null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet", "power-history", "hotkey-add", "mic-input" -> 2
         "scene-step", "scene-time", "scene-nfc", "scene-when", "power-rule", "power-wake" -> 3
@@ -128,6 +130,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "wallpaper" -> WallpaperPage(ui, back)
                 "refresh" -> RefreshPage(ui, actions, back)
                 "modes" -> ModesPage(ui, actions, back)
+                "games" -> GamesPage(ui, back)
                 "processes" -> ProcessesPage(ui, actions, back, null, selectProcess)
                 "process" -> ProcessesPage(ui, actions, back, processId, selectProcess, review = { page = "process-review" })
                 "process-review" -> ProcessesPage(ui, actions, back, processId, selectProcess, cleanup = true)
@@ -144,11 +147,22 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "services" -> WindowsListPage(WindowsList.SERVICES, ui, actions, back)
                 "tasks" -> WindowsListPage(WindowsList.TASKS, ui, actions, back)
                 "open-now" -> OpenNowPage(ui, actions, back)
+                "studio-discord" -> StudioPage(StudioApp.DISCORD, ui, actions, back)
+                "studio-obs" -> StudioPage(StudioApp.OBS, ui, actions, back)
+                "studio-qbt" -> StudioPage(StudioApp.QBT, ui, actions, back)
                 "launch" -> LaunchPage(ui, actions, { page = "launch-add" }, back)
                 "launch-add" -> LaunchAddPage(ui, actions, back)
+                "maintenance", "audit", "desk", "omni", "dashboard", "couch", "away" -> DeskPage(key, ui, actions, back)
+                "cleanup", "backup" -> StoragePage(ui, actions, key == "backup", back)
                 "files" -> FilesPage(ui, back)
                 "clipboard" -> ClipboardPage(ui, actions, back)
+                "devices" -> DevicesPage(ui, actions, back)
+                "health" -> HealthPage(ui, actions, back)
+                "privacy" -> WindowsReportPage(WindowsReport.PRIVACY, ui, back)
+                "updates" -> WindowsReportPage(WindowsReport.UPDATES, ui, back)
                 "info" -> InfoPage(ui, actions, back)
+                "wake-other" -> WakeDevicePage(actions, back)
+                "transfer" -> SettingsFilePage(ui, actions, back)
                 "settings" -> SettingsPage(ui, actions, { page = it }, back)
                 "relay-address" -> ui.relay?.let { RelayAddressPage(it, actions, back) }
                 "logon-password" -> LogonPasswordPage(ui, actions, back)
@@ -260,9 +274,15 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
                 Tab.SYSTEM -> MonitorGroup(state, open)
             }
             if (tabShown == Tab.SYSTEM) FamilyGroup(null, listOf(
+                { place -> FamilyRow(place, "Storage cleanup", "Large folders, temporary files and Recycle Bin", leading = { EntryIcon(Glyph.DELETE) }) { open("cleanup") } },
+                { place -> FamilyRow(place, "Daily backup", "Copy a folder to another drive", leading = { EntryIcon(Glyph.STORAGE) }) { open("backup") } },
+                { place -> FamilyRow(place, "PC devices", devicesIssue(state) ?: "Bluetooth, UPS, printers and displays", leading = { EntryIcon(Glyph.BLUETOOTH) }) { open("devices") } },
                 { place -> FamilyRow(place, "Files", "Drives, downloads, screenshots and videos", leading = { EntryIcon(Glyph.STORAGE) }) { open("files") } },
                 { place -> FamilyRow(place, "Clipboard", "Copy text between the PC and phone", leading = { EntryIcon(Glyph.CONTENT_PASTE) }) { open("clipboard") } },
             ))
+            if (tabShown == Tab.SYSTEM) FamilyGroup("Desktop", deskPages.map { (id, label) ->
+                @Composable { row: RowPlace -> FamilyRow(row, label, null, leading = { EntryIcon(Glyph.GRID_VIEW) }) { open(id) } }
+            })
             // Scenes show even when the PC is off: most start with Wake.
             if (tabShown == Tab.HOME && ui.link !is Link.Refused) ScenesGroup(ui, actions, open, edit)
         }
@@ -555,6 +575,9 @@ private fun PowerPage(ui: Ui, actions: Actions, open: (String) -> Unit, back: ()
                 open("power-history") } },
         ))
         FamilyGroup("Start up", listOf(
+            { place -> FamilyRow(place, "After a power outage",
+                "For automatic startup, look for Restore AC Power Loss in UEFI and choose Power On if supported. PC alerts report changes Windows sees while this app is open.",
+                leading = { EntryIcon(Glyph.POWER_SETTINGS_NEW) }) { open("health") } },
             { place -> FamilyRow(place, "Restart into UEFI", "The BIOS settings, on the PC's screen", leading = { EntryIcon(Glyph.MEMORY) }) {
                 asking = PowerAction.FIRMWARE } },
         ))
@@ -681,12 +704,24 @@ internal fun uptime(s: Long): String = when {
 @Composable
 private fun MonitorGroup(state: PcState, open: (String) -> Unit) {
     val m = state.monitor
+    val privacy = @Composable { place: RowPlace ->
+        FamilyRow(place, "Camera and microphone", WindowsReport.PRIVACY.issue(state) ?: "Apps Windows reports as active",
+            leading = { EntryIcon(Glyph.MIC) }) { open("privacy") }
+    }
+    val updates = @Composable { place: RowPlace ->
+        FamilyRow(place, "Windows Update", WindowsReport.UPDATES.issue(state) ?: "Cached software, drivers and recent activity",
+            leading = { EntryIcon(Glyph.UPDATE) }) { open("updates") }
+    }
+    val health = @Composable { place: RowPlace ->
+        FamilyRow(place, "PC health", healthIssue(state) ?: "Graphs, sensors, SMART and PC alerts",
+            leading = { EntryIcon(Glyph.SPEED) }) { open("health") }
+    }
     val top = @Composable { place: RowPlace -> ProcessEntry(place, "Top processes", open) }
     val info = @Composable { place: RowPlace ->
         FamilyRow(place, "PC info", "Processor, graphics, board, memory and Windows", leading = { EntryIcon(Glyph.INFO) }) { open("info") }
     }
     if (m == null) {
-        FamilyGroup("Monitoring", listOf(top, info))
+        FamilyGroup("Monitoring", listOf(health, privacy, updates, top, info))
         return
     }
     GroupTitle("Monitoring")
@@ -709,7 +744,7 @@ private fun MonitorGroup(state: PcState, open: (String) -> Unit) {
         }
     } + m.batteries.map { b ->
         @Composable { place: RowPlace -> FamilyRow(place, b.name, "${b.level} % charged", leading = { EntryIcon(Glyph.BATTERY_FULL) }) }
-    } + top + info
+    } + health + privacy + updates + top + info
     FamilyGroup(null, rows)
 }
 
@@ -790,11 +825,15 @@ private fun LaunchGroup(state: PcState, actions: Actions, open: (String) -> Unit
     FamilyGroup(null, listOf({ place ->
         FamilyRow(place, "Open on PC", "Link, video, folder or Game Mode", leading = { EntryIcon(Glyph.LANGUAGE) }) { open("open-now") }
     }))
+    FamilyGroup(null, listOf({ place ->
+        FamilyRow(place, "Games", "Steam, downloads and screen time", leading = { EntryIcon(Glyph.PLAY_ARROW) }) { open("games") }
+    }))
     FamilyGroup(null, listOf({ place -> ProcessEntry(place, "Processes", open) }))
     FamilyGroup(null, listOf({ place ->
         FamilyRow(place, "Open windows", "Switch, snap or move to another display", leading = { EntryIcon(Glyph.GRID_VIEW) }) { open("windows") }
     }))
     WindowsListGroup(state, open)
+    StudioGroup(state, open)
 }
 
 @Composable
@@ -1054,11 +1093,14 @@ private fun SettingsPage(ui: Ui, actions: Actions, open: (String) -> Unit, back:
             }) },
             { place -> FamilyRow(place, "Address from outside", relay.public ?: "Not set",
                 leading = { EntryIcon(Glyph.EDIT) }) { open("relay-address") } },
+            { place -> FamilyRow(place, "Wake another device", "Send Wake-on-LAN through PC Relay",
+                leading = { EntryIcon(Glyph.POWER_SETTINGS_NEW) }) { open("wake-other") } },
             { place -> FamilyRow(place, "Forget the relay", "Stop using this relay for Wake and control", danger = true,
                 leading = { EntryIcon(Glyph.DELETE) }) { actions.forgetRelay() } },
         ))
         (ui.link as? Link.Online)?.state?.logon?.let { logon -> SignInGroup(logon, actions) { open("logon-password") } }
         FamilyGroup("Phone", listOf(
+            { place -> FamilyRow(place, "Transfer settings", "Export or import scenes and shortcuts", leading = { EntryIcon(Glyph.STORAGE) }) { open("transfer") } },
             { place -> SwitchRow(place, "PC media on the lock screen", "While the PC plays and PC is closed: what plays, with pause and skip",
                 ui.lockMedia) { actions.lockMedia(it) } },
         ))

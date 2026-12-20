@@ -23,6 +23,19 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import ua.olex.family.Messages
 
+/** Refresh an open games page while Steam is busy or the owner is tracking screen time. */
+internal fun pollGames(refresh: () -> Unit): () -> Unit {
+    val handler = Handler(Looper.getMainLooper())
+    val task = object : Runnable {
+        override fun run() {
+            refresh()
+            handler.postDelayed(this, 15_000L)
+        }
+    }
+    handler.postDelayed(task, 15_000L)
+    return { handler.removeCallbacks(task) }
+}
+
 enum class Via { HOME, TAILSCALE, RELAY }
 
 /** Where the phone stands with the PC. */
@@ -75,10 +88,15 @@ data class Ui(
     /** What the Launch picker offers, read from the PC when the picker opens. */
     val choices: Fetch<LaunchChoices> = Fetch.Off,
     /** The PC info page, read when it opens. */
+    val audit: Fetch<org.json.JSONObject> = Fetch.Off,
+    val desk: Fetch<org.json.JSONObject> = Fetch.Off,
+    val storage: Fetch<org.json.JSONObject> = Fetch.Off,
     val info: Fetch<PcInfo> = Fetch.Off,
     /** The PC's lock keys and layouts, read every few seconds while the keyboard page is open. */
     val keyboard: KeyboardState? = null,
+    val studio: Map<StudioApp, Fetch<List<StudioItem>>> = emptyMap(),
     val windowsLists: Map<WindowsList, Fetch<List<WindowsItem>>> = emptyMap(),
+    val devices: Fetch<DeviceInventory> = Fetch.Off,
     val monitors: Fetch<List<PcMonitor>> = Fetch.Off,
     val monitorBusy: Boolean = false,
     /** The power history page, read when it opens. */
@@ -103,6 +121,8 @@ data class Ui(
     val tag: TagWrite = TagWrite.Off,
     val mirror: MirrorView = MirrorView(),
     val clips: ClipView = ClipView(),
+    val health: Fetch<HealthReport> = Fetch.Off,
+    val healthAlerts: Boolean = false,
     val windows: Fetch<DesktopWindows> = Fetch.Off,
     val windowBusy: Boolean = false,
 )
@@ -142,11 +162,14 @@ interface Actions {
     fun appMute(id: String, muted: Boolean)
     fun loadChoices()
     fun loadInfo()
+    fun loadHealth()
+    fun healthAlerts(on: Boolean)
     fun addLaunch(kind: LaunchKind, name: String, target: String)
     fun removeLaunch(id: String)
     fun openNow(kind: LaunchKind, target: String)
     fun runLaunch(item: LaunchItem)
     fun unpair()
+    fun wakeDeviceMac(mac: String)
     fun forgetRelay()
     fun relayPublic(endpoint: String?)
     fun storeLogon(password: String)
@@ -169,7 +192,13 @@ interface Actions {
     fun setPlan(id: String)
     fun setSchedule(rules: List<PowerRule>)
     fun watchQuiet(quiet: Quiet?)
+    fun studio(app: StudioApp, change: StudioItem?)
     fun windowsList(list: WindowsList, change: WindowsItem?)
+    fun restoreSettings(file: SettingsFile)
+    fun audit()
+    fun desk(command: String? = null)
+    fun storage(backup: Boolean, command: String? = null)
+    fun devices(change: PcDevice?)
     fun loadMonitors()
     fun setMonitor(id: String, control: String, value: Int)
     fun loadHistory()
@@ -210,6 +239,7 @@ interface Actions {
         override fun pair() {}
         override fun cancelPair() {}
         override fun wake() {}
+        override fun wakeDeviceMac(mac: String) {}
         override fun forgetRelay() {}
         override fun relayPublic(endpoint: String?) {}
         override fun storeLogon(password: String) {}
@@ -233,6 +263,8 @@ interface Actions {
         override fun appMute(id: String, muted: Boolean) {}
         override fun loadChoices() {}
         override fun loadInfo() {}
+        override fun loadHealth() {}
+        override fun healthAlerts(on: Boolean) {}
         override fun addLaunch(kind: LaunchKind, name: String, target: String) {}
         override fun removeLaunch(id: String) {}
         override fun openNow(kind: LaunchKind, target: String) {}
@@ -253,7 +285,13 @@ interface Actions {
         override fun setPlan(id: String) {}
         override fun setSchedule(rules: List<PowerRule>) {}
         override fun watchQuiet(quiet: Quiet?) {}
+        override fun studio(app: StudioApp, change: StudioItem?) {}
         override fun windowsList(list: WindowsList, change: WindowsItem?) {}
+        override fun restoreSettings(file: SettingsFile) {}
+        override fun audit() {}
+        override fun desk(command: String?) {}
+        override fun storage(backup: Boolean, command: String?) {}
+        override fun devices(change: PcDevice?) {}
         override fun loadMonitors() {}
         override fun setMonitor(id: String, control: String, value: Int) {}
         override fun loadHistory() {}
@@ -309,12 +347,17 @@ class Remote(
 
     override val mirror = MirrorSession(context, messages, main, work) { ui = ui.copy(mirror = it) }
     override val clips = ClipboardTools(context, store, main, work, messages, { ui }) { ui = ui.copy(clips = it) }
+    private val alerts = HealthAlerts()
     private fun update(f: (Ui) -> Ui) = main.post { ui = f(ui) }
 
     fun start() {
         if (running) return
         running = true
         mirror.resume()
+        update {
+            alerts.reset()
+            it.copy(healthAlerts = store.healthAlerts())
+        }
         if (watchingWindows) watchWindows(true)
         val g = ++generation
         update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes(), hotkeys = store.hotkeys(), lockMedia = store.lockMedia()) }
@@ -387,6 +430,7 @@ class Remote(
             val shown = if (link == Link.Asleep && !atHome(p)) awayLink() else link
             if (!live(g)) return
             update { u ->
+                if (live(g)) alerts.observe(context, store, shown)
                 if (shown == Link.AwayUp && u.waking != null) messages.show("The PC is up")
                 u.copy(link = shown, waking = if (shown == Link.AwayUp) null else u.waking)
             }
@@ -420,6 +464,7 @@ class Remote(
 
     private fun online(link: Link.Online) {
         update { u ->
+            if (running) alerts.observe(context, store, link)
             if (u.waking != null) messages.show("The PC is up")
             u.copy(link = link, waking = null, paired = store.paired())
         }
@@ -563,6 +608,22 @@ class Remote(
         store.relayPublic(endpoint?.let(Endpoint::format))
         dropControl()
         update { it.copy(relay = store.relay()) }
+    }
+
+    override fun wakeDeviceMac(mac: String) {
+        val target = deviceMac(mac) ?: return
+        val p = store.paired() ?: return
+        val relay = store.relay() ?: return
+        work.execute {
+            val error = if (atHome(p)) {
+                runCatching {
+                    Agent(relay.lan, relay.port, relay.fingerprint, store.relayToken(), ClientKey.keystore())
+                        .call("POST", "/v1/wake", Json.obj("mac" to target, "broadcast" to p.broadcast))
+                }.exceptionOrNull()?.let { "PC Relay did not answer" }
+            } else store.wakeAway(relay, p.copy(mac = target))
+            if (error == null) store.relaySeen(System.currentTimeMillis() / 1000)
+            messages.show(error ?: "Wake packet sent by PC Relay")
+        }
     }
 
     override fun forgetRelay() {
@@ -875,6 +936,47 @@ class Remote(
 
     override fun loadChoices() = fetch({ u, f -> u.copy(choices = f) }) { it.launchChoices() }
     override fun loadInfo() = fetch({ u, f -> u.copy(info = f) }) { it.info() }
+
+    override fun healthAlerts(on: Boolean) {
+        store.healthAlerts(on)
+        alerts.reset()
+        ui = ui.copy(healthAlerts = on)
+        if (on) alerts.observe(context, store, ui.link)
+    }
+
+    override fun loadHealth() {
+        val state = (ui.link as? Link.Online)?.state
+        val fingerprint = ui.paired?.fingerprint ?: return
+        if (healthIssue(state) != null || ui.health == Fetch.Loading) return
+        fetch({ u, f -> if (u.paired?.fingerprint == fingerprint) u.copy(health = f) else u }) {
+            healthReport(String(it.call("GET", "/v1/health", readMs = 15000)))
+        }
+    }
+    override fun studio(app: StudioApp, change: StudioItem?) {
+        val link = ui.link as? Link.Online ?: return
+        val p = store.paired() ?: return
+        if (studioIssue(link.state) != null || ui.studio[app] == Fetch.Loading) return
+        if (change != null && (change.action?.app != app || (ui.studio[app] as? Fetch.Ready)?.value?.contains(change) != true)) return
+        ui = ui.copy(studio = ui.studio + (app to Fetch.Loading))
+        work.execute {
+            val result = try {
+                val pc = agent(p, link.address)
+                val path = "/v1/studio/${app.key}"
+                if (change != null) {
+                    pc.call("POST", path, change.confirmed(), readMs = 12000)
+                    messages.show("Request sent. Check the app for any prompts.")
+                }
+                Fetch.Ready(studioItems(app, String(pc.call("GET", path, readMs = 12000))))
+            } catch (e: AgentError) {
+                if (e.status == 401) update { it.copy(link = Link.Refused) }
+                Fetch.Failed(e.message)
+            } catch (_: Exception) {
+                Fetch.Failed("No answer from the PC. Refresh to check the current state.")
+            }
+            update { u -> if (u.paired?.fingerprint != p.fingerprint) u else u.copy(studio = u.studio + (app to result)) }
+        }
+    }
+
     override fun windowsList(list: WindowsList, change: WindowsItem?) {
         val link = ui.link as? Link.Online ?: return
         val p = store.paired() ?: return
@@ -895,6 +997,60 @@ class Remote(
             update { u ->
                 if (u.paired?.fingerprint != p.fingerprint) u else u.copy(windowsLists = u.windowsLists + (list to result))
             }
+        }
+    }
+
+    override fun restoreSettings(file: SettingsFile) {
+        val before = ui.scenes
+        val list = file.scenes.map { it.copy(id = Scenes.newId(), at = null, trigger = null) }
+        store.scenes(list)
+        store.hotkeys(file.keys)
+        store.speed(file.speed)
+        store.lockMedia(file.lockMedia)
+        store.muteListening(file.mute)
+        update { it.copy(scenes = list, hotkeys = file.keys, speed = file.speed, lockMedia = file.lockMedia) }
+        Outside.refresh(context, list)
+        Alarms.arm(context, list, before)
+        HomeWatch.arm(context, list)
+    }
+
+    override fun audit() = fetch({ u, f -> u.copy(audit = f) }) { pc ->
+        org.json.JSONObject(String(pc.call("GET", "/v1/audit")))
+    }
+
+    override fun desk(command: String?) = fetch({ u, f -> u.copy(desk = f) }) { pc ->
+        org.json.JSONObject(String(pc.call(if (command == null) "GET" else "POST", "/v1/desk", command)))
+    }
+
+    override fun storage(backup: Boolean, command: String?) {
+        val path = if (backup) "/v1/backup" else "/v1/cleanup"
+        fetch({ u, f -> u.copy(storage = f) }) { pc ->
+            if (command != null) pc.call("POST", path, command)
+            org.json.JSONObject(String(pc.call("GET", path)))
+        }
+    }
+
+    override fun devices(change: PcDevice?) {
+        val link = ui.link as? Link.Online ?: return
+        val p = store.paired() ?: return
+        if (devicesIssue(link.state) != null || ui.devices == Fetch.Loading) return
+        if (change != null && (ui.devices as? Fetch.Ready)?.value?.allows(change) != true) return
+        ui = ui.copy(devices = Fetch.Loading)
+        work.execute {
+            val result = try {
+                val pc = agent(p, link.address)
+                if (change != null) {
+                    pc.call("POST", "/v1/devices", change.confirmed(), readMs = 12000)
+                    messages.show("Windows accepted the request. Refresh to check the result.")
+                }
+                Fetch.Ready(parseDevices(String(pc.call("GET", "/v1/devices", readMs = 12000))))
+            } catch (e: AgentError) {
+                if (e.status == 401) update { it.copy(link = Link.Refused) }
+                Fetch.Failed(e.message)
+            } catch (_: Exception) {
+                Fetch.Failed("No answer from the PC. Refresh to check the current state.")
+            }
+            update { u -> if (u.paired?.fingerprint != p.fingerprint) u else u.copy(devices = result) }
         }
     }
 
@@ -1233,6 +1389,7 @@ class Remote(
         work.execute {
             if (link != null && p != null) runCatching { agent(p, link.address).unpair() }
             store.forget()
+            synchronized(GameWatch) { GameWatch.stop(context) }
             stop()
             update { Ui(null, Link.Checking, atHome = false) }
         }

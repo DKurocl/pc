@@ -380,6 +380,8 @@ pub struct Monitor {
     /// Seconds since Windows started.
     pub uptime: u64,
     pub batteries: Vec<Battery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mains: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -393,6 +395,12 @@ pub struct Gpu {
     /// Bytes.
     pub vram_used: u64,
     pub vram_total: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fan: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub milliwatts: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub throttled: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

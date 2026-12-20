@@ -48,7 +48,7 @@ pub fn events() -> Vec<PowerEvent> {
     out
 }
 
-fn render(e: EVT_HANDLE) -> Option<String> {
+pub(super) fn render(e: EVT_HANDLE) -> Option<String> {
     let mut used = 0u32;
     let mut count = 0u32;
     // The first call says how big the XML is.

@@ -1,0 +1,22 @@
+{
+  "audio": [
+    {"name": "WH-1000XM5", "detail": "Bluetooth output · Disconnected", "id": "2fdd1daf0979bc31", "action": "connect"},
+    {"name": "Desk speaker", "detail": "Bluetooth output · Connected · Default", "id": "22fdd45a098fe3d6", "action": "disconnect"},
+    {"name": "USB microphone", "detail": "Microphone · Default", "id": "3649d24a2bf0eb01", "action": null}
+  ],
+  "bluetooth": [
+    {"name": "Desk speaker", "detail": "Connected"},
+    {"name": "WH-1000XM5", "detail": "Saved"}
+  ],
+  "ups": [
+    {"name": "UPS · System battery", "detail": "On mains · 92% charged · About 26 min left"},
+    {"name": "Critical battery action", "detail": "Hibernate at 7% · Active power plan", "id": "ee0e3be9422fccac", "action": "autoShutdown"}
+  ],
+  "printers": [
+    {"name": "Office laser", "detail": "Printing · 2 jobs · Default", "id": "7eef5b058ff9aa80", "action": null},
+    {"name": "Save as PDF", "detail": "Ready · 0 jobs", "id": "1d6e1c992f46e30f", "action": "defaultPrinter"}
+  ],
+  "displays": [
+    {"name": "DELL U2723QE", "detail": "3840 × 2160 · 60 Hz · NVIDIA GeForce RTX 4070 · Primary"}
+  ]
+}

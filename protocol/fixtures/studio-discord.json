@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "id": "fcdd1daf0979b000",
+      "name": "Microphone",
+      "action": "mute"
+    },
+    {
+      "id": "fcdd1daf0979b001",
+      "name": "Headphones",
+      "action": "deafen"
+    },
+    {
+      "id": "fcdd1daf0979b002",
+      "name": "Voice call",
+      "action": "leave"
+    }
+  ]
+}

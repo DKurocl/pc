@@ -49,7 +49,7 @@ pub fn unix(iso: &str) -> Option<i64> {
     Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
 }
 
-fn attr<'a>(xml: &'a str, tag: &str, name: &str) -> Option<&'a str> {
+pub(crate) fn attr<'a>(xml: &'a str, tag: &str, name: &str) -> Option<&'a str> {
     let start = xml.find(&format!("<{tag} "))?;
     let rest = &xml[start..];
     let rest = &rest[..rest.find('>')?];
@@ -62,14 +62,14 @@ fn attr<'a>(xml: &'a str, tag: &str, name: &str) -> Option<&'a str> {
     None
 }
 
-fn element<'a>(xml: &'a str, open: &str, close: &str) -> Option<&'a str> {
+pub(crate) fn element<'a>(xml: &'a str, open: &str, close: &str) -> Option<&'a str> {
     let i = xml.find(open)?;
     let after = &xml[i + open.len()..];
     let after = &after[after.find('>')? + 1..];
     Some(&after[..after.find(close)?])
 }
 
-fn data(xml: &str, name: &str) -> Option<String> {
+pub(crate) fn data(xml: &str, name: &str) -> Option<String> {
     for q in ['\'', '"'] {
         if let Some(v) = element(xml, &format!("<Data Name={q}{name}{q}"), "</Data>") {
             let v = v

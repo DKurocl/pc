@@ -25,6 +25,7 @@ impl Handler for HelperHandler {
         match op {
             "audio.start" => self.loopback.set(Some(args["mute"] == true)),
             "audio.stop" => self.loopback.set(None),
+            "games.stop" => super::games::clear(),
             "timer.warn" => {
                 if let Ok(t) = serde_json::from_value::<Timer>(args) {
                     self.ui.post(Post::TimerWarn(t));
@@ -54,6 +55,15 @@ impl Handler for HelperHandler {
         };
         match op {
             "mirror" => return super::mirror::request(args),
+            "privacy" => return super::privacy::read(),
+            "cleanup" | "backup" => {
+                super::mirror::available()?;
+                return super::cleanup::request(op, &args);
+            }
+            "desk.tools" => {
+                super::mirror::available()?;
+                return super::desk_tools::request(args);
+            }
             "files" => return super::files::request(args),
             "clipboard" => return super::clipboard::request(args, self.ui.clipboard_owner()),
             "windows" => return super::window::request(args),
@@ -101,6 +111,7 @@ impl Handler for HelperHandler {
             "keyboard" => {
                 return serde_json::to_value(super::input::keyboard()).map_err(|e| e.to_string());
             }
+            "games" => return super::games::request(args, &self.audio),
             "processes" => return super::processes::request(args),
             "foreground" => {
                 return serde_json::to_value(super::input::foreground().ok_or("No app in front")?)
@@ -110,6 +121,8 @@ impl Handler for HelperHandler {
                 super::input::set_layout(args["id"].as_str().ok_or("Which layout?")?)
             }
             "startup" | "services" | "tasks" => return super::startup::request(op, &args),
+            "devices" => return super::devices::request(&args),
+            "discord" | "obs" | "qbt" => return super::studio::request(op, &args),
             "monitor.list" | "monitor.set" => return super::monitor::request(op, &args),
             "display.color" => return super::color::request(&args),
             "display.modes" => return super::modes::request(&args),
@@ -150,6 +163,7 @@ pub fn run() -> Result<(), String> {
     let (from_service, to_service) = pipes.map_err(|e| format!("cannot reach the service: {e}"))?;
     let link = Link::new(Box::new(to_service));
     let ui = tray::create(link.clone())?;
+    super::cleanup::start();
 
     let l = link.clone();
     let audio = audio::start(move |s| l.notify("sound", json!(s)));

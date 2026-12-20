@@ -122,8 +122,10 @@ internal fun FilesPage(ui: Ui, back: () -> Unit) {
                                     if (saving) savePcFile(context, agent.value, file, photos) { progress = it }
                                     else agent.value.files(FilesWire.recycle(file.id))
                                 }
-                                if (saving) note = if (photos) "Saved to Pictures/PC" else "Saved to Downloads/PC"
-                                else {
+                                if (saving) {
+                                    note = if (photos) "Saved to Pictures/PC" else "Saved to Downloads/PC"
+                                    if (Store(context).healthAlerts()) HealthAlerts.notify(context, "File saved on the phone")
+                                } else {
                                     selected = null
                                     note = "Moved to the PC's Recycle Bin"
                                     refresh++

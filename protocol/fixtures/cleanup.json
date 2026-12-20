@@ -1,0 +1,9 @@
+{
+  "busy":false,"scanned":true,"message":"Scan complete",
+  "bin":{"id":"47122f04f6a9b3cefda1463ac818b217","count":18,"bytes":258048000},
+  "temp":{"id":"6b0d2be6e9f98cdba40a702709388cff","count":5,"bytes":9110016},
+  "folders":[
+    {"id":"f7d21177560571dc8cab84ff6cc35127","name":"Videos\\Clips","bytes":9299855360},
+    {"id":"04d8fe193ec45ccb077d6e5564862efc","name":"Downloads\\Archive","bytes":1908408320}
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "at": 1800000000,
+  "reboot": true,
+  "catalog": {
+    "count": 2,
+    "items": [
+      {"title":"Security Update for Windows 11", "driver":false, "downloaded":true},
+      {"title":"Display driver", "driver":true, "downloaded":false}
+    ]
+  },
+  "history": [
+    {"title":"Update for Windows 11", "at":1799999300, "removed":false, "result":2},
+    {"title":"Audio driver", "at":1799981000, "removed":false, "result":4},
+    {"title":"Display driver", "at":1799970000, "removed":true, "result":2}
+  ]
+}

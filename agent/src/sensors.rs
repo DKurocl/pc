@@ -22,6 +22,8 @@ pub struct Sample {
     pub disks: Vec<Disk>,
     pub gpu: Option<Gpu>,
     pub batteries: Vec<Battery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mains: Option<bool>,
 }
 
 /// CPU load in percent between two samples.
@@ -56,6 +58,7 @@ pub fn monitor(prev: &Sample, now: &Sample) -> Monitor {
         net_up: rate(prev.net_out, now.net_out, ms),
         uptime: now.tick_ms / 1000,
         batteries: now.batteries.clone(),
+        mains: now.mains,
     }
 }
 
@@ -113,6 +116,19 @@ mod tests {
             ..a.clone()
         };
         assert_eq!(cpu_load(&a, &busy), 75);
+    }
+
+    #[test]
+    fn windows_power_source_is_optional() {
+        let (a, mut b) = recorded();
+        assert!(monitor(&a, &b).mains.is_none());
+        let states: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../protocol/fixtures/mains.json")).unwrap();
+        for state in states {
+            b.mains = state["mains"].as_bool();
+            let json = serde_json::to_value(monitor(&a, &b)).unwrap();
+            assert_eq!(json.get("mains"), state.get("mains"));
+        }
     }
 
     #[test]

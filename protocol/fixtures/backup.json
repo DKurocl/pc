@@ -1,0 +1,6 @@
+{
+  "sources":["Desktop","Documents","Downloads","Pictures","Videos"],
+  "drives":[{"id":"254ab84f50e669b550e1d84547c5d3d4","name":"D:\\"}],
+  "plan":{"source":"Pictures","drive":"254ab84f50e669b550e1d84547c5d3d4","minute":1260},
+  "busy":false,"last":1766180400,"message":"Copied 213 files to D:\\PC backups\\Pictures-1766180390"
+}

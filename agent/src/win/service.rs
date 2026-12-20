@@ -84,6 +84,12 @@ impl System for WinSystem {
     fn set_wake_device(&self, name: &str, armed: bool) -> Result<(), String> {
         super::history::set_wake_device(name, armed)
     }
+    fn updates(&self) -> Result<serde_json::Value, String> {
+        super::updates::read()
+    }
+    fn health(&self) -> crate::health::Health {
+        super::health::read()
+    }
     fn info(&self) -> crate::proto::Info {
         super::sensors::info()
     }

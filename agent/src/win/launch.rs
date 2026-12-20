@@ -58,7 +58,7 @@ fn shortcuts(dir: &Path, depth: u32, out: &mut Vec<Choice>) {
     }
 }
 
-fn steam_path() -> Option<PathBuf> {
+pub(super) fn steam_path() -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let mut len = (buf.len() * 2) as u32;
     let r = unsafe {
@@ -135,7 +135,7 @@ fn in_start_menu(target: &str) -> bool {
     })
 }
 
-fn open(what: &str) -> Result<(), String> {
+pub(super) fn open(what: &str) -> Result<(), String> {
     let w = wide(what);
     // ShellExecute needs a single-threaded apartment for shortcuts; a thread of its own keeps the helper's alone.
     std::thread::spawn(move || unsafe {

@@ -134,8 +134,12 @@ enum class LogonScreen { SIGN_IN, LOCKED }
 data class Monitor(
     val cpuLoad: Int, val memoryUsed: Long, val memoryTotal: Long, val gpu: Gpu?, val disks: List<Disk>,
     val netDown: Long, val netUp: Long, val uptime: Long, val batteries: List<Battery>,
+    val mains: Boolean? = null,
 )
-data class Gpu(val name: String, val load: Int, val temp: Int, val vramUsed: Long, val vramTotal: Long)
+data class Gpu(
+    val name: String, val load: Int, val temp: Int, val vramUsed: Long, val vramTotal: Long,
+    val fan: Int? = null, val milliwatts: Long? = null, val throttled: Boolean? = null,
+)
 data class Disk(val name: String, val label: String, val used: Long, val total: Long)
 data class Battery(val name: String, val level: Int)
 /** The PC info page. */
@@ -343,13 +347,16 @@ object Json {
     private fun monitor(r: JsonReader): Monitor {
         var cpu = 0; var memUsed = 0L; var memTotal = 0L; var gpu: Gpu? = null; var disks = emptyList<Disk>()
         var down = 0L; var up = 0L; var uptime = 0L; var batteries = emptyList<Battery>()
+        var mains: Boolean? = null
         r.obj { when (it) {
             "cpuLoad" -> cpu = r.nextInt(); "memoryUsed" -> memUsed = r.nextLong(); "memoryTotal" -> memTotal = r.nextLong()
             "gpu" -> gpu = r.orNull {
                 var name = ""; var load = 0; var temp = 0; var vu = 0L; var vt = 0L
+                var fan: Int? = null; var power: Long? = null; var throttled: Boolean? = null
                 r.obj { k -> when (k) { "name" -> name = r.nextString(); "load" -> load = r.nextInt(); "temp" -> temp = r.nextInt()
+                    "fan" -> fan = r.nextInt(); "milliwatts" -> power = r.nextLong(); "throttled" -> throttled = r.nextBoolean()
                     "vramUsed" -> vu = r.nextLong(); "vramTotal" -> vt = r.nextLong(); else -> r.skipValue() } }
-                Gpu(name, load, temp, vu, vt)
+                Gpu(name, load, temp, vu, vt, fan, power, throttled)
             }
             "disks" -> disks = r.list {
                 var name = ""; var label = ""; var used = 0L; var total = 0L
@@ -357,13 +364,14 @@ object Json {
                 Disk(name, label, used, total)
             }
             "netDown" -> down = r.nextLong(); "netUp" -> up = r.nextLong(); "uptime" -> uptime = r.nextLong()
+            "mains" -> mains = r.orNull { r.nextBoolean() }
             "batteries" -> batteries = r.list {
                 var name = ""; var level = 0
                 r.obj { k -> when (k) { "name" -> name = r.nextString(); "level" -> level = r.nextInt(); else -> r.skipValue() } }
                 Battery(name, level)
             }
             else -> r.skipValue() } }
-        return Monitor(cpu, memUsed, memTotal, gpu, disks, down, up, uptime, batteries)
+        return Monitor(cpu, memUsed, memTotal, gpu, disks, down, up, uptime, batteries, mains)
     }
 
     fun foreground(text: String): Foreground = org.json.JSONObject(text).let { Foreground(it.getString("exe"), it.getString("name"), it.optString("title")) }

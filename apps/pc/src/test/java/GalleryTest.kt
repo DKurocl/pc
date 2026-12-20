@@ -347,6 +347,26 @@ class GalleryTest {
         capture("apps", variant)
         compose.onNodeWithContentDescription("Back").performClick()
         tab("Apps")
+        val beforeStudio = ui
+        ui = ui.copy(link = Link.Online(online.copy(version = STUDIO_AGENT), Via.HOME, "192.168.31.166"))
+        for (app in StudioApp.entries) {
+            val rows = studioItems(app, File("../../protocol/fixtures/studio-${app.key}.json").readText())
+            ui = ui.copy(studio = mapOf(app to Fetch.Ready(rows)))
+            compose.onNodeWithText(app.title).scrolled().performClick()
+            capture("studio-${app.key}", variant)
+            compose.onNodeWithText(rows.first().name).scrolled().performClick()
+            capture("studio-${app.key}-confirm", variant)
+            compose.onNodeWithText("Cancel").performClick()
+            if (app == StudioApp.DISCORD) {
+                ui = ui.copy(studio = mapOf(app to Fetch.Failed("Show Discord on the PC and refresh.")))
+                capture("studio-error", variant)
+                ui = ui.copy(link = Link.Online(online.copy(version = "1.16.0"), Via.HOME, "192.168.31.166"))
+                capture("studio-update", variant)
+                ui = ui.copy(link = Link.Online(online.copy(version = STUDIO_AGENT), Via.HOME, "192.168.31.166"))
+            }
+            compose.onNodeWithContentDescription("Back").performClick()
+        }
+        ui = beforeStudio
         val beforeLists = ui.link
         ui = ui.copy(link = Link.Online(online.copy(version = STARTUP_AGENT), Via.HOME, "192.168.31.166"))
         for (list in WindowsList.entries) {
@@ -435,6 +455,51 @@ class GalleryTest {
         tab("System")
         compose.onNodeWithText("PC info").scrolled()
         capture("online-monitoring", variant)
+        val beforeDevices = ui
+        val devices = parseDevices(File("../../protocol/fixtures/devices.json").readText())
+        ui = ui.copy(link = Link.Online(online.copy(version = DEVICES_AGENT), Via.HOME, "192.168.31.166"),
+            devices = Fetch.Ready(devices))
+        compose.onNodeWithText("PC devices").scrolled().performClick()
+        capture("devices", variant)
+        compose.onNodeWithText("Critical battery action").scrolled().performClick()
+        capture("devices-power-confirm", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Save as PDF").scrolled().performClick()
+        capture("devices-printer-confirm", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Classic Bluetooth").scrolled()
+        capture("devices-inventory", variant)
+        ui = ui.copy(devices = Fetch.Failed("No answer from the PC"))
+        capture("devices-error", variant)
+        ui = ui.copy(link = Link.Online(online.copy(version = "1.16.0"), Via.HOME, "192.168.31.166"))
+        capture("devices-update", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = beforeDevices
+        val beforeStorage = ui
+        val desk = org.json.JSONObject(File("../../protocol/fixtures/desk.json").readText())
+        for ((route, label) in deskPages) {
+            ui = ui.copy(link = Link.Online(online.copy(version = DESK_AGENT), Via.HOME, "192.168.31.166"), desk = Fetch.Ready(desk),
+                audit = Fetch.Ready(org.json.JSONObject(File("../../protocol/fixtures/audit.json").readText())))
+            compose.onNodeWithText(label).scrolled().performClick()
+            capture("desktop-$route", variant)
+            if (route == "omni") {
+                val presets = org.json.JSONObject(File("../../protocol/fixtures/omni-bridge/state.json").readText())
+                ui = ui.copy(desk = Fetch.Ready(org.json.JSONObject().put("omni", presets)))
+                capture("omni-active", variant)
+            }
+            compose.onNodeWithContentDescription("Back").performClick()
+        }
+        ui = beforeStorage
+        for ((label, route) in listOf("Storage cleanup" to "cleanup", "Daily backup" to "backup")) {
+            ui = ui.copy(link = Link.Online(online.copy(version = STORAGE_AGENT), Via.HOME, "192.168.31.166"),
+                storage = Fetch.Ready(org.json.JSONObject(File("../../protocol/fixtures/$route.json").readText())))
+            compose.onNodeWithText(label).scrolled().performClick()
+            capture(route, variant)
+            compose.onNodeWithText(if (route == "backup") "Save schedule" else "Scan large folders").scrolled()
+            capture("$route-options", variant)
+            compose.onNodeWithContentDescription("Back").performClick()
+        }
+        ui = beforeStorage
         val beforeClipboard = ui.link
         val sampleClip = ClipText.reply(File("../../protocol/fixtures/clipboard.json").readText())
         ui = ui.copy(link = Link.Online(online.copy(version = CLIPBOARD_AGENT), Via.HOME, "192.168.31.166"),
@@ -461,12 +526,18 @@ class GalleryTest {
         ui = ui.copy(lockMedia = true)
         compose.onNodeWithText("PC media on the lock screen").scrolled()
         capture("settings-phone", variant)
+        compose.onNodeWithText("Transfer settings").scrolled().performClick()
+        capture("settings-transfer", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
         ui = ui.copy(lockMedia = false)
         ui = ui.copy(relay = relay)
         compose.onNodeWithText("Forget the relay").scrolled()
         capture("settings-relay", variant)
         ui = ui.copy(relay = relay.copy(ready = true))
         capture("settings-relay-ready", variant)
+        compose.onNodeWithText("Wake another device").scrolled().performClick()
+        capture("wake-other", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Address from outside").scrolled().performClick()
         capture("settings-relay-address", variant)
         compose.onNodeWithContentDescription("Back").performClick()
@@ -567,6 +638,8 @@ class GalleryTest {
         capture("online-awake", variant)
         compose.onNodeWithText("More").scrolled().performClick()
         capture("power", variant)
+        compose.onNodeWithText("Restart into UEFI").scrolled()
+        capture("power-restoration", variant)
         compose.onNodeWithText("Sign out").scrolled().performClick()
         capture("power-sign-out", variant)
         compose.onNodeWithText("Cancel").performClick()
@@ -620,6 +693,66 @@ class GalleryTest {
         capture("scan-refused", variant)
     }
 
+    private fun reports(variant: String, dark: Boolean, scale: Float) {
+        val activity = windowsReport(WindowsReport.PRIVACY, File("../../protocol/fixtures/privacy.json").readText())
+        val updates = windowsReport(WindowsReport.UPDATES, File("../../protocol/fixtures/updates.json").readText())
+        var screen by mutableStateOf(WindowsReport.PRIVACY)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                FamilyTheme(dark = dark) {
+                    Surface(Modifier.fillMaxSize(), color = Surfaces.page) {
+                        val value = if (screen == WindowsReport.PRIVACY) activity else updates
+                        WindowsReportContent(screen, Fetch.Ready(value), {}, {})
+                    }
+                }
+            }
+        }
+        capture("privacy", variant)
+        screen = WindowsReport.UPDATES
+        capture("windows-updates", variant)
+        compose.onNodeWithText("Audio driver").scrolled()
+        capture("windows-update-history", variant)
+    }
+
+    @Test fun reportsLight() = reports("light", false, 1f)
+    @Test fun reportsDark() = reports("dark", true, 1f)
+    @Test fun reportsLargeLight() = reports("light-200", false, 2f)
+    @Test fun reportsLargeDark() = reports("dark-200", true, 2f)
+
+
+    private fun health(variant: String, dark: Boolean, scale: Float) {
+        val report = healthReport(File("../../protocol/fixtures/health.json").readText())
+        val base = fixture("state.json")
+        val m = checkNotNull(base.monitor)
+        val state = base.copy(version = HEALTH_AGENT, monitor = m.copy(gpu = m.gpu?.copy(fan = 64, milliwatts = 162000, throttled = false)))
+        val ui = Ui(paired, Link.Online(state, Via.HOME, "192.168.31.166"), atHome = true, health = Fetch.Ready(report))
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                FamilyTheme(dark = dark) {
+                    Surface(Modifier.fillMaxSize(), color = Surfaces.page) {
+                        HealthPage(ui, Actions.None, {})
+                    }
+                }
+            }
+        }
+        capture("health", variant)
+        compose.onNodeWithText("Last day").scrolled().performClick()
+        capture("health-day", variant)
+        compose.onNodeWithText("Live sensors").scrolled()
+        compose.onNodeWithText("GPU temperature").scrolled()
+        capture("health-sensors", variant)
+        compose.onNodeWithText("Last shutdown or restart").scrolled()
+        capture("health-disks", variant)
+    }
+
+    @Test fun healthLight() = health("light", false, 1f)
+    @Test fun healthDark() = health("dark", true, 1f)
+    @Test fun healthLargeLight() = health("light-200", false, 2f)
+    @Test fun healthLargeDark() = health("dark-200", true, 2f)
+
+
     private fun wallpaper(variant: String, dark: Boolean, scale: Float) {
         val photo = WallpaperPhoto(byteArrayOf(), art, 64, 64)
         compose.setContent {
@@ -639,6 +772,36 @@ class GalleryTest {
     @Test fun wallpaperDark() = wallpaper("dark", true, 1f)
     @Test fun wallpaperLargeLight() = wallpaper("light-200", false, 2f)
     @Test fun wallpaperLargeDark() = wallpaper("dark-200", true, 2f)
+
+    private fun games(variant: String, dark: Boolean, scale: Float) {
+        val library = SteamLibrary.parse(File("../../protocol/fixtures/games.json").readText())
+        val state = fixture("state.json").copy(version = GAMES_AGENT)
+        var selected by mutableStateOf<String?>(null)
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                FamilyTheme(dark = dark) {
+                    Surface(Modifier.fillMaxSize(), color = Surfaces.page) {
+                        GamesContent(state, library, selected, GameProfile.current(state).copy(hz = 120, micMuted = true),
+                            false, false, null, { selected = null }) { if (it is GamesAction.Pick) selected = it.id }
+                    }
+                }
+            }
+        }
+        capture("games", variant)
+        compose.onNodeWithText("Skyline Rally").scrolled().performClick()
+        capture("game-profile", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Downloads").scrolled().performClick()
+        capture("game-downloads", variant)
+        compose.onNodeWithText("Time").scrolled().performClick()
+        capture("game-time", variant)
+    }
+
+    @Test fun gamesLight() = games("light", false, 1f)
+    @Test fun gamesDark() = games("dark", true, 1f)
+    @Test fun gamesLargeLight() = games("light-200", false, 2f)
+    @Test fun gamesLargeDark() = games("dark-200", true, 2f)
 
     @Test fun light() = gallery("light", false, 1f)
     @Test fun dark() = gallery("dark", true, 1f)

@@ -69,6 +69,7 @@
         </receiver>
         <receiver android:name=".NetworkSeen" android:exported="false" />
         <receiver android:name=".TimerWarnSeen" android:exported="false" />
+        <service android:name=".GameJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".SceneJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".SceneWidget" android:exported="true" android:label="PC scenes">
             <intent-filter>

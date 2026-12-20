@@ -90,6 +90,17 @@ impl Owner {
     }
 }
 
+pub(super) fn same_user(pid: u32) -> bool {
+    let Some(me) = Owner::read(unsafe { GetCurrentProcess() }) else {
+        return false;
+    };
+    let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
+        return false;
+    };
+    let peer = Owned(h);
+    Owner::read(peer.0).is_some_and(|o| me.allows(&o))
+}
+
 fn app_name<'a>(path: &'a str, windows: &str) -> Option<&'a str> {
     let lower = path.to_lowercase();
     let name = path.rsplit('\\').next()?;

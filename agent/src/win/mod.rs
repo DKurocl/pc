@@ -1,12 +1,17 @@
 //! Everything that touches Windows.
 
 pub mod audio;
+mod cleanup;
 mod clipboard;
 mod color;
+mod desk_tools;
+mod devices;
 pub mod display;
 pub mod dnssd;
 pub mod dpapi;
 mod files;
+mod games;
+mod health;
 pub mod helper;
 pub mod history;
 pub mod input;
@@ -22,13 +27,16 @@ pub mod net;
 mod ocr;
 pub mod pipe;
 pub mod power;
+mod privacy;
 mod processes;
 pub mod sensors;
 pub mod service;
 pub mod session;
 pub mod speech;
 mod startup;
+mod studio;
 pub mod tray;
+mod updates;
 mod wallpaper;
 mod window;
 

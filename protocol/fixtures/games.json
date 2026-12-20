@@ -1,0 +1,17 @@
+{
+  "steam": true,
+  "games": [
+    {
+      "id": "100", "name": "Skyline Rally", "ready": true, "build": 1094,
+      "size": 18253611008, "updated": 1766000700, "lastPlayed": 1766020700, "minutes": 1325,
+      "downloaded": 0, "total": 0, "staged": 0, "stageTotal": 0
+    },
+    {
+      "id": "202", "name": "Orbital Run", "ready": false, "build": 213,
+      "size": 1145044992, "updated": 1765600700, "lastPlayed": null, "minutes": null,
+      "downloaded": 3221225472, "total": 5368709120, "staged": 0, "stageTotal": 8589934592
+    }
+  ],
+  "tracking": true,
+  "seconds": {"skyline.exe": 3542, "notepad.exe": 615}
+}

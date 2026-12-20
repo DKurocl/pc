@@ -1,0 +1,32 @@
+{
+  "items": [
+    {
+      "id": "fcdd1daf0979b100",
+      "name": "Recording",
+      "action": "endRecord"
+    },
+    {
+      "id": "fcdd1daf0979b101",
+      "name": "Live stream",
+      "action": "goLive"
+    },
+    {
+      "id": "fcdd1daf0979b102",
+      "name": "Starting soon",
+      "action": null,
+      "scene": true
+    },
+    {
+      "id": "fcdd1daf0979b103",
+      "name": "Desktop",
+      "action": "scene",
+      "scene": true
+    },
+    {
+      "id": "fcdd1daf0979b104",
+      "name": "Camera",
+      "action": "scene",
+      "scene": true
+    }
+  ]
+}

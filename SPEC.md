@@ -441,6 +441,125 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   Only individual files directly in Downloads offer recycling, after confirmation. Hidden, offline, system
   and reparse entries are excluded. See files.json, files-list.json, files-read.json and files-recycle.json.
 
+### 1.38 Storage cleanup and daily backup (M16c)
+
+- System > Storage cleanup can check the Recycle Bin, recycle visible .tmp files at least seven days old
+  directly in the user's Temp folder, or scan the largest direct subfolders of the standard profile folders.
+  The scan stops after 150000 entries. The helper rechecks the selection before recycling. Emptying the
+  Recycle Bin is permanent and includes all drives. Every destructive action requires confirmation.
+- Daily backup copies one local profile folder to a different local volume at the chosen PC time while
+  signed in. Full copies accumulate. A failed copy keeps its .partial directory. The phone can run now,
+  change the schedule, see the result or stop future copies. The helper never overwrites a previous copy.
+- GET and POST /v1/cleanup and /v1/backup require an unlocked user desktop and agent 1.17.0. Fixtures
+  cleanup.json, backup.json, cleanup-action.json and backup-action.json.
+
+### 1.39 PC health (M17)
+- The System tab links to PC health from agent 1.17.0. Live monitoring gains optional NVIDIA fan target
+  (percent), board power (milliwatts) and hardware or software thermal slowdown. A daily and 30-day cost
+  estimate in UAH uses the owner's tariff and assumes the current GPU draw stays constant. Only the GPU
+  is measured. Live uptime, load, memory, network and volume space follow the existing monitor stream.
+- The service keeps the latest 1440 UTC minute averages in memory, only sampling while a phone listens.
+  Paired GET /v1/health returns the graph snapshot, physical drives and the latest Windows System error
+  and shutdown request or unexpected restart. Open or refresh the page to update them. The hour graph
+  bins each minute, the day graph each 24 minutes. Missing readings leave gaps. Restart clears the series.
+- Windows storage queries report SMART failure predictions or NVMe critical warnings. Temperature, endurance
+  used and powered-on hours appear only when reported. Unsupported SMART status stays unknown.
+- Optional Android notifications while connected cover GPU heat from 85 °C, thermal slowdown, less than 5 %
+  free on a volume and file saves on the phone. While the app is open, alerts also report a connection loss
+  or return. A failed connection alone cannot determine a sleep or wake reason. No new background polling.
+- Protocol examples are health.json and gpu-sensors.json. The older monitor.json stays valid.
+
+### 1.40 Games (M18, items 83, 84, 88, 89 and the Windows settings in 135)
+
+- Apps, Games lists local Steam games and pending downloads across library folders. The active Steam account's
+  local playtime and last played date appear when available. Progress reflects the latest Steam manifest,
+  including the installation stage. The open page refreshes every 15 seconds during downloads or time tracking.
+- Downloads offers opt-in phone notifications. Android schedules checks at 15 minute intervals, which it can
+  defer. The PC must be reachable and unlocked. A pending game becoming ready or a changed installed build
+  triggers a notification. The first snapshot is the baseline.
+- Time counts the foreground executable every five seconds only after opting in. Lock or five idle minutes
+  pauses sampling. The helper keeps totals only in memory until disabled, the last phone is unpaired or the session ends.
+- Save current settings per game on this phone. Play with profile applies the saved refresh rate, HDR,
+  sound output and microphone mute state, where available, then launches the installed Steam game.
+  Settings persist after play. A failure stops the sequence and earlier changes may remain.
+- Agent 1.17.0. GET /v1/games returns games.json. POST accepts game-launch.json or game-time.json.
+  Only an unlocked helper may read the library or launch a ready game by its numeric ID.
+
+### 1.41 PC devices (M19a, items 102, 103, 105 and 107)
+
+- System, PC devices reads the signed-in session's active displays, audio inputs and outputs, default routes,
+  saved classic Bluetooth devices and local printer queues. Printers show status and job count. The owner
+  can change the default printer. No print data or Bluetooth addresses go to the phone.
+- Bluetooth audio outputs with a driver that reports support for the one-shot connection properties offer
+  Connect or Disconnect. The driver acknowledges a request. Refresh checks the resulting device state.
+  Other devices stay read-only. No pairing, radio changes or device removal.
+- On systems reporting a UPS, Windows supplies system battery charge and estimated runtime where available.
+  The active plan's critical battery action can be set to shut down or, where supported, hibernate. Editing
+  requires mains power. The setting affects all batteries in that power plan. Windows carries out the action
+  at its existing critical threshold even if the phone disconnects.
+- GET /v1/devices returns audio, bluetooth, ups, printers and displays. A null section means it could not
+  be read. POST /v1/devices requires id, action and confirmed=true. The helper resolves the current item
+  and feature again. Requires PC Agent 1.17.0. Fixtures are devices.json and devices-action.json.
+
+### 1.42 Desktop and Windows tools (M20 and M21)
+
+- System > Connection check shows the paired agent, desktop, Wake, PC Relay configuration, Tailscale,
+  audio and display status. The helper reports IPv4 interfaces. Center pointer moves the cursor to the
+  center of the primary monitor. Windows tools chooses light or dark for the user and opens selected
+  [Windows Settings pages](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings).
+  Windows Settings remains responsible for the actual update, driver and notification options.
+- GET /v1/audit shows the last 100 authenticated change requests in memory for this service session,
+  including failed changes, without request bodies or query strings. Pairing and live streams are excluded.
+  Settings > Wake another device sends a magic packet through the paired relay for a unicast MAC address.
+  GET /v1/desk reads current adapters and Omni. POST selects an advertised preset, centers the cursor,
+  sets a theme or opens one of the fixed Windows Settings pages. Agent 1.17.0 requires an unlocked desktop
+  for /v1/desk. Fixtures are desk.json, audit.json and omni-bridge.
+- The helper checks the Omni pipe server's Windows user, elevation and session before writing one JSON
+  line per connection. Send action state for the current report. An advertised change uses action set,
+  group and value, expects ok true and reads a fresh report. Each reply is limited to 64 KiB. Omni must
+  implement this protocol before the controls appear. Offline, each group shows Needs Omni on the PC.
+- Dashboard keeps the screen on with live measurements and pinned scenes. Couch remote controls media
+  and volume. Away mode shows the connection route and offers lock, screen off and speaker mute.
+- Settings > Transfer settings exports plain JSON for scenes, shortcuts, pointer speed and two sound
+  preferences. Files may contain private scene text. They exclude pairings and clipboard history. Review
+  before replacing. Imported scenes receive new IDs and their schedules and automatic triggers stay off.
+
+### 1.43 Streaming and transfers (M19b, items 92, 93 and 127)
+
+- Apps, Streaming and transfers offers Discord voice, OBS Studio and qBittorrent. The PC must be unlocked.
+  Each change requires confirmation. Refresh reads current controls from the app.
+- Discord shows the microphone, deafen and leave-call controls that Windows can access. OBS offers recording,
+  live streaming and scene selection. Keep the app window and relevant docks visible. Recognized labels are
+  English and Ukrainian. In Studio Mode, scene selection changes the preview. OBS prompts stay on the PC.
+- qBittorrent 5 shows the latest 100 transfers with progress, download and upload rates. Start and Stop
+  operate only on listed transfers. The existing local Web UI must allow requests on 127.0.0.1 port 8080.
+  The helper does not sign in, change permissions, follow redirects, add torrents or delete files.
+- GET /v1/studio/discord, /v1/studio/obs and /v1/studio/qbt return items. POST to the same path with id,
+  action and confirmed=true. The helper checks the current controls or transfer again. Requires PC Agent
+  1.17.0. Fixtures are studio-discord.json, studio-obs.json and studio-qbt.json and their action requests.
+
+### 1.44 App activity and Windows Update (M17, items 138 and 60)
+- System > Camera and microphone reads the signed-in user's Windows capability activity records only when
+  the page opens or is refreshed. Paired GET /v1/privacy requires an unlocked desktop. The helper checks
+  camera and microphone records for a start since boot with a zero stop time. Reports can lag, miss apps
+  or remain open after a crash. These records do not prove whether a sensor is physically active.
+  Only the app name and start time are shown, with up to 50 apps per device. A missing list means unknown.
+  No media capture, permission changes, background polling, file paths or history storage.
+- System > Windows Update reads the PC's local update catalog, reboot requirement and ten most recent
+  results on request. Paired GET /v1/updates uses an offline Windows Update Agent search with automatic
+  agent upgrades disabled. It lists up to 40 visible pending software and driver updates and the total.
+  The cache can be stale. The report distinguishes unavailable data from an empty list and performs
+  no online search, download or installation. Both pages require agent 1.17.0.
+  Protocol fixtures are privacy.json and updates.json.
+
+### 1.45 Power restoration (M19, item 104)
+
+- Power, More describes the firmware's optional startup after mains power returns. The owner sets it in UEFI.
+  The app cannot read the board's setting. Restart into UEFI keeps the existing confirmation.
+- With PC alerts enabled and the app open, PC health reports a Windows change to battery power and the
+  return to mains. A loss of connectivity alone cannot prove a power cut. The optional monitor.mains
+  boolean is included when Windows knows the source. Requires PC Agent 1.17.0. Fixture is mains.json.
+
 ### Later, at the owner's word
 
 The remaining multitool features follow PLAN.md. The virtual display driver needs the owner to approve the demo. Anything with a desktop interface (peripherals,

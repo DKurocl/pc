@@ -1,0 +1,28 @@
+{
+  "items": [
+    {
+      "id": "fcdd1daf0979b200",
+      "name": "Ubuntu Desktop ISO",
+      "action": "stop",
+      "detail": "Downloading · 54%",
+      "down": 2431897,
+      "up": 7434
+    },
+    {
+      "id": "fcdd1daf0979b201",
+      "name": "Debian installer",
+      "action": "start",
+      "detail": "Stopped · 24%",
+      "down": 0,
+      "up": 0
+    },
+    {
+      "id": "fcdd1daf0979b202",
+      "name": "Fedora Workstation",
+      "action": "stop",
+      "detail": "Seeding · 100%",
+      "down": 0,
+      "up": 56123
+    }
+  ]
+}

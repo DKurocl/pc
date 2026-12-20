@@ -130,6 +130,26 @@ fn windows() -> Result<Vec<Window>, String> {
     Ok(list)
 }
 
+pub(super) fn studio_windows(app: &str) -> Result<Vec<(HWND, u32, String)>, String> {
+    let mut visible = vec![];
+    for item in windows()? {
+        let Some((path, _)) = super::audio::program(item.pid) else {
+            continue;
+        };
+        let name = path.rsplit('\\').next().unwrap_or_default();
+        if matches!(
+            (app, name),
+            (
+                "discord",
+                "discord.exe" | "discordptb.exe" | "discordcanary.exe"
+            ) | ("obs", "obs64.exe" | "obs32.exe")
+        ) {
+            visible.push((item.hwnd, item.pid, item.id));
+        }
+    }
+    Ok(visible)
+}
+
 fn snapshot(displays: &[Display]) -> Result<Value, String> {
     let monitors: Vec<_> = displays
         .iter()

@@ -188,6 +188,33 @@ class ProtocolTest {
         assertTrue(RelayCode.isOld(old))
     }
 
+    @Test fun settingsRoundTripAndRejectInvalid() {
+        val file = SettingsFile(listOf(Scene("abc", "Evening", listOf(Step.Volume(30)))),
+            mapOf("*" to listOf(Hotkey("Play", 0, 32))), 1.5f, true, false)
+        assertEquals(file, SettingsFile.parse(file.encode().toByteArray()))
+        assertTrue(runCatching { SettingsFile.parse(file.encode().replace("volume", "unknown").toByteArray()) }.isFailure)
+        assertTrue(runCatching { SettingsFile.parse(ByteArray(1024 * 1024 + 1)) }.isFailure)
+    }
+
+    @Test fun wakeMacIsUnicast() {
+        assertEquals("60cf8476588f", deviceMac("60:CF:84:76:58:8F"))
+        assertNull(deviceMac("ff:ff:ff:ff:ff:ff"))
+        assertNull(deviceMac("00-00-00-00-00-00"))
+        assertNull(deviceMac("0000000000zz"))
+    }
+
+    @Test fun desktopTools() {
+        assertEquals(fixture("omni-bridge/set.json").trim(), omniPreset("lighting", "Cinema"))
+        assertEquals("Not paired", deskChecks(Json.state(fixture("state.json")), null).toMap()["PC Relay"])
+    }
+
+    @Test fun confirmedStorageChanges() {
+        val first = JSONObject(fixture("cleanup.json")).getJSONArray("folders").getJSONObject(0)
+        assertEquals(fixture("cleanup-action.json").trim(), cleanRequest("trash", first.getString("id")))
+        val plan = JSONObject(fixture("backup.json")).getJSONObject("plan")
+        assertEquals(fixture("backup-action.json").trim(), backupPlan(plan.getString("source"), plan.getString("drive"), plan.getInt("minute")))
+    }
+
     @Test fun openWithoutSaving() {
         assertEquals(fixture("launch-open.json").trim(), openBody(LaunchKind.LINK, "https://example.org/watch?v=1"))
         assertEquals(fixture("launch-place.json").trim(), openBody(LaunchKind.PLACE, "Downloads"))

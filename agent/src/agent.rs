@@ -25,6 +25,8 @@ pub trait System: Send + Sync + 'static {
     /// Starts reading the sensors (SPEC.md 1.10); dropped when no phone listens any more.
     fn sampler(&self) -> Box<dyn Sampler>;
     fn info(&self) -> Info;
+    fn health(&self) -> crate::health::Health;
+    fn updates(&self) -> Result<serde_json::Value, String>;
     /// Checks the password against the Windows account and keeps it sealed; returns the account's name.
     fn logon_store(&self, password: &str) -> Result<String, crate::logon::VaultError>;
     fn logon_clear(&self);
@@ -89,6 +91,7 @@ pub enum Reply {
 }
 
 struct Inner {
+    audit: std::collections::VecDeque<Value>,
     version: u64,
     phones: Vec<Phone>,
     pairing: Pairing,
@@ -98,6 +101,7 @@ struct Inner {
     display: Option<Display>,
     launch: Vec<crate::launch::Item>,
     monitor: Option<Monitor>,
+    trends: crate::health::Trends,
     watchers: usize,
     sampling: bool,
     relay: Option<RelaySeen>,
@@ -189,6 +193,7 @@ impl Agent {
             monitor_ms: std::sync::atomic::AtomicU64::new(MONITOR_MS),
             quiet_ms: std::sync::atomic::AtomicU64::new(crate::quiet::QUIET_EVERY_MS),
             inner: Mutex::new(Inner {
+                audit: Default::default(),
                 version: 1,
                 phones,
                 pairing: Pairing::default(),
@@ -198,6 +203,7 @@ impl Agent {
                 display: None,
                 launch,
                 monitor: None,
+                trends: crate::health::Trends::default(),
                 watchers: 0,
                 sampling: false,
                 relay,
@@ -293,6 +299,7 @@ impl Agent {
             let m = crate::sensors::monitor(&prev, &now);
             prev = now;
             let mut g = self.lock();
+            g.trends.record(self.sys.now(), &m);
             if g.monitor.as_ref() != Some(&m) {
                 g.monitor = Some(m);
                 self.bump(&mut g);
@@ -640,6 +647,7 @@ impl Agent {
                     acks: req.header(crate::input::ACKS_HEADER) == Some("1"),
                 };
             }
+            ("GET", "/v1/audit") => Ok(Response::json(200, &json!({"requests":self.lock().audit}))),
             ("GET", "/v1/state") => Ok(Response::json(200, &self.state())),
             ("DELETE", "/v1/pair") => {
                 self.remove_phone(&phone);
@@ -658,6 +666,46 @@ impl Agent {
             ("PUT", "/v1/power/quiet") => parse::<Quiet>(req).and_then(|q| self.set_quiet(Some(q))),
             ("DELETE", "/v1/power/quiet") => self.set_quiet(None),
             ("GET", "/v1/power/history") => Ok(Response::json(200, &self.history())),
+            ("GET" | "POST", "/v1/desk") => self.helper().ok_or_else(not_signed_in).and_then(|h| {
+                let args = if req.method == "POST" {
+                    parse::<Value>(req)?
+                } else {
+                    json!({})
+                };
+                h.call("desk.tools", args)
+                    .map(|v| Response::json(200, &v))
+                    .map_err(|m| Response::error(409, "desk", &m))
+            }),
+            ("GET" | "POST", "/v1/cleanup" | "/v1/backup") => {
+                let op = &req.path[4..];
+                self.helper().ok_or_else(not_signed_in).and_then(|h| {
+                    if req.method == "GET" {
+                        return h
+                            .call(op, json!({}))
+                            .map(|v| Response::json(200, &v))
+                            .map_err(|m| Response::error(409, "storage", &m));
+                    }
+                    let v = parse::<Value>(req)?;
+                    let action = v["action"].as_str().unwrap_or_default();
+                    if !(op == "cleanup" && action == "scan"
+                        || v["confirmed"] == true
+                            && matches!(
+                                (op, action),
+                                ("cleanup", "trash" | "empty" | "temp")
+                                    | ("backup", "save" | "stop" | "run")
+                            ))
+                    {
+                        return Err(Response::error(
+                            400,
+                            "confirmation",
+                            "Confirm the storage action",
+                        ));
+                    }
+                    h.call(op, v)
+                        .map(|_| Response::empty(204))
+                        .map_err(|m| Response::error(409, "storage", &m))
+                })
+            }
             ("GET" | "POST", "/v1/startup" | "/v1/services" | "/v1/tasks") => {
                 let category = &req.path[4..];
                 self.helper().ok_or_else(not_signed_in).and_then(|h| {
@@ -689,6 +737,73 @@ impl Agent {
                         .map_err(|m| Response::error(409, "windows_action", &m))
                 })
             }
+            ("GET" | "POST", "/v1/devices") => {
+                self.helper().ok_or_else(not_signed_in).and_then(|h| {
+                    if req.method == "GET" {
+                        return h
+                            .call("devices", json!({}))
+                            .map(|v| Response::json(200, &v))
+                            .map_err(|m| Response::error(503, "devices", &m));
+                    }
+                    let r = parse::<WindowsItemAction>(req)?;
+                    if !r.confirmed
+                        || r.id.len() != 16
+                        || !r.id.bytes().all(|b| b.is_ascii_hexdigit())
+                        || !matches!(
+                            r.action.as_str(),
+                            "connect"
+                                | "disconnect"
+                                | "defaultPrinter"
+                                | "autoShutdown"
+                                | "autoHibernate"
+                        )
+                    {
+                        return Err(Response::error(
+                            400,
+                            "bad_action",
+                            "Confirm an available device action",
+                        ));
+                    }
+                    h.call("devices", json!({"id":r.id,"action":r.action}))
+                        .map(|_| Response::empty(204))
+                        .map_err(|m| Response::error(409, "device", &m))
+                })
+            }
+            ("GET" | "POST", "/v1/studio/discord" | "/v1/studio/obs" | "/v1/studio/qbt") => {
+                self.helper().ok_or_else(not_signed_in).and_then(|h| {
+                    let app = &req.path["/v1/studio/".len()..];
+                    if req.method == "GET" {
+                        return h
+                            .call(app, json!({}))
+                            .map(|v| Response::json(200, &v))
+                            .map_err(|m| Response::error(503, "studio", &m));
+                    }
+                    let r = parse::<WindowsItemAction>(req)?;
+                    if !r.confirmed
+                        || r.id.len() != 16
+                        || !r.id.bytes().all(|b| b.is_ascii_hexdigit())
+                        || !matches!(
+                            (app, r.action.as_str()),
+                            (
+                                "discord",
+                                "mute" | "unmute" | "deafen" | "undeafen" | "leave"
+                            ) | (
+                                "obs",
+                                "record" | "endRecord" | "goLive" | "endLive" | "scene"
+                            ) | ("qbt", "start" | "stop")
+                        )
+                    {
+                        return Err(Response::error(
+                            400,
+                            "bad_action",
+                            "Confirm an available action",
+                        ));
+                    }
+                    h.call(app, json!({"id":r.id,"action":r.action}))
+                        .map(|_| Response::empty(204))
+                        .map_err(|m| Response::error(409, "studio", &m))
+                })
+            }
             ("GET", "/v1/monitors") => self.helper().ok_or_else(not_signed_in).and_then(|h| {
                 h.call("monitor.list", json!({}))
                     .map(|v| Response::json(200, &v))
@@ -701,6 +816,7 @@ impl Agent {
                 Ok(Response::empty(204))
             }),
             ("GET" | "POST", "/v1/processes") => crate::processes::serve(self, req),
+            ("GET" | "POST", "/v1/games") => crate::games::serve(self, req),
             ("POST", "/v1/mirror") => crate::mirror::serve(self, req),
             ("POST", "/v1/files") => crate::files::serve(self, req, &phone),
             ("POST", "/v1/clipboard") => crate::clipboard::serve(self, req),
@@ -850,6 +966,22 @@ impl Agent {
                 self.call("display.nightlight", json!({"on": r.on}))
             }),
             ("GET", "/v1/info") => Ok(Response::json(200, &self.sys.info())),
+            ("GET", "/v1/privacy") => self.helper().ok_or_else(not_signed_in).and_then(|h| {
+                h.call("privacy", json!({}))
+                    .map(|v| Response::json(200, &v))
+                    .map_err(|m| Response::error(409, "privacy", &m))
+            }),
+            ("GET", "/v1/updates") => self
+                .sys
+                .updates()
+                .map(|v| Response::json(200, &v))
+                .map_err(|m| Response::error(503, "updates", &m)),
+            ("GET", "/v1/health") => {
+                let mut report = self.sys.health();
+                report.at = self.sys.now();
+                report.points = self.lock().trends.points(report.at);
+                Ok(Response::json(200, &report))
+            }
             ("PUT", "/v1/logon") => {
                 parse::<PasswordRequest>(req).and_then(|r| self.logon_store(&r.password))
             }
@@ -926,7 +1058,24 @@ impl Agent {
             }
             _ => Err(Response::error(404, "not_found", "Not found")),
         };
-        Reply::Http(r.unwrap_or_else(|e| e))
+        let response = r.unwrap_or_else(|e| e);
+        if req.method != "GET" && response.status != 404 && response.status != 405 {
+            let mut g = self.lock();
+            let name = g
+                .phones
+                .iter()
+                .find(|p| p.id == phone)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| "Removed phone".into());
+            let path = if req.path.len() <= 80 {
+                req.path.as_str()
+            } else {
+                "other"
+            };
+            g.audit.push_front(json!({"time":self.sys.now(),"phone":name,"method":req.method,"path":path,"status":response.status}));
+            g.audit.truncate(100);
+        }
+        Reply::Http(response)
     }
 
     fn add_launch(&self, n: crate::launch::NewItem) -> Result<Response, Response> {
@@ -1015,6 +1164,11 @@ impl Agent {
         if removed {
             self.save("phones.json", &g.phones);
             self.bump(&mut g);
+        }
+        let last = removed && g.phones.is_empty();
+        drop(g);
+        if last {
+            self.notify_helper("games.stop", json!({}));
         }
         removed
     }
@@ -2013,6 +2167,7 @@ const KNOWN: &[&str] = &[
     "/v1/power/history",
     "/v1/keyboard",
     "/v1/processes",
+    "/v1/games",
     "/v1/mirror",
     "/v1/files",
     "/v1/clipboard",
@@ -2038,6 +2193,9 @@ const KNOWN: &[&str] = &[
     "/v1/reminders",
     "/v1/launch",
     "/v1/info",
+    "/v1/health",
+    "/v1/privacy",
+    "/v1/updates",
     "/v1/relay",
     "/v1/launch/choices",
     "/v1/launch/open",
@@ -2101,6 +2259,12 @@ pub mod tests {
         }
         fn sampler(&self) -> Box<dyn Sampler> {
             Box::new(Recorded(0))
+        }
+        fn updates(&self) -> Result<serde_json::Value, String> {
+            Ok(serde_json::from_str(include_str!("../../protocol/fixtures/updates.json")).unwrap())
+        }
+        fn health(&self) -> crate::health::Health {
+            crate::health::Health::default()
         }
         fn info(&self) -> Info {
             serde_json::from_str(include_str!("../../protocol/fixtures/info.json")).unwrap()
@@ -2243,6 +2407,19 @@ pub mod tests {
                         "startup" => include_str!("../../protocol/fixtures/startup.json"),
                         "services" => include_str!("../../protocol/fixtures/services.json"),
                         _ => include_str!("../../protocol/fixtures/tasks.json"),
+                    })
+                    .unwrap())
+                }
+                "devices" if args.get("id").is_none() => Ok(serde_json::from_str(include_str!(
+                    "../../protocol/fixtures/devices.json"
+                ))
+                .unwrap()),
+                "devices" if args["id"] == "0000000000000000" => Err("Refresh".into()),
+                "discord" | "obs" | "qbt" if args.get("id").is_none() => {
+                    Ok(serde_json::from_str(match op {
+                        "discord" => include_str!("../../protocol/fixtures/studio-discord.json"),
+                        "obs" => include_str!("../../protocol/fixtures/studio-obs.json"),
+                        _ => include_str!("../../protocol/fixtures/studio-qbt.json"),
                     })
                     .unwrap())
                 }
@@ -3196,6 +3373,112 @@ pub mod tests {
     }
 
     #[test]
+    fn devices_need_authentication_and_confirmed_changes() {
+        let r = rig();
+        let path = "/v1/devices";
+        let change = include_str!("../../protocol/fixtures/devices-action.json");
+        assert_eq!(r.send("POST", path, None, change).status, 401);
+        assert_eq!(r.ok("GET", path, "").status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let list = r.ok("GET", path, "");
+        assert_eq!(list.status, 200);
+        let data: Value = serde_json::from_slice(&list.body).unwrap();
+        assert_eq!(data["audio"][0]["action"], "connect");
+        assert_eq!(
+            r.ok("POST", path, &change.replace("true", "false")).status,
+            400
+        );
+        assert_eq!(
+            r.ok("POST", path, &change.replace("connect", "start"))
+                .status,
+            400
+        );
+        assert_eq!(
+            r.ok(
+                "POST",
+                path,
+                &change.replace("2fdd1daf0979bc31", "arbitrary")
+            )
+            .status,
+            400
+        );
+        assert_eq!(
+            r.ok(
+                "POST",
+                path,
+                &change.replace("2fdd1daf0979bc31", "0000000000000000")
+            )
+            .status,
+            409
+        );
+        for (section, index) in [("audio", 0), ("audio", 1), ("printers", 1), ("ups", 1)] {
+            let item = &data[section][index];
+            let body = json!({"id":item["id"],"action":item["action"],"confirmed":true});
+            assert_eq!(r.ok("POST", path, &body.to_string()).status, 204);
+            assert_eq!(
+                h.calls.lock().unwrap().last().unwrap().1,
+                json!({"id":item["id"],"action":item["action"]})
+            );
+        }
+    }
+
+    #[test]
+    fn studio_actions_require_a_session_and_confirmation() {
+        for (app, change) in [
+            (
+                "discord",
+                include_str!("../../protocol/fixtures/studio-discord-action.json"),
+            ),
+            (
+                "obs",
+                include_str!("../../protocol/fixtures/studio-obs-action.json"),
+            ),
+            (
+                "qbt",
+                include_str!("../../protocol/fixtures/studio-qbt-action.json"),
+            ),
+        ] {
+            let r = rig();
+            let path = format!("/v1/studio/{app}");
+            assert_eq!(r.send("POST", &path, None, change).status, 401);
+            assert_eq!(r.ok("GET", &path, "").status, 503);
+            let h = Arc::new(FakeHelper::default());
+            r.agent.set_helper(Some(h.clone()));
+            let list = r.ok("GET", &path, "");
+            assert_eq!(list.status, 200);
+            let data: Value = serde_json::from_slice(&list.body).unwrap();
+            let choice: Value = serde_json::from_str(change).unwrap();
+            assert!(
+                data["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == choice["id"] && item["action"] == choice["action"])
+            );
+            assert_eq!(
+                r.ok("POST", &path, &change.replace("true", "false")).status,
+                400
+            );
+            assert_eq!(
+                r.ok("POST", &path, &change.replace("action", "command"))
+                    .status,
+                400
+            );
+            let other = if app == "qbt" { "obs" } else { "qbt" };
+            assert_eq!(
+                r.ok("POST", &format!("/v1/studio/{other}"), change).status,
+                400
+            );
+            assert_eq!(r.ok("POST", &path, change).status, 204);
+            let calls = h.calls.lock().unwrap();
+            let (op, body) = calls.last().unwrap();
+            assert_eq!(op, app);
+            assert_eq!(*body, json!({"id":choice["id"],"action":choice["action"]}));
+        }
+    }
+
+    #[test]
     fn physical_monitors_need_pairing_and_a_helper() {
         let r = rig();
         let path = "/v1/monitors";
@@ -3368,6 +3651,42 @@ pub mod tests {
         assert_eq!(r.agent.forward_input(&click), Some(Ack::Refused));
         r.agent.set_helper(None);
         assert_eq!(r.agent.forward_input(&[]), None);
+    }
+
+    #[test]
+    fn recent_controls_do_not_include_bodies() {
+        let r = rig();
+        for _ in 0..103 {
+            r.ok("POST", "/v1/message", r#"{"text":"hidden text"}"#);
+        }
+        let res = r.ok("GET", "/v1/audit", "");
+        assert_eq!(res.status, 200);
+        let data: Value = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(data["requests"].as_array().unwrap().len(), 100);
+        assert_eq!(data["requests"][0]["path"], "/v1/message");
+        assert!(!data.to_string().contains("hidden text"));
+    }
+
+    #[test]
+    fn storage_changes_require_confirmation() {
+        let r = rig();
+        r.agent.set_helper(Some(Arc::new(FakeHelper::default())));
+        for (path, body) in [
+            (
+                "/v1/cleanup",
+                include_str!("../../protocol/fixtures/cleanup-action.json"),
+            ),
+            (
+                "/v1/backup",
+                include_str!("../../protocol/fixtures/backup-action.json"),
+            ),
+        ] {
+            assert_eq!(
+                r.ok("POST", path, &body.replace("true", "false")).status,
+                400
+            );
+            assert_eq!(r.ok("POST", path, body).status, 204);
+        }
     }
 
     #[test]
@@ -3640,7 +3959,16 @@ pub mod tests {
     #[test]
     fn phone_unpairs_itself() {
         let r = rig();
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
         assert_eq!(r.ok("DELETE", "/v1/pair", "").status, 204);
+        assert!(
+            h.notes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(op, _)| op == "games.stop")
+        );
         assert_eq!(r.ok("GET", "/v1/state", "").status, 401);
     }
 

@@ -1,0 +1,10 @@
+{
+  "name": "NVIDIA GeForce RTX 3070 Ti",
+  "load": 72,
+  "temp": 68,
+  "vramUsed": 4294967296,
+  "vramTotal": 8589934592,
+  "fan": 64,
+  "milliwatts": 162000,
+  "throttled": false
+}

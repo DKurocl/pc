@@ -76,6 +76,9 @@ class Store(context: Context) {
         }
     }
 
+    fun healthAlerts() = prefs.getBoolean("health_alerts", false)
+    fun healthAlerts(on: Boolean) { prefs.edit { putBoolean("health_alerts", on) } }
+
     fun forget() { prefs.edit { clear() } }
 
     /** The scenes (docs/IDEAS.md 69): kept on this phone, since they start with Wake, which the PC cannot do itself. */
