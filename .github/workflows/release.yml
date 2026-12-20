@@ -51,7 +51,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           run=$(gh run list --workflow performance.yml --commit "$GITHUB_SHA" --status completed --event push --limit 1 --json databaseId,conclusion --jq '.[0] // empty')
-          test -n "$run"
+          if [ -z "$run" ]; then
+            # Not measured yet (or not at all, for a change that touches no app): the newest measured main commit's
+            # profile serves; a profile a few commits old only misses methods that are new.
+            run=$(gh run list --workflow performance.yml --branch main --status completed --event push --limit 1 --json databaseId,conclusion,headSha --jq '.[0] // empty')
+            test -n "$run"
+            echo "::warning::No Kit performance run for this commit; using the profile measured for $(echo "$run" | jq -r .headSha)"
+          fi
           id=$(echo "$run" | jq -r .databaseId)
           if [ "$(echo "$run" | jq -r .conclusion)" != success ]; then
             echo "::warning::Kit performance did not pass for this commit (run $id); releasing with its measured profile anyway"
