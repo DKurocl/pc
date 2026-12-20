@@ -45,6 +45,7 @@ class GalleryTest {
     private val due = 1766180400L
     private val now = due - 25 * 60
 
+    private val relay = RelayPaired("Xiaomi Mi A3", "100.90.1.2", 47601, "5c".repeat(32))
     private val paired = Paired("DESKTOP 7800X3D", "192.168.31.166", "100.101.102.103", PORT, "60cf8476588f", "192.168.31.255",
         "ab".repeat(32), "192.168.31.166", "1.0.0")
     private val code = PairCode.parse(File("../../protocol/fixtures/qr.txt").readText())!!
@@ -86,6 +87,9 @@ class GalleryTest {
         capture("waking", variant)
         ui = ui.copy(waking = null, atHome = false)
         capture("asleep-away", variant)
+        ui = ui.copy(relay = relay)
+        capture("asleep-away-relay", variant)
+        ui = ui.copy(relay = null)
         ui = ui.copy(link = Link.Refused)
         capture("not-paired-any-more", variant)
         // Online: Wake not set up, a timer running, two media sessions with artwork.
@@ -118,6 +122,10 @@ class GalleryTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Settings").performClick()
         capture("settings", variant)
+        ui = ui.copy(relay = relay)
+        compose.onNodeWithText("Forget the relay").scrolled()
+        capture("settings-relay", variant)
+        ui = ui.copy(relay = null)
         compose.onNodeWithText("Licences").scrolled().performClick()
         compose.onNodeWithText("Google Sans Flex").performClick()
         capture("licences", variant)

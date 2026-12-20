@@ -162,10 +162,12 @@ private fun StatusCard(ui: Ui, actions: Actions) {
                 Text(when {
                     waking != null -> "Waking the PC, $waking s"
                     ui.atHome -> "Wake it from here."
+                    ui.relay != null -> "Wake it through ${ui.relay.name} at home."
                     else -> "Wake works only at home, where the PC's network can hear it."
                 }, color = warn.ink, style = MaterialTheme.typography.bodyMedium)
-                FamilyButton(if (ui.atHome) "Wake" else "Only at home", actions::wake, Modifier.padding(top = 8.dp), kind = ButtonKind.PRIMARY,
-                    glyph = Glyph.POWER_SETTINGS_NEW, enabled = ui.atHome, busy = waking != null)
+                val canWake = ui.atHome || ui.relay != null
+                FamilyButton(if (canWake) "Wake" else "Only at home", actions::wake, Modifier.padding(top = 8.dp), kind = ButtonKind.PRIMARY,
+                    glyph = Glyph.POWER_SETTINGS_NEW, enabled = canWake, busy = waking != null)
             }
         }
         Link.Refused -> {
@@ -369,6 +371,15 @@ private fun SettingsPage(ui: Ui, actions: Actions, licences: () -> Unit, back: (
         FamilyGroup("Pairing", listOf(
             { place -> FamilyRow(place, "Pair again", "Scan a new code from the PC", leading = { EntryIcon(Glyph.QR_CODE) }) { actions.scan() } },
             { place -> FamilyRow(place, "Unpair", "The PC forgets this phone", danger = true, leading = { EntryIcon(Glyph.DELETE) }) { asking = true } },
+        ))
+        val relay = ui.relay
+        FamilyGroup("Wake away from home", if (relay == null) listOf(
+            { place -> FamilyRow(place, "Pair a relay", "A spare phone at home on Tailscale wakes the PC when you are away",
+                leading = { EntryIcon(Glyph.QR_CODE) }) { actions.scan() } },
+        ) else listOf(
+            { place -> FamilyRow(place, "Relay", "${relay.name}, ${relay.host}") },
+            { place -> FamilyRow(place, "Forget the relay", "Wake works only at home again", danger = true,
+                leading = { EntryIcon(Glyph.DELETE) }) { actions.forgetRelay() } },
         ))
         FamilyGroup("About", listOf(
             { place -> FamilyRow(place, "Licences", "Fonts, symbols and the QR reader", leading = { EntryIcon(Glyph.DESCRIPTION) }) { licences() } },

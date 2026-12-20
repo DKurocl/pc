@@ -84,6 +84,18 @@ class ProtocolTest {
         assertEquals("0123456789abcdef0123456789abcdef", c.secret)
     }
 
+    @Test fun relayCodeMatchesFixture() {
+        val c = RelayCode.parse(fixture("relay-code.txt"))!!
+        assertEquals("Xiaomi Mi A3", c.name)
+        assertEquals("100.101.102.103", c.tailscale)
+        assertEquals(47601, c.port)
+        assertEquals("5c2e57db99715e0fc65befdcf8febd1a00222a104a24d635f27f97d949abc107", c.fingerprint)
+        assertEquals("00112233445566778899aabbccddeeff", c.secret)
+        assertEquals(null, PairCode.parse(fixture("relay-code.txt")))
+        assertEquals(null, RelayCode.parse(fixture("qr.txt")))
+        assertEquals(null, RelayCode.parse(fixture("relay-code.txt").replace("t=100.101.102.103", "t=nowhere")))
+    }
+
     @Test fun pairCodeRefusesOthers() {
         val good = fixture("qr.txt").trim()
         for (bad in listOf("", "https://example.com", good.replace("pcagent:1", "pcagent:2"), good.replace("&s=0123", "&s=zz23"),

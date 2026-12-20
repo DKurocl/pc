@@ -22,3 +22,15 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   (`Transport.kt`), the skill's family kit and FAMILY-STYLE. They go upstream to `DKurocl/pixel-apk` only with the
   owner's word.
 - The Quick Settings tile uses the launcher's own mark, cropped to its bounds (`ic_tile.xml`).
+
+## PC Relay (M6, 2026-12-20)
+
+- PC Relay lives in `relay/`, outside `apps/`: it is not a kit app. It runs on the owner's spare Xiaomi Mi A3
+  (Android 11), so its minSdk is 30, the one exception to "newest Android only"; the kit needs 35.
+- Its one screen is plain Android views (status lines, the pairing QR, two buttons), not Compose: it is looked at
+  once, when pairing, and a 100 KB APK that starts at boot suits a phone that only waits.
+- It speaks the agent's API shape (`/v1/pair` for a token, Bearer tokens, JSON errors) so PC's one client serves
+  both. Its certificate is made in the Android Keystore and pinned by PC like the agent's.
+- It holds a partial wake lock and a Wi-Fi lock for as long as it runs: it lives on a charger, and a relay that
+  sleeps through a request is no relay. Lint's BatteryLife and WakelockTimeout are off for that reason only.
+- Released as `relay-v<n>` next to `pc-v<n>` (not `--latest`), so each Obtainium entry sees one APK.

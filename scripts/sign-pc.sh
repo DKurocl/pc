@@ -2,10 +2,14 @@
 set -euo pipefail
 set +x
 
-[[ $# == 3 && ! -e $2 && $3 =~ ^[1-9][0-9]*$ ]] || {
-    echo 'Usage: sign-pc.sh unsigned.apk new-signed.apk versionCode' >&2
+# PC itself by default; PC Relay passes its package and minSdk (it runs on the owner's Android 11 spare phone).
+[[ ($# == 3 || $# == 5) && ! -e $2 && $3 =~ ^[1-9][0-9]*$ ]] || {
+    echo 'Usage: sign-pc.sh unsigned.apk new-signed.apk versionCode [package minSdk]' >&2
     exit 2
 }
+package="${4:-ua.olex.pc}"
+min_sdk="${5:-35}"
+[[ $package == ua.olex.pc || $package == ua.olex.pc.relay ]] || { echo 'Unknown package.' >&2; exit 2; }
 : "${ANDROID_HOME:?}"
 : "${OWNER_KEYSTORE_PATH:?}"
 : "${OWNER_KEYSTORE_PASSWORD:?}"
@@ -31,8 +35,8 @@ signers="$(sed -nE 's/^.*[Ss]igner.*certificate SHA-256 digest: ([[:xdigit:]]{64
 }
 
 "$tools/aapt2" dump badging "$scratch/signed.apk" > "$scratch/package"
-grep -q "^package: name='ua\.olex\.pc' versionCode='$3'" "$scratch/package"
-grep -Fxq "minSdkVersion:'35'" "$scratch/package"
+grep -Fq "package: name='$package' versionCode='$3'" "$scratch/package"
+grep -Fxq "minSdkVersion:'$min_sdk'" "$scratch/package"
 grep -Fxq "targetSdkVersion:'37'" "$scratch/package"
 cp "$scratch/signed.apk" "$2"
 sha256sum "$2"

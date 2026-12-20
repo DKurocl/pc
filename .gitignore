@@ -6,3 +6,4 @@ local.properties
 
 .kotlin/
 agent/target/
+hs_err_pid*.log

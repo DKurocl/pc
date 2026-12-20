@@ -146,6 +146,27 @@ object Json {
     }.toString()
 }
 
+/** A PC Relay's QR code (SPEC.md 1.9, protocol/fixtures/relay-code.txt): the spare phone that wakes the PC. */
+data class RelayCode(val name: String, val tailscale: String, val port: Int, val fingerprint: String, val secret: String) {
+    companion object {
+        fun parse(text: String): RelayCode? {
+            val rest = text.trim().removePrefix("pcrelay:1?").takeIf { it != text.trim() } ?: return null
+            val q = HashMap<String, String>()
+            for (part in rest.split('&')) {
+                val eq = part.indexOf('=')
+                if (eq <= 0) return null
+                q[part.substring(0, eq)] = PairCode.unpct(part.substring(eq + 1)) ?: return null
+            }
+            val name = q["n"]?.takeIf { it.isNotBlank() && it.length <= 64 } ?: return null
+            val tail = q["t"]?.takeIf(PairCode::ipv4) ?: return null
+            val port = q["p"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            val fp = q["f"]?.takeIf { it.length == 64 && it.all(Char::isHexDigitLower) } ?: return null
+            val secret = q["s"]?.takeIf { it.length == 32 && it.all(Char::isHexDigitLower) } ?: return null
+            return RelayCode(name, tail, port, fp, secret)
+        }
+    }
+}
+
 private fun Char.isHexDigitLower() = this in '0'..'9' || this in 'a'..'f'
 
 private inline fun JsonReader.obj(field: (String) -> Unit) {
@@ -199,7 +220,7 @@ data class PairCode(
         private fun hex(s: String, len: Int) = s.length == len && s.all(Char::isHexDigitLower)
         fun ipv4(s: String) = s.split('.').let { p -> p.size == 4 && p.all { it.toIntOrNull() in 0..255 && it.isNotEmpty() && it.length <= 3 } }
 
-        private fun unpct(s: String): String? {
+        internal fun unpct(s: String): String? {
             val out = java.io.ByteArrayOutputStream()
             var i = 0
             while (i < s.length) {

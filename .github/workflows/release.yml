@@ -58,7 +58,7 @@ jobs:
           test -s "$startup"
           cp "$startup" apps/pc/src/main/startup-prof.txt
       - name: Test, lint and optimize the APK
-        run: ./gradlew :family:testDebugUnitTest :apps:pc:testDebugUnitTest :apps:pc:lintRelease :apps:pc:assembleRelease --continue -Pheavy=true
+        run: ./gradlew :family:testDebugUnitTest :apps:pc:testDebugUnitTest :apps:pc:lintRelease :apps:pc:assembleRelease :relay:testDebugUnitTest :relay:lintRelease :relay:assembleRelease --continue -Pheavy=true
       - name: Verify packaged ART profile
         if: github.event_name == 'workflow_dispatch' && inputs.publish
         run: |
@@ -80,11 +80,17 @@ jobs:
           path: |
             design-gallery.png
             apps/pc/build/reports/
+            relay/build/reports/
             family/build/reports/tests/
       - uses: actions/upload-artifact@v4
         with:
           name: pc-unsigned
           path: apps/pc/build/outputs/apk/release/*-unsigned.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: relay-unsigned
+          path: relay/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
 
   sign:
@@ -102,6 +108,10 @@ jobs:
         with:
           name: pc-unsigned
           path: unsigned
+      - uses: actions/download-artifact@v4
+        with:
+          name: relay-unsigned
+          path: unsigned-relay
       - name: Sign with the owner key
         shell: bash
         env:
@@ -128,10 +138,13 @@ jobs:
           test "${#apks[@]}" -eq 1
           mkdir signed
           bash scripts/sign-pc.sh "${apks[0]}" "signed/pc-v${GITHUB_RUN_NUMBER}.apk" "$GITHUB_RUN_NUMBER"
+          relays=(unsigned-relay/*-unsigned.apk)
+          test "${#relays[@]}" -eq 1
+          bash scripts/sign-pc.sh "${relays[0]}" "signed/relay-v${GITHUB_RUN_NUMBER}.apk" "$GITHUB_RUN_NUMBER" ua.olex.pc.relay 30
       - uses: actions/upload-artifact@v4
         with:
           name: pc-signed
-          path: signed/pc-*.apk
+          path: signed/*.apk
           if-no-files-found: error
 
   agent:
@@ -197,3 +210,7 @@ jobs:
           sha256sum "pc-v$n.apk" > SHA256SUMS-pc
           gh release create "pc-v$n" "pc-v$n.apk" SHA256SUMS-pc --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "pc-v$n" --notes "Signed with the owner key. Install or update through Obtainium (filter ^pc-)."
+          # PC Relay, for the spare phone at home, as its own release so each Obtainium entry sees one APK.
+          sha256sum "relay-v$n.apk" > SHA256SUMS-relay
+          gh release create "relay-v$n" "relay-v$n.apk" SHA256SUMS-relay --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "relay-v$n" --latest=false --notes "PC Relay for the spare phone at home. Signed with the owner key. Obtainium filter ^relay-."

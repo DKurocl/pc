@@ -17,6 +17,9 @@ data class Paired(
     val fingerprint: String, val last: String?, val version: String?,
 )
 
+/** The paired PC Relay, reached through Tailscale. */
+data class RelayPaired(val name: String, val host: String, val port: Int, val fingerprint: String)
+
 /** Keeps the pairing in private preferences (excluded from backup and transfer) and the token sealed by a Keystore key. */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("pc", Context.MODE_PRIVATE)
@@ -52,6 +55,25 @@ class Store(context: Context) {
     }
 
     fun forget() { prefs.edit { clear() } }
+
+    fun relay(): RelayPaired? {
+        val fp = prefs.getString("relay_fp", null) ?: return null
+        val host = prefs.getString("relay_host", null) ?: return null
+        return RelayPaired(prefs.getString("relay_name", "Relay")!!, host, prefs.getInt("relay_port", 47601), fp)
+    }
+
+    fun relayToken(): String? = prefs.getString("relay_token", null)?.let { runCatching { open(it) }.getOrNull() }
+
+    fun saveRelay(code: RelayCode, token: String) {
+        prefs.edit {
+            putString("relay_name", code.name).putString("relay_host", code.tailscale).putInt("relay_port", code.port)
+            .putString("relay_fp", code.fingerprint).putString("relay_token", seal(token))
+        }
+    }
+
+    fun forgetRelay() {
+        prefs.edit { remove("relay_name"); remove("relay_host"); remove("relay_port"); remove("relay_fp"); remove("relay_token") }
+    }
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

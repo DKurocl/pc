@@ -17,6 +17,8 @@ if (file("family/build.gradle.kts").isFile) include(":family")
 file("apps").listFiles()?.filter { it.resolve("build.gradle.kts").isFile }?.sortedBy { it.name }?.forEach {
     include(":apps:" + it.name)
 }
+// PC Relay, the spare phone at home that wakes the PC (SPEC.md 1.9): not a kit app, so it lives outside apps/.
+if (file("relay/build.gradle.kts").isFile) include(":relay")
 
 
 if (providers.gradleProperty("measureApp").isPresent) include(":benchmark", ":performance-gallery")

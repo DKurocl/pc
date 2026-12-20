@@ -45,6 +45,8 @@ data class Ui(
     val pairing: Boolean = false,
     val pairError: String? = null,
     val art: Map<String, ImageBitmap> = emptyMap(),
+    /** The spare phone at home that wakes the PC from away (SPEC.md 1.9), when one is paired. */
+    val relay: RelayPaired? = null,
 )
 
 /** What the screens can ask for. */
@@ -63,6 +65,7 @@ interface Actions {
     fun mute(muted: Boolean)
     fun media(action: MediaAction, session: String?)
     fun unpair()
+    fun forgetRelay()
 
     object None : Actions {
         override fun scan() {}
@@ -70,6 +73,7 @@ interface Actions {
         override fun pair() {}
         override fun cancelPair() {}
         override fun wake() {}
+        override fun forgetRelay() {}
         override fun power(action: PowerAction) {}
         override fun setTimer(action: TimerAction, dueUnix: Long) {}
         override fun cancelTimer() {}
@@ -104,7 +108,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
         if (running) return
         running = true
         val g = ++generation
-        update { it.copy(paired = store.paired(), atHome = atHome(store.paired())) }
+        update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay()) }
         if (store.paired() != null) work.execute { follow(g) }
     }
 
@@ -234,8 +238,9 @@ class Remote(private val context: Context, val messages: Messages, private val o
     override fun scan() = onScan()
 
     override fun scanned(text: String) {
+        RelayCode.parse(text)?.let { pairRelay(it); return }
         val code = PairCode.parse(text)
-        if (code == null) { messages.show("This is not a PC Agent code"); return }
+        if (code == null) { messages.show("This is not a PC Agent or PC Relay code"); return }
         update { it.copy(pending = code, pairError = null, pairing = false) }
     }
 
@@ -266,16 +271,55 @@ class Remote(private val context: Context, val messages: Messages, private val o
         }
     }
 
+    private fun pairRelay(code: RelayCode) {
+        messages.show("Pairing with ${code.name}")
+        work.execute {
+            val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+            try {
+                val token = Agent(code.tailscale, code.port, code.fingerprint, null).call("POST", "/v1/pair",
+                    Json.obj("secret" to code.secret, "name" to name), connectMs = 8000).let { Json.pairToken(String(it)) }
+                store.saveRelay(code, token)
+                update { it.copy(relay = store.relay()) }
+                messages.show("Wake now works away from home through ${code.name}")
+            } catch (e: AgentError) {
+                messages.show(e.message)
+            } catch (_: javax.net.ssl.SSLException) {
+                messages.show("This is not the relay that showed the code")
+            } catch (_: Exception) {
+                messages.show("The relay is not answering. Is Tailscale on, on both phones?")
+            }
+        }
+    }
+
+    override fun forgetRelay() {
+        store.forgetRelay()
+        update { it.copy(relay = null) }
+    }
+
     override fun cancelPair() { update { it.copy(pending = null, pairing = false, pairError = null) } }
 
     override fun wake() {
         val p = store.paired() ?: return
-        if (!atHome(p)) { messages.show("Wake works only at home"); return }
+        val home = atHome(p)
+        val relay = store.relay()
+        if (!home && relay == null) { messages.show("Wake works only at home, or through a relay"); return }
         if (p.mac.isEmpty()) { messages.show("The PC has no wired network for Wake"); return }
         val g = generation
         update { it.copy(waking = 0) }
         work.execute {
-            runCatching { WakeOnLan.send(p.mac, listOfNotNull(p.broadcast, p.home, p.last).filter(PairCode::ipv4)) }
+            if (home) {
+                runCatching { WakeOnLan.send(p.mac, listOfNotNull(p.broadcast, p.home, p.last).filter(PairCode::ipv4)) }
+            } else if (relay != null) {
+                val failed = runCatching {
+                    Agent(relay.host, relay.port, relay.fingerprint, store.relayToken())
+                        .call("POST", "/v1/wake", Json.obj("mac" to p.mac, "broadcast" to p.broadcast), connectMs = 8000)
+                }.exceptionOrNull()
+                if (failed != null) {
+                    update { it.copy(waking = null) }
+                    messages.show((failed as? AgentError)?.message ?: "${relay.name} is not answering. Is it on Tailscale?")
+                    return@execute
+                }
+            }
             val start = System.currentTimeMillis()
             while (live(g)) {
                 val s = ((System.currentTimeMillis() - start) / 1000).toInt()
