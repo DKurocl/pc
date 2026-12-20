@@ -1,0 +1,33 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"D:\\Steam"
+		"label"		""
+		"totalsize"		"0"
+		"apps"
+		{
+			"570"		"83060840543"
+			"208650"		"57921215224"
+			"228980"		"260933943"
+		}
+	}
+	"1"
+	{
+		"path"		"D:\\SteamLibrary"
+		"label"		""
+		"totalsize"		"512108785664"
+		"apps"
+		{
+		}
+	}
+	"2"
+	{
+		"path"		"E:\\SteamLibrary"
+		"label"		""
+		"totalsize"		"998576746496"
+		"apps"
+		{
+		}
+	}
+}

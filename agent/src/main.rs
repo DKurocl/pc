@@ -6,6 +6,7 @@
 mod agent;
 mod http;
 mod input;
+mod launch;
 mod link;
 mod nightlight;
 mod pairing;

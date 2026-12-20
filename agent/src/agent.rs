@@ -46,6 +46,7 @@ struct Inner {
     sound: Option<Sound>,
     media: Option<Media>,
     display: Option<Display>,
+    launch: Vec<crate::launch::Item>,
     stopping: bool,
 }
 
@@ -80,6 +81,7 @@ impl Agent {
     pub fn new(sys: Box<dyn System>, dir: Option<PathBuf>, fingerprint: String) -> Arc<Agent> {
         let phones = load(&dir, "phones.json").unwrap_or_default();
         let timer: Option<Timer> = load(&dir, "timer.json").unwrap_or_default();
+        let launch = load(&dir, "launch.json").unwrap_or_default();
         Arc::new_cyclic(|me| Agent {
             sys,
             dir,
@@ -94,6 +96,7 @@ impl Agent {
                 sound: None,
                 media: None,
                 display: None,
+                launch,
                 stopping: false,
             }),
             changed: Condvar::new(),
@@ -171,11 +174,12 @@ impl Agent {
 
     pub fn state(&self) -> State {
         let g = self.lock();
-        let (timer, sound, media, display) = (
+        let (timer, sound, media, display, launch) = (
             g.timers.current.clone(),
             g.sound.clone(),
             g.media.clone(),
             g.display.clone(),
+            g.launch.clone(),
         );
         drop(g);
         State {
@@ -190,6 +194,7 @@ impl Agent {
             sound,
             media,
             display,
+            launch,
         }
     }
 
@@ -291,6 +296,12 @@ impl Agent {
             }),
             ("PUT", "/v1/sound/mute") => parse::<MuteRequest>(req)
                 .and_then(|r| self.call("sound.mute", json!({"muted": r.muted}))),
+            ("PUT", "/v1/sound/app") => parse::<AppVolumeRequest>(req).and_then(|r| {
+                if r.volume.is_some_and(|v| v > 100) || (r.volume.is_none() && r.muted.is_none()) {
+                    return Err(Response::error(400, "bad_request", "Volume is 0 to 100"));
+                }
+                self.call("sound.app", json!(r))
+            }),
             ("POST", "/v1/media") => {
                 parse::<MediaRequest>(req).and_then(|r| self.call("media.command", json!(r)))
             }
@@ -317,12 +328,65 @@ impl Agent {
                 )?;
                 self.call("display.nightlight", json!({"on": r.on}))
             }),
+            ("GET", "/v1/launch/choices") => {
+                let h = self.helper().ok_or_else(not_signed_in);
+                h.and_then(|h| {
+                    h.call("launch.choices", json!({}))
+                        .map(|v| Response::json(200, &v))
+                        .map_err(|m| Response::error(500, "helper_failed", &m))
+                })
+            }
+            ("POST", "/v1/launch") => {
+                parse::<crate::launch::NewItem>(req).and_then(|n| self.add_launch(n))
+            }
+            ("POST", "/v1/launch/remove") => {
+                parse::<IdRequest>(req).and_then(|r| self.remove_launch(&r.id))
+            }
+            ("POST", "/v1/launch/run") => parse::<IdRequest>(req).and_then(|r| {
+                let item = self.lock().launch.iter().find(|i| i.id == r.id).cloned();
+                let item =
+                    item.ok_or_else(|| Response::error(404, "no_button", "That button is gone"))?;
+                self.call(
+                    "launch.run",
+                    json!({"kind": item.kind, "target": item.target}),
+                )
+            }),
             (_, p) if KNOWN.contains(&p) => {
                 Err(Response::error(405, "method", "Method not allowed"))
             }
             _ => Err(Response::error(404, "not_found", "Not found")),
         };
         Reply::Http(r.unwrap_or_else(|e| e))
+    }
+
+    fn add_launch(&self, n: crate::launch::NewItem) -> Result<Response, Response> {
+        crate::launch::check(&n).map_err(|m| Response::error(400, "bad_request", m))?;
+        let mut g = self.lock();
+        if g.launch.len() >= crate::launch::MAX_ITEMS {
+            return Err(Response::error(409, "full", "Launch holds 24 buttons"));
+        }
+        let item = crate::launch::Item {
+            id: hex(&pairing::random::<6>()),
+            kind: n.kind,
+            name: n.name.trim().to_string(),
+            target: n.target,
+        };
+        g.launch.push(item.clone());
+        self.save("launch.json", &g.launch);
+        self.bump(&mut g);
+        Ok(Response::json(201, &item))
+    }
+
+    fn remove_launch(&self, id: &str) -> Result<Response, Response> {
+        let mut g = self.lock();
+        let before = g.launch.len();
+        g.launch.retain(|i| i.id != id);
+        if g.launch.len() == before {
+            return Err(Response::error(404, "no_button", "That button is gone"));
+        }
+        self.save("launch.json", &g.launch);
+        self.bump(&mut g);
+        Ok(Response::empty(204))
     }
 
     fn pair(&self, req: &Request) -> Response {
@@ -647,6 +711,11 @@ const KNOWN: &[&str] = &[
     "/v1/sound/output",
     "/v1/sound/volume",
     "/v1/sound/mute",
+    "/v1/sound/app",
+    "/v1/launch",
+    "/v1/launch/choices",
+    "/v1/launch/remove",
+    "/v1/launch/run",
     "/v1/media",
     "/v1/media/art",
     "/v1/display/screen",
@@ -708,6 +777,10 @@ pub mod tests {
                 }
                 "media.art" => Err("No artwork".into()),
                 "sound.output" if args["id"] == "missing" => Err("No such output".into()),
+                "launch.choices" => Ok(serde_json::from_str(include_str!(
+                    "../../protocol/fixtures/launch-choices.json"
+                ))
+                .unwrap()),
                 _ => Ok(json!({})),
             }
         }
@@ -886,6 +959,17 @@ pub mod tests {
             r.ok("PUT", "/v1/sound/mute", r#"{"muted":true}"#).status,
             204
         );
+        let app = include_str!("../../protocol/fixtures/app-volume-request.json");
+        assert_eq!(r.ok("PUT", "/v1/sound/app", app).status, 204);
+        assert_eq!(
+            r.ok("PUT", "/v1/sound/app", r#"{"id":"system","volume":101}"#)
+                .status,
+            400
+        );
+        assert_eq!(
+            r.ok("PUT", "/v1/sound/app", r#"{"id":"system"}"#).status,
+            400
+        );
         assert_eq!(r.ok("PUT", "/v1/sound/output", r#"{"id":"x"}"#).status, 204);
         assert_eq!(
             r.ok("PUT", "/v1/sound/output", r#"{"id":"missing"}"#)
@@ -920,6 +1004,7 @@ pub mod tests {
             [
                 "sound.volume",
                 "sound.mute",
+                "sound.app",
                 "sound.output",
                 "sound.output",
                 "media.command",
@@ -929,10 +1014,14 @@ pub mod tests {
         );
         assert_eq!(calls[0].1, json!({"volume": 30}));
         assert_eq!(
-            calls[4].1,
+            calls[2].1,
+            json!({"id": "c:\\program files\\google\\chrome\\application\\chrome.exe", "volume": 35, "muted": null})
+        );
+        assert_eq!(
+            calls[5].1,
             json!({"action": "playpause", "session": "Spotify.exe"})
         );
-        assert_eq!(calls[5].1, json!({"action": "next", "session": null}));
+        assert_eq!(calls[6].1, json!({"action": "next", "session": null}));
     }
 
     #[test]
@@ -1028,6 +1117,57 @@ pub mod tests {
         );
         r.agent.set_helper(None);
         assert!(!r.agent.forward_input(&[]));
+    }
+
+    #[test]
+    fn launch_buttons_are_kept_and_started() {
+        let dir = std::env::temp_dir().join(format!("pc-launch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = rig_in(Some(dir.clone()));
+        assert_eq!(r.ok("GET", "/v1/launch/choices", "").status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let c = r.ok("GET", "/v1/launch/choices", "");
+        assert_eq!(c.status, 200);
+        let c: crate::launch::Choices = serde_json::from_slice(&c.body).unwrap();
+        assert_eq!(c.games[1].target, "570");
+
+        let new = include_str!("../../protocol/fixtures/launch-new.json");
+        let a = r.ok("POST", "/v1/launch", new);
+        assert_eq!(a.status, 201);
+        let item: crate::launch::Item = serde_json::from_slice(&a.body).unwrap();
+        assert_eq!(item.name, "Batman\u{2122}: Arkham Knight");
+        assert_eq!(item.id.len(), 12);
+        assert_eq!(r.agent.state().launch, vec![item.clone()]);
+        let bad = r#"{"kind":"link","name":"x","target":"file:///C:/"}"#;
+        assert_eq!(r.ok("POST", "/v1/launch", bad).status, 400);
+
+        let run = json!({"id": item.id}).to_string();
+        assert_eq!(r.ok("POST", "/v1/launch/run", &run).status, 204);
+        assert_eq!(
+            h.calls.lock().unwrap().last().unwrap(),
+            &(
+                "launch.run".into(),
+                json!({"kind": "steam", "target": "208650"})
+            )
+        );
+        let gone = include_str!("../../protocol/fixtures/launch-id.json");
+        assert_eq!(r.ok("POST", "/v1/launch/run", gone).status, 404);
+
+        // Kept on the PC: a new start reads the same list.
+        let again = rig_in(Some(dir.clone()));
+        assert_eq!(again.agent.state().launch, vec![item.clone()]);
+        assert_eq!(r.ok("POST", "/v1/launch/remove", &run).status, 204);
+        assert_eq!(r.ok("POST", "/v1/launch/remove", &run).status, 404);
+        assert!(rig_in(Some(dir.clone())).agent.state().launch.is_empty());
+        for i in 0..crate::launch::MAX_ITEMS {
+            let n = json!({"kind": "steam", "name": format!("G{i}"), "target": "570"}).to_string();
+            assert_eq!(r.ok("POST", "/v1/launch", &n).status, 201);
+        }
+        assert_eq!(r.ok("POST", "/v1/launch", new).status, 409);
+        assert_eq!(r.ok("GET", "/v1/launch", "").status, 405);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

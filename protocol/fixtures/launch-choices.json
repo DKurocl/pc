@@ -1,0 +1,11 @@
+{
+  "apps": [
+    { "name": "Discord", "target": "C:\\Users\\owner\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Discord Inc\\Discord.lnk" },
+    { "name": "Notepad", "target": "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Notepad.lnk" },
+    { "name": "OBS Studio", "target": "C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\OBS Studio\\OBS Studio (64bit).lnk" }
+  ],
+  "games": [
+    { "name": "Batman\u2122: Arkham Knight", "target": "208650" },
+    { "name": "Dota 2", "target": "570" }
+  ]
+}

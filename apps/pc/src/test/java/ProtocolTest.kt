@@ -41,6 +41,19 @@ class ProtocolTest {
         assertNull(media.sessions[1].art)
         assertFalse(media.sessions[1].canNext)
         assertEquals(Display("Odyssey G5", true, false, 2560, 1440, 165, listOf(59, 60, 75, 100, 120, 165), true), s.display)
+        val apps = s.sound!!.apps
+        assertEquals(listOf("system", "Spotify", "Google Chrome"), listOf(apps[0].id, apps[1].name, apps[2].name))
+        assertEquals(AppVolume("c:\\users\\owner\\appdata\\roaming\\spotify\\spotify.exe", "Spotify", 80, false), apps[1])
+        assertTrue(apps[2].muted)
+        assertEquals(listOf(LaunchKind.STEAM, LaunchKind.APP, LaunchKind.LINK), s.launch.map { it.kind })
+        assertEquals(LaunchItem("a1b2c3d4e5f6", LaunchKind.STEAM, "Dota 2", "570"), s.launch[0])
+        assertTrue(s.launch[1].target.endsWith("\\Discord Inc\\Discord.lnk"))
+    }
+
+    @Test fun launchChoicesMatchFixture() {
+        val c = Json.launchChoices(fixture("launch-choices.json"))
+        assertEquals(listOf("Discord", "Notepad", "OBS Studio"), c.apps.map { it.name })
+        assertEquals(LaunchChoice("Batman\u2122: Arkham Knight", "208650"), c.games[0])
     }
 
     @Test fun nobodySignedIn() {
@@ -49,6 +62,7 @@ class ProtocolTest {
         assertNull(s.sound)
         assertNull(s.media)
         assertNull(s.display)
+        assertTrue(s.launch.isEmpty())
     }
 
     @Test fun errorsReadTheAgentsWords() {
@@ -68,6 +82,9 @@ class ProtocolTest {
         same("media-request.json", Json.obj("action" to MediaAction.PLAY_PAUSE.wire, "session" to "Spotify.exe"))
         same("refresh-request.json", Json.obj("hz" to 120))
         same("switch-request.json", Json.obj("on" to false))
+        same("app-volume-request.json", Json.obj("id" to "c:\\program files\\google\\chrome\\application\\chrome.exe", "volume" to 35, "muted" to null))
+        same("launch-new.json", Json.obj("kind" to LaunchKind.STEAM.wire, "name" to "Batman\u2122: Arkham Knight", "target" to "208650"))
+        same("launch-id.json", Json.obj("id" to "a1b2c3d4e5f6"))
     }
 
     @Test fun pairingAnswer() {

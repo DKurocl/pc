@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -56,9 +57,10 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
         ui.paired == null && page != "licences" -> null
         else -> page
     }
-    val back = { if (ui.pending != null) actions.cancelPair() else page = if (page == "licences" && ui.paired != null) "settings" else null }
+    val parent = { k: String? -> when (k) { "licences" -> if (ui.paired != null) "settings" else null; "launch-add" -> "launch"; else -> null } }
+    val back = { if (ui.pending != null) actions.cancelPair() else page = parent(page) }
     Box(modifier.fillMaxSize()) {
-        PageHost(shown, { if (it == "licences" && ui.paired != null) "settings" else null }, { k -> when (k) { null -> 0; "licences" -> if (ui.paired != null) 2 else 1; else -> 1 } }, back) { key ->
+        PageHost(shown, parent, { k -> when (k) { null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add" -> 2; else -> 1 } }, back) { key ->
             when (key) {
                 "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }
                 "timer" -> TimerPage(actions, now, back)
@@ -66,6 +68,9 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "refresh" -> RefreshPage(ui, actions, back)
                 "touchpad" -> TouchpadPage(ui, actions, back)
                 "keyboard" -> KeyboardPage(ui, actions, back)
+                "apps" -> AppsPage(ui, actions, back)
+                "launch" -> LaunchPage(ui, actions, { page = "launch-add" }, back)
+                "launch-add" -> LaunchAddPage(ui, actions, back)
                 "settings" -> SettingsPage(ui, actions, { page = "licences" }, back)
                 "licences" -> LicencesPage(back)
                 else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now) { page = it }
@@ -149,6 +154,7 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
                 { place -> FamilyRow(place, "Touchpad", "Move, click and scroll on the PC", leading = { EntryIcon(Glyph.MOUSE) }) { open("touchpad") } },
                 { place -> FamilyRow(place, "Keyboard", "Type in any language, plus the keys a phone lacks", leading = { EntryIcon(Glyph.KEYBOARD) }) { open("keyboard") } },
             ))
+            LaunchGroup(state, actions, open)
         }
     }
 }
@@ -255,7 +261,15 @@ private fun SoundGroup(state: PcState, actions: Actions, open: (String) -> Unit)
         { place -> SwitchRow(place, "Mute", null, sound.muted) { actions.mute(it) } },
         { place -> FamilyRow(place, "Output", output?.name ?: "No output", leading = { EntryIcon(Glyph.SPEAKER) },
             enabled = sound.outputs.isNotEmpty()) { open("output") } },
+        { place -> FamilyRow(place, "Apps", appsLine(sound.apps), leading = { EntryIcon(Glyph.EQUALIZER) }) { open("apps") } },
     ))
+}
+
+private fun appsLine(apps: List<AppVolume>) = when (apps.size) {
+    0 -> "No app plays sound now"
+    1 -> apps[0].name
+    2 -> "${apps[0].name} and ${apps[1].name}"
+    else -> "${apps[0].name}, ${apps[1].name} and ${apps.size - 2} more"
 }
 
 @Composable
@@ -378,6 +392,131 @@ private fun OutputPage(ui: Ui, actions: Actions, back: () -> Unit) {
     }
     ChoicePage("Output", outputs.map { it.name }, outputs.indexOfFirst { it.isDefault }, back,
         footer = "The chosen output becomes the default for everything on the PC.") { actions.output(outputs[it].id) }
+}
+
+// ---- Per-app volume ----
+
+@Composable
+private fun AppsPage(ui: Ui, actions: Actions, back: () -> Unit) {
+    val state = (ui.link as? Link.Online)?.state
+    val apps = state?.sound?.apps.orEmpty()
+    PageScaffold("Apps", back) {
+        if (apps.isEmpty()) {
+            EmptyState(Glyph.EQUALIZER, "No app plays sound", "Apps show up here while they play, as in the PC's volume mixer.")
+            return@PageScaffold
+        }
+        for (app in apps) key(app.id) { AppVolumeGroup(app, actions) }
+        Text("Each app's volume is a share of the output's volume.", Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun AppVolumeGroup(app: AppVolume, actions: Actions) {
+    var dragging by remember { mutableStateOf(false) }
+    var value by remember { mutableFloatStateOf(app.volume.toFloat()) }
+    if (!dragging && value.toInt() != app.volume) value = app.volume.toFloat()
+    FamilyGroup(app.name, listOf(
+        { place -> SliderRow(place, "Volume", "${value.toInt()} %", value, { dragging = true; value = it; actions.appVolume(app.id, it.toInt()) },
+            range = 0f..100f, onChangeFinished = { dragging = false }) },
+        { place -> SwitchRow(place, "Mute", null, app.muted) { actions.appMute(app.id, it) } },
+    ))
+}
+
+// ---- Launch ----
+
+private fun LaunchKind.glyph() = when (this) { LaunchKind.APP -> Glyph.APPS; LaunchKind.STEAM -> Glyph.PLAY_ARROW; LaunchKind.LINK -> Glyph.LANGUAGE }
+
+@Composable
+private fun LaunchGroup(state: PcState, actions: Actions, open: (String) -> Unit) {
+    val rows = state.launch.map { item ->
+        @Composable { place: RowPlace ->
+            FamilyRow(place, item.name, if (state.signedIn) item.kind.label else "Sign in on the PC", enabled = state.signedIn,
+                leading = { EntryIcon(item.kind.glyph()) }) { actions.runLaunch(item) }
+        }
+    }
+    val edit = @Composable { place: RowPlace ->
+        FamilyRow(place, if (state.launch.isEmpty()) "Add a button" else "Edit buttons",
+            if (state.launch.isEmpty()) "Start a program, a Steam game or a link on the PC" else null,
+            leading = { EntryIcon(if (state.launch.isEmpty()) Glyph.ADD else Glyph.EDIT) }) { open(if (state.launch.isEmpty()) "launch-add" else "launch") }
+    }
+    FamilyGroup("Launch", rows + edit)
+}
+
+@Composable
+private fun LaunchPage(ui: Ui, actions: Actions, add: () -> Unit, back: () -> Unit) {
+    val items = (ui.link as? Link.Online)?.state?.launch.orEmpty()
+    var asking by remember { mutableStateOf<LaunchItem?>(null) }
+    PageScaffold("Launch", back) {
+        if (items.isEmpty()) EmptyState(Glyph.APPS, "No buttons", "Add a program, a Steam game or a link to start it from here.")
+        else FamilyGroup("Buttons", items.map { item ->
+            @Composable { place: RowPlace ->
+                FamilyRow(place, item.name, item.kind.label, leading = { EntryIcon(item.kind.glyph()) },
+                    trailing = { Symbol(Glyph.DELETE, size = 24.dp, color = MaterialTheme.colorScheme.onSurfaceVariant) }) { asking = item }
+            }
+        })
+        FamilyButton("Add a button", add, kind = ButtonKind.PRIMARY, glyph = Glyph.ADD, enabled = items.size < MAX_LAUNCH)
+        Text("The buttons are kept on the PC, so every paired phone shows the same ones. Up to $MAX_LAUNCH.",
+            Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    asking?.let { item ->
+        FamilyDialog("Remove ${item.name}?", { asking = null },
+            confirmButton = { FamilyButton("Remove", { asking = null; actions.removeLaunch(item.id) }, kind = ButtonKind.TEXT) },
+            dismissButton = { FamilyButton("Cancel", { asking = null }, kind = ButtonKind.TEXT) }) {
+            Text("The button goes from every phone. The program itself stays on the PC.")
+        }
+    }
+}
+
+private const val MAX_LAUNCH = 24
+
+@Composable
+private fun LaunchAddPage(ui: Ui, actions: Actions, back: () -> Unit) {
+    LaunchedEffect(Unit) { actions.loadChoices() }
+    var kind by rememberSaveable { mutableStateOf(LaunchKind.APP) }
+    var filter by rememberSaveable { mutableStateOf("") }
+    var name by remember { mutableStateOf(TextFieldValue("")) }
+    var url by remember { mutableStateOf(TextFieldValue("https://")) }
+    val add = { k: LaunchKind, n: String, t: String -> actions.addLaunch(k, n, t); back() }
+    PageScaffold("Add a button", back) {
+        ConnectedChoice(LaunchKind.entries.map { it.label }, kind.ordinal, { kind = LaunchKind.entries[it] })
+        if (kind == LaunchKind.LINK) {
+            FamilyTextField(name, { name = it }, "Name, such as YouTube", singleLine = true, imeAction = ImeAction.Next)
+            FamilyTextField(url, { url = it }, "Address", singleLine = true, imeAction = ImeAction.Done, autoCorrect = false)
+            val ok = name.text.isNotBlank() && Regex("^https?://\\S+\\.\\S+$").matches(url.text.trim())
+            FamilyButton("Add", { add(LaunchKind.LINK, name.text.trim(), url.text.trim()) }, kind = ButtonKind.PRIMARY, glyph = Glyph.ADD, enabled = ok)
+            return@PageScaffold
+        }
+        when (val c = ui.choices) {
+            Choices.Off, Choices.Loading -> HeroCard(container = Surfaces.card) {
+                Text("Reading the PC", style = MaterialTheme.typography.titleMedium)
+                Text("Its Start menu and Steam library.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            is Choices.Failed -> {
+                val bad = Status.bad()
+                HeroCard(container = bad.paper) {
+                    Text(c.message, color = bad.ink, style = MaterialTheme.typography.titleMedium)
+                    Text(if (c.message == "Sign in on the PC") "The Start menu and Steam belong to the signed-in user." else "Check that the PC is up, then try again.",
+                        color = bad.ink, style = MaterialTheme.typography.bodyMedium)
+                    FamilyButton("Try again", actions::loadChoices, Modifier.padding(top = 8.dp), kind = ButtonKind.TONAL, glyph = Glyph.REFRESH)
+                }
+            }
+            is Choices.Ready -> {
+                val all = if (kind == LaunchKind.APP) c.list.apps else c.list.games
+                if (all.isEmpty()) {
+                    if (kind == LaunchKind.APP) EmptyState(Glyph.APPS, "No programs", "The PC's Start menu has no shortcuts.")
+                    else EmptyState(Glyph.PLAY_ARROW, "No Steam games", "Steam is not installed on the PC, or no game is fully installed.")
+                    return@PageScaffold
+                }
+                if (kind == LaunchKind.APP) FamilySearchField(filter, { filter = it }, "Search the Start menu", ImeAction.Search)
+                val shown = all.filter { filter.isBlank() || it.name.contains(filter.trim(), ignoreCase = true) }
+                if (shown.isEmpty()) EmptyState(Glyph.SEARCH, "Nothing found", "No program is called that.")
+                else FamilyGroup(null, shown.map { choice ->
+                    @Composable { place: RowPlace -> FamilyRow(place, choice.name, null, leading = { EntryIcon(kind.glyph()) }) { add(kind, choice.name, choice.target) } }
+                })
+            }
+        }
+    }
 }
 
 // ---- Mouse and keyboard ----

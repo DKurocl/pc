@@ -100,6 +100,15 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     fun hdr(on: Boolean) { call("PUT", "/v1/display/hdr", Json.obj("on" to on)) }
     fun refresh(hz: Int) { call("PUT", "/v1/display/refresh", Json.obj("hz" to hz)) }
     fun nightLight(on: Boolean) { call("PUT", "/v1/display/nightlight", Json.obj("on" to on)) }
+    fun appVolume(id: String, volume: Int?, muted: Boolean?) {
+        call("PUT", "/v1/sound/app", Json.obj("id" to id, "volume" to volume?.coerceIn(0, 100), "muted" to muted))
+    }
+    fun launchChoices(): LaunchChoices = Json.launchChoices(String(call("GET", "/v1/launch/choices", readMs = 15_000)))
+    fun addLaunch(kind: LaunchKind, name: String, target: String) {
+        call("POST", "/v1/launch", Json.obj("kind" to kind.wire, "name" to name, "target" to target))
+    }
+    fun removeLaunch(id: String) { call("POST", "/v1/launch/remove", Json.obj("id" to id)) }
+    fun runLaunch(id: String) { call("POST", "/v1/launch/run", Json.obj("id" to id)) }
     fun art(session: String): ByteArray = call("GET", "/v1/media/art?session=" + java.net.URLEncoder.encode(session, "UTF-8").replace("+", "%20"))
 
     /**

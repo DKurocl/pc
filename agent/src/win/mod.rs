@@ -7,6 +7,7 @@ pub mod dpapi;
 pub mod helper;
 pub mod input;
 pub mod install;
+pub mod launch;
 pub mod media;
 pub mod net;
 pub mod pipe;
@@ -50,6 +51,39 @@ pub fn now_unix() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
+}
+
+/// A string from a program's version resource ("FileDescription", "ProductName"), in its first language.
+pub fn version_string(path: &str, name: &str) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+    let w = wide(path);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(pcwstr(&w), None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(pcwstr(&w), None, size, data.as_mut_ptr() as _).ok()?;
+        let mut p = std::ptr::null_mut();
+        let mut len = 0u32;
+        let q = wide("\\VarFileInfo\\Translation");
+        if !VerQueryValueW(data.as_ptr() as _, pcwstr(&q), &mut p, &mut len).as_bool() || len < 4 {
+            return None;
+        }
+        let pair = std::slice::from_raw_parts(p as *const u16, 2);
+        let q = wide(&format!(
+            "\\StringFileInfo\\{:04x}{:04x}\\{name}",
+            pair[0], pair[1]
+        ));
+        if !VerQueryValueW(data.as_ptr() as _, pcwstr(&q), &mut p, &mut len).as_bool() || len == 0 {
+            return None;
+        }
+        let s = std::slice::from_raw_parts(p as *const u16, len as usize);
+        let s = String::from_utf16_lossy(&s[..s.iter().position(|&c| c == 0).unwrap_or(s.len())]);
+        Some(s)
+    }
 }
 
 pub fn computer_name() -> String {

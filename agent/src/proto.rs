@@ -18,6 +18,9 @@ pub struct State {
     pub sound: Option<Sound>,
     pub media: Option<Media>,
     pub display: Option<Display>,
+    /// The Launch buttons (SPEC.md 1.8), kept by the service.
+    #[serde(default)]
+    pub launch: Vec<crate::launch::Item>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -71,6 +74,34 @@ pub struct Sound {
     /// 0 to 100.
     pub volume: u8,
     pub muted: bool,
+    /// The volume mixer's apps (SPEC.md 1.7), by name.
+    #[serde(default)]
+    pub apps: Vec<AppVolume>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AppVolume {
+    /// The app's program path in lower case, or `system` for Windows' own sounds.
+    pub id: String,
+    pub name: String,
+    /// 0 to 100, relative to the output's volume.
+    pub volume: u8,
+    pub muted: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct IdRequest {
+    pub id: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AppVolumeRequest {
+    pub id: String,
+    pub volume: Option<u8>,
+    pub muted: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

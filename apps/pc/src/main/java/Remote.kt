@@ -58,7 +58,16 @@ data class Ui(
     val input: InputStatus = InputStatus.Off,
     /** The touchpad's pointer speed. */
     val speed: Float = 1.5f,
+    /** What the Launch picker offers, read from the PC when the picker opens. */
+    val choices: Choices = Choices.Off,
 )
+
+sealed interface Choices {
+    data object Off : Choices
+    data object Loading : Choices
+    data class Ready(val list: LaunchChoices) : Choices
+    data class Failed(val message: String) : Choices
+}
 
 /** What the screens can ask for. */
 interface Actions {
@@ -79,6 +88,12 @@ interface Actions {
     fun hdr(on: Boolean)
     fun refresh(hz: Int)
     fun nightLight(on: Boolean)
+    fun appVolume(id: String, value: Int)
+    fun appMute(id: String, muted: Boolean)
+    fun loadChoices()
+    fun addLaunch(kind: LaunchKind, name: String, target: String)
+    fun removeLaunch(id: String)
+    fun runLaunch(item: LaunchItem)
     fun unpair()
     fun forgetRelay()
     fun openInput()
@@ -105,6 +120,12 @@ interface Actions {
         override fun hdr(on: Boolean) {}
         override fun refresh(hz: Int) {}
         override fun nightLight(on: Boolean) {}
+        override fun appVolume(id: String, value: Int) {}
+        override fun appMute(id: String, muted: Boolean) {}
+        override fun loadChoices() {}
+        override fun addLaunch(kind: LaunchKind, name: String, target: String) {}
+        override fun removeLaunch(id: String) {}
+        override fun runLaunch(item: LaunchItem) {}
         override fun unpair() {}
         override fun openInput() {}
         override fun closeInput() {}
@@ -374,6 +395,52 @@ class Remote(private val context: Context, val messages: Messages, private val o
     override fun hdr(on: Boolean) = control("change HDR") { it.hdr(on) }
     override fun refresh(hz: Int) = control("change the refresh rate") { it.refresh(hz) }
     override fun nightLight(on: Boolean) = control("change night light") { it.nightLight(on) }
+
+    override fun appMute(id: String, muted: Boolean) = control("change mute") { it.appVolume(id, null, muted) }
+    override fun addLaunch(kind: LaunchKind, name: String, target: String) = control("add the button") { it.addLaunch(kind, name, target) }
+    override fun removeLaunch(id: String) = control("remove the button") { it.removeLaunch(id) }
+    override fun runLaunch(item: LaunchItem) = control("start ${item.name}") { it.runLaunch(item.id); messages.show("Started ${item.name}") }
+
+    override fun loadChoices() {
+        val link = ui.link as? Link.Online
+        val p = store.paired()
+        if (link == null || p == null) { update { it.copy(choices = Choices.Failed("The PC is not answering")) }; return }
+        update { it.copy(choices = Choices.Loading) }
+        work.execute {
+            val c = try {
+                Choices.Ready(agent(p, link.address).launchChoices())
+            } catch (e: AgentError) {
+                if (e.status == 401) update { it.copy(link = Link.Refused) }
+                Choices.Failed(e.message)
+            } catch (_: Exception) {
+                Choices.Failed("The PC is not answering")
+            }
+            update { it.copy(choices = c) }
+        }
+    }
+
+    private val appWanted = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val appSending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Like [volume]: the newest value of each app's slider, one request at a time. */
+    override fun appVolume(id: String, value: Int) {
+        appWanted[id] = value
+        if (!appSending.compareAndSet(false, true)) return
+        if (ui.link !is Link.Online || store.paired() == null) {
+            appWanted.clear(); appSending.set(false); messages.show("The PC is not answering"); return
+        }
+        control("change the volume") { a ->
+            do {
+                try {
+                    while (true) {
+                        val (k, v) = appWanted.entries.firstOrNull()?.toPair() ?: break
+                        try { a.appVolume(k, v, null) } finally { appWanted.remove(k, v) }
+                    }
+                } finally { appSending.set(false) }
+                // A value that came after the last send and before the flag dropped.
+            } while (appWanted.isNotEmpty() && appSending.compareAndSet(false, true))
+        }
+    }
 
     private val volumeWanted = java.util.concurrent.atomic.AtomicInteger(-1)
 

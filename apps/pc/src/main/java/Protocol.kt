@@ -17,12 +17,25 @@ data class PcState(
     val sound: Sound?,
     val media: Media?,
     val display: Display? = null,
+    val launch: List<LaunchItem> = emptyList(),
 )
 
 data class Wake(val ready: Boolean, val missing: List<String>, val mac: String, val broadcast: String?)
 data class Addresses(val home: String?, val tailscale: String?, val port: Int)
 data class Output(val id: String, val name: String, val isDefault: Boolean)
-data class Sound(val outputs: List<Output>, val volume: Int, val muted: Boolean)
+data class Sound(val outputs: List<Output>, val volume: Int, val muted: Boolean, val apps: List<AppVolume> = emptyList())
+/** An app in the PC's volume mixer (SPEC.md 1.7); [id] is its program path, or `system`. */
+data class AppVolume(val id: String, val name: String, val volume: Int, val muted: Boolean)
+
+/** A Launch button (SPEC.md 1.8), kept on the PC. */
+enum class LaunchKind(val wire: String, val label: String) {
+    APP("app", "Program"), STEAM("steam", "Steam game"), LINK("link", "Link");
+    companion object { fun of(wire: String) = entries.firstOrNull { it.wire == wire } }
+}
+data class LaunchItem(val id: String, val kind: LaunchKind, val name: String, val target: String)
+/** What can go on a button: the PC's Start menu programs and its installed Steam games. */
+data class LaunchChoice(val name: String, val target: String)
+data class LaunchChoices(val apps: List<LaunchChoice>, val games: List<LaunchChoice>)
 data class Session(
     val id: String, val app: String, val title: String, val artist: String, val playing: Boolean,
     val canPlayPause: Boolean, val canNext: Boolean, val canPrevious: Boolean, val art: String?,
@@ -57,6 +70,7 @@ object Json {
         var sound: Sound? = null
         var media: Media? = null
         var display: Display? = null
+        var launch = emptyList<LaunchItem>()
         r.obj { key ->
             when (key) {
                 "pc" -> {
@@ -82,15 +96,20 @@ object Json {
                     action?.let { Timer(it, due) }
                 }
                 "sound" -> sound = r.orNull {
-                    var outputs = emptyList<Output>(); var volume = 0; var muted = false
+                    var outputs = emptyList<Output>(); var volume = 0; var muted = false; var apps = emptyList<AppVolume>()
                     r.obj { when (it) {
                         "outputs" -> outputs = r.list {
                             var id = ""; var name = ""; var isDefault = false
                             r.obj { k -> when (k) { "id" -> id = r.nextString(); "name" -> name = r.nextString(); "isDefault" -> isDefault = r.nextBoolean(); else -> r.skipValue() } }
                             Output(id, name, isDefault)
                         }
+                        "apps" -> apps = r.list {
+                            var id = ""; var name = ""; var v = 0; var m = false
+                            r.obj { k -> when (k) { "id" -> id = r.nextString(); "name" -> name = r.nextString(); "volume" -> v = r.nextInt(); "muted" -> m = r.nextBoolean(); else -> r.skipValue() } }
+                            AppVolume(id, name, v, m)
+                        }
                         "volume" -> volume = r.nextInt(); "muted" -> muted = r.nextBoolean(); else -> r.skipValue() } }
-                    Sound(outputs, volume, muted)
+                    Sound(outputs, volume, muted, apps)
                 }
                 "media" -> media = r.orNull {
                     var sessions = emptyList<Session>(); var current: String? = null
@@ -100,12 +119,28 @@ object Json {
                     Media(sessions, current)
                 }
                 "display" -> display = r.orNull { display(r) }
+                "launch" -> launch = r.list {
+                    var id = ""; var kind: LaunchKind? = null; var name = ""; var target = ""
+                    r.obj { k -> when (k) { "id" -> id = r.nextString(); "kind" -> kind = LaunchKind.of(r.nextString()); "name" -> name = r.nextString(); "target" -> target = r.nextString(); else -> r.skipValue() } }
+                    kind?.let { LaunchItem(id, it, name, target) }
+                }.filterNotNull()
                 else -> r.skipValue()
             }
         }
         val (name, version, signedIn) = pc ?: error("no pc")
         PcState(name, version, signedIn, wake ?: Wake(false, emptyList(), "", null), addresses ?: Addresses(null, null, PORT),
-            timer, sound, media, display)
+            timer, sound, media, display, launch)
+    }
+
+    fun launchChoices(text: String): LaunchChoices = JsonReader(StringReader(text)).use { r ->
+        var apps = emptyList<LaunchChoice>(); var games = emptyList<LaunchChoice>()
+        val choice = {
+            var name = ""; var target = ""
+            r.obj { k -> when (k) { "name" -> name = r.nextString(); "target" -> target = r.nextString(); else -> r.skipValue() } }
+            LaunchChoice(name, target)
+        }
+        r.obj { when (it) { "apps" -> apps = r.list { choice() }; "games" -> games = r.list { choice() }; else -> r.skipValue() } }
+        LaunchChoices(apps, games)
     }
 
     private fun display(r: JsonReader): Display {

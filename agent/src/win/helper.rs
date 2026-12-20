@@ -56,6 +56,11 @@ impl Handler for HelperHandler {
             "sound.mute" => self
                 .audio
                 .set_mute(args["muted"].as_bool().ok_or("Mute or not?")?),
+            "sound.app" => self.audio.set_app(
+                args["id"].as_str().ok_or("Which app?")?,
+                args["volume"].as_u64().map(|v| v.min(100) as u8),
+                args["muted"].as_bool(),
+            ),
             "media.command" => {
                 let r: MediaRequest = serde_json::from_value(args).map_err(|e| e.to_string())?;
                 media()?.command(r.action, r.session.as_deref())
@@ -67,6 +72,7 @@ impl Handler for HelperHandler {
             }
             "lock" => super::power::lock(),
             op if op.starts_with("display.") => super::display::request(op, &args),
+            op if op.starts_with("launch.") => return super::launch::request(op, &args),
             _ => Err(format!("unknown request {op}")),
         }
         .map(|_| json!({}))

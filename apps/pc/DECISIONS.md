@@ -60,3 +60,20 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   (KEYEVENTF_UNICODE), so autocorrect and any language work without touching the PC's layout. Send presses Enter.
 - Kit additions: `TouchpadSurface` (raw touches on a card, the hint in its middle) and `FamilyTextField`, in `:family`
   (`Touch.kt`), the skill's kit and FAMILY-STYLE. They go upstream to `DKurocl/pixel-apk` only with the owner's word.
+
+## Per-app volume and Launch (M8, 2026-12-20)
+
+- Apps come from the default output's audio sessions (IAudioSessionManager2), grouped by program path as the volume
+  mixer groups them; the path is the app's id and its version resource's description is its name. Each live session
+  is watched (IAudioSessionEvents), and new ones arrive through IAudioSessionNotification, so nothing is polled. A
+  change sets every session of that program.
+- The Launch list is kept by the service in `launch.json` in its data folder and travels in the state, so every
+  phone shows the same buttons and a reset phone gets them back. At most 24. The picker asks the helper, since the
+  Start menu and Steam belong to the signed-in user: shortcuts (.lnk, .url) under both Start menu folders, minus
+  uninstallers and read-me files, and fully installed Steam games from `libraryfolders.vdf` and the app manifests
+  (read by an own KeyValues parser, tested on the owner's recorded files). Steamworks Common Redistributables is not
+  a game and is left out.
+- Starting is ShellExecute in the helper: a shortcut only from inside a Start menu folder, a game as
+  `steam://rungameid/<id>`, a link only as http or https. The service checks a button's shape when it is added and
+  the helper checks it again before starting it.
+- Glyphs: programs APPS, Steam games PLAY_ARROW (the kit font has no gamepad), links LANGUAGE.
