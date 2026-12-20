@@ -57,11 +57,27 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
         ui.paired == null && page != "licences" -> null
         else -> page
     }
-    val parent = { k: String? -> when (k) { "licences" -> if (ui.paired != null) "settings" else null; "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; else -> null } }
+    // The scene being edited, kept while its step picker is open and across a rotation.
+    var draft by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<Scene?, String>(
+        { Scenes.encode(listOfNotNull(it)) }, { Scenes.decode(it).firstOrNull() })) { mutableStateOf(null) }
+    val parent = { k: String? -> when (k) {
+        "licences" -> if (ui.paired != null) "settings" else null
+        "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "scene-step" -> "scene"
+        else -> null
+    } }
+    val depth = { k: String? -> when (k) {
+        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene" -> 2; "scene-step" -> 3
+        else -> 1
+    } }
     val back = { if (ui.pending != null) actions.cancelPair() else page = parent(page) }
+    val edit = { s: Scene? -> draft = s ?: Scene(Scenes.newId(), "", emptyList()); page = "scene" }
     Box(modifier.fillMaxSize()) {
-        PageHost(shown, parent, { k -> when (k) { null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add" -> 2; "relay-address", "logon-password" -> 2; else -> 1 } }, back) { key ->
+        PageHost(shown, parent, depth, back) { key ->
             when (key) {
+                "scenes" -> ScenesPage(ui, edit, back)
+                "scene" -> draft?.let { d -> SceneEditPage(d, { draft = it }, ui, actions, { page = "scene-step" }, back) }
+                "scene-step" -> draft?.let { d -> StepPage(ui, { draft = d.copy(steps = d.steps + it); back() }, back) }
+                "search" -> SearchPage(ui, actions, { page = it }, back)
                 "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }
                 "timer" -> TimerPage(actions, now, back)
                 "output" -> OutputPage(ui, actions, back)
@@ -76,7 +92,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "relay-address" -> ui.relay?.let { RelayAddressPage(it, actions, back) }
                 "logon-password" -> LogonPasswordPage(ui, actions, back)
                 "licences" -> LicencesPage(back)
-                else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now, top = shown == null) { page = it }
+                else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now, top = shown == null, edit) { page = it }
             }
         }
         MessageHost(messages)
@@ -134,7 +150,7 @@ internal fun left(seconds: Long): String {
 }
 
 @Composable
-private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Long, top: Boolean, open: (String) -> Unit) {
+private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Long, top: Boolean, edit: (Scene?) -> Unit, open: (String) -> Unit) {
     val paired = ui.paired ?: return
     val state = (ui.link as? Link.Online)?.state
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -143,7 +159,10 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
     androidx.activity.compose.BackHandler(enabled = top && tab != 0) { tab = 0 }
     run {
         PageScaffold(if (tab == 0) state?.name ?: paired.name else Tab.entries[tab].label, null,
-            actions = { HeaderAction(Glyph.SETTINGS, "Settings", { open("settings") }) },
+            actions = {
+                HeaderAction(Glyph.SEARCH, "Search", { open("search") })
+                HeaderAction(Glyph.SETTINGS, "Settings", { open("settings") })
+            },
             bottomBar = { FamilyNavBar(Tab.items, tab, { tab = it }) }, scrollState = scrolls[tab]) {
             val tabShown = Tab.entries[tab]
             // Away from Home the status shows only when it stops the tab working: the PC is off or nobody is signed in.
@@ -176,6 +195,8 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
                 Tab.APPS -> LaunchGroup(state, actions, open)
                 Tab.SYSTEM -> MonitorGroup(state, open)
             }
+            // Scenes show even when the PC is off: most start with Wake.
+            if (tabShown == Tab.HOME && ui.link !is Link.Refused) ScenesGroup(ui, actions, open, edit)
         }
     }
 }

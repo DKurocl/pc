@@ -1,0 +1,114 @@
+package ua.olex.pc
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * A scene (docs/IDEAS.md 69, 170): steps the phone runs one after another with one tap, such as wake the PC, sign
+ * in and start a game. Scenes live on the phone, because the first step is often Wake, which the PC cannot do itself.
+ */
+data class Scene(val id: String, val name: String, val steps: List<Step>, val pinned: Boolean = true) {
+    /** The steps in a few words, for the scene's row. */
+    fun summary(): String = when {
+        steps.isEmpty() -> "No steps yet"
+        steps.size <= 3 -> steps.joinToString(", ") { it.label() }.replaceFirstChar(Char::uppercase)
+        else -> steps.take(2).joinToString(", ") { it.label() }.replaceFirstChar(Char::uppercase) + " and ${steps.size - 2} more"
+    }
+}
+
+/** One thing a scene does. Each maps to one call the app already makes, so a scene can do nothing the app cannot. */
+sealed interface Step {
+    data object Wake : Step
+    data object SignIn : Step
+    data class Power(val action: PowerAction) : Step
+    data class Volume(val value: Int) : Step
+    data class Mute(val on: Boolean) : Step
+    data class Media(val action: MediaAction) : Step
+    data class Screen(val on: Boolean) : Step
+    data class NightLight(val on: Boolean) : Step
+    data class Hdr(val on: Boolean) : Step
+    data class Refresh(val hz: Int) : Step
+    data class Output(val id: String, val name: String) : Step
+    data class Launch(val id: String, val name: String) : Step
+    data class Wait(val seconds: Int) : Step
+
+    /** Lower case; [Scene.summary] capitalises the first. */
+    fun label(): String = when (this) {
+        Wake -> "wake the PC"
+        SignIn -> "sign in"
+        is Power -> when (action) {
+            PowerAction.SLEEP -> "sleep"; PowerAction.RESTART -> "restart"; PowerAction.SHUTDOWN -> "shut down"; PowerAction.LOCK -> "lock"
+        }
+        is Volume -> "volume $value %"
+        is Mute -> if (on) "mute" else "unmute"
+        is Media -> when (action) { MediaAction.PLAY_PAUSE -> "play or pause"; MediaAction.NEXT -> "next track"; MediaAction.PREVIOUS -> "previous track" }
+        is Screen -> if (on) "screen on" else "screen off"
+        is NightLight -> if (on) "night light on" else "night light off"
+        is Hdr -> if (on) "HDR on" else "HDR off"
+        is Refresh -> "$hz Hz"
+        is Output -> "output $name"
+        is Launch -> "start $name"
+        is Wait -> "wait $seconds s"
+    }
+
+    fun json(): JSONObject = when (this) {
+        Wake -> JSONObject().put("kind", "wake")
+        SignIn -> JSONObject().put("kind", "signin")
+        is Power -> JSONObject().put("kind", "power").put("action", action.wire)
+        is Volume -> JSONObject().put("kind", "volume").put("value", value)
+        is Mute -> JSONObject().put("kind", "mute").put("on", on)
+        is Media -> JSONObject().put("kind", "media").put("action", action.wire)
+        is Screen -> JSONObject().put("kind", "screen").put("on", on)
+        is NightLight -> JSONObject().put("kind", "nightlight").put("on", on)
+        is Hdr -> JSONObject().put("kind", "hdr").put("on", on)
+        is Refresh -> JSONObject().put("kind", "refresh").put("hz", hz)
+        is Output -> JSONObject().put("kind", "output").put("id", id).put("name", name)
+        is Launch -> JSONObject().put("kind", "launch").put("id", id).put("name", name)
+        is Wait -> JSONObject().put("kind", "wait").put("seconds", seconds)
+    }
+
+    companion object {
+        /** A step written by [json], or null for one this version does not know. */
+        fun of(j: JSONObject): Step? = when (j.optString("kind")) {
+            "wake" -> Wake
+            "signin" -> SignIn
+            "power" -> PowerAction.entries.firstOrNull { it.wire == j.optString("action") }?.let(::Power)
+            "volume" -> Volume(j.getInt("value").coerceIn(0, 100))
+            "mute" -> Mute(j.getBoolean("on"))
+            "media" -> MediaAction.entries.firstOrNull { it.wire == j.optString("action") }?.let(::Media)
+            "screen" -> Screen(j.getBoolean("on"))
+            "nightlight" -> NightLight(j.getBoolean("on"))
+            "hdr" -> Hdr(j.getBoolean("on"))
+            "refresh" -> Refresh(j.getInt("hz"))
+            "output" -> Output(j.getString("id"), j.getString("name"))
+            "launch" -> Launch(j.getString("id"), j.getString("name"))
+            "wait" -> Wait(j.getInt("seconds").coerceIn(1, 600))
+            else -> null
+        }
+    }
+}
+
+object Scenes {
+    fun encode(scenes: List<Scene>): String = JSONArray().apply {
+        for (s in scenes) put(JSONObject().put("id", s.id).put("name", s.name).put("pinned", s.pinned)
+            .put("steps", JSONArray().apply { s.steps.forEach { put(it.json()) } }))
+    }.toString()
+
+    fun decode(text: String?): List<Scene> {
+        if (text.isNullOrEmpty()) return emptyList()
+        return runCatching {
+            val a = JSONArray(text)
+            (0 until a.length()).map { i ->
+                val o = a.getJSONObject(i)
+                val steps = o.getJSONArray("steps")
+                Scene(o.getString("id"), o.getString("name"), (0 until steps.length()).mapNotNull { Step.of(steps.getJSONObject(it)) },
+                    o.optBoolean("pinned", true))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun newId(): String = java.util.UUID.randomUUID().toString().take(8)
+}
+
+/** A scene that is running: which one and the step it is on. */
+data class SceneRun(val id: String, val step: Int)

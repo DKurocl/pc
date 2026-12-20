@@ -62,6 +62,10 @@ class Store(context: Context) {
 
     fun forget() { prefs.edit { clear() } }
 
+    /** The scenes (docs/IDEAS.md 69): kept on this phone, since they start with Wake, which the PC cannot do itself. */
+    fun scenes(): List<Scene> = Scenes.decode(prefs.getString("scenes", null))
+    fun scenes(list: List<Scene>) { prefs.edit { putString("scenes", Scenes.encode(list)) } }
+
     /** The touchpad's pointer speed, a multiplier of finger travel. */
     fun speed(): Float = prefs.getFloat("speed", 1.5f)
     fun speed(v: Float) { prefs.edit { putFloat("speed", v) } }

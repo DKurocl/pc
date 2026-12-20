@@ -1,0 +1,216 @@
+package ua.olex.pc
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+import ua.olex.family.*
+
+internal fun Step.glyph(): Glyph = when (this) {
+    Step.Wake -> Glyph.POWER_SETTINGS_NEW
+    Step.SignIn -> Glyph.VPN_KEY
+    is Step.Power -> when (action) {
+        PowerAction.SLEEP -> Glyph.BEDTIME; PowerAction.RESTART -> Glyph.REFRESH; PowerAction.SHUTDOWN -> Glyph.POWER_SETTINGS_NEW; PowerAction.LOCK -> Glyph.LOCK
+    }
+    is Step.Volume -> Glyph.VOLUME_UP
+    is Step.Mute -> if (on) Glyph.VOLUME_OFF else Glyph.VOLUME_UP
+    is Step.Media -> when (action) { MediaAction.PLAY_PAUSE -> Glyph.PLAY_ARROW; MediaAction.NEXT -> Glyph.SKIP_NEXT; MediaAction.PREVIOUS -> Glyph.SKIP_PREVIOUS }
+    is Step.Screen -> Glyph.TV
+    is Step.NightLight -> Glyph.NIGHTLIGHT
+    is Step.Hdr -> Glyph.HD
+    is Step.Refresh -> Glyph.SPEED
+    is Step.Output -> Glyph.SPEAKER
+    is Step.Launch -> Glyph.APPS
+    is Step.Wait -> Glyph.SCHEDULE
+}
+
+private fun Step.title(): String = label().replaceFirstChar(Char::uppercase)
+
+/** What a running scene's row says: the step it is on. */
+private fun running(scene: Scene, run: SceneRun?): String? =
+    if (run?.id != scene.id) null else "Step ${run.step + 1} of ${scene.steps.size}: ${scene.steps.getOrNull(run.step)?.label().orEmpty()}. Tap to stop."
+
+/** Home's pinned scenes (docs/IDEAS.md 69, 77): a tap runs one; a scene of one step pins any single action. */
+@Composable
+internal fun ScenesGroup(ui: Ui, actions: Actions, open: (String) -> Unit, edit: (Scene?) -> Unit) {
+    val pinned = ui.scenes.filter { it.pinned }
+    val rows = pinned.map { scene ->
+        @Composable { place: RowPlace ->
+            FamilyRow(place, scene.name, running(scene, ui.sceneRun) ?: scene.summary(), leading = { EntryIcon(Glyph.AUTO_AWESOME) },
+                enabled = ui.sceneRun == null || ui.sceneRun.id == scene.id) {
+                if (ui.sceneRun?.id == scene.id) actions.stopScene() else actions.runScene(scene)
+            }
+        }
+    }
+    val more = @Composable { place: RowPlace ->
+        if (ui.scenes.isEmpty()) FamilyRow(place, "Make a scene", "Wake, sign in and start a game with one tap", leading = { EntryIcon(Glyph.ADD) }) { edit(null) }
+        else FamilyRow(place, "All scenes", if (pinned.size == ui.scenes.size) null else "${ui.scenes.size - pinned.size} not on Home",
+            leading = { EntryIcon(Glyph.EDIT) }) { open("scenes") }
+    }
+    FamilyGroup("Scenes", rows + more)
+}
+
+@Composable
+internal fun ScenesPage(ui: Ui, edit: (Scene?) -> Unit, back: () -> Unit) {
+    PageScaffold("Scenes", back) {
+        if (ui.scenes.isEmpty()) EmptyState(Glyph.AUTO_AWESOME, "No scenes", "A scene runs several steps with one tap, such as wake the PC, sign in and start a game.")
+        else FamilyGroup(null, ui.scenes.map { scene ->
+            @Composable { place: RowPlace ->
+                FamilyRow(place, scene.name, scene.summary() + if (scene.pinned) "" else ". Not on Home", leading = { EntryIcon(Glyph.AUTO_AWESOME) },
+                    trailing = { Symbol(Glyph.EDIT, size = 24.dp, color = MaterialTheme.colorScheme.onSurfaceVariant) }) { edit(scene) }
+            }
+        })
+        FamilyButton("Make a scene", { edit(null) }, kind = ButtonKind.PRIMARY, glyph = Glyph.ADD)
+        Text("Scenes are kept on this phone and run while PC is open on it. A step that fails stops the scene and says why.",
+            Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+internal fun SceneEditPage(draft: Scene, change: (Scene) -> Unit, ui: Ui, actions: Actions, addStep: () -> Unit, back: () -> Unit) {
+    var name by remember(draft.id) { mutableStateOf(TextFieldValue(draft.name)) }
+    var picked by remember { mutableStateOf<Int?>(null) }
+    var deleting by remember { mutableStateOf(false) }
+    val saved = ui.scenes.any { it.id == draft.id }
+    val current = draft.copy(name = name.text.trim())
+    PageScaffold(if (saved) "Edit scene" else "New scene", back) {
+        FamilyTextField(name, { name = it; change(draft.copy(name = it.text)) }, "Name, such as Game night", singleLine = true, imeAction = ImeAction.Done)
+        FamilyGroup(null, listOf(
+            { place -> SwitchRow(place, "Show on Home", "Run it from Home with one tap", draft.pinned) { change(current.copy(pinned = it)) } },
+        ))
+        val steps = draft.steps.mapIndexed { i, step ->
+            @Composable { place: RowPlace ->
+                FamilyRow(place, "${i + 1}. ${step.title()}", null, leading = { EntryIcon(step.glyph()) },
+                    trailing = { Symbol(Glyph.MORE_VERT, size = 24.dp, color = MaterialTheme.colorScheme.onSurfaceVariant) }) { picked = i }
+            }
+        }
+        val add = @Composable { place: RowPlace ->
+            FamilyRow(place, "Add a step", if (draft.steps.isEmpty()) "Wake, sign in, sound, the display, a Launch button" else null,
+                leading = { EntryIcon(Glyph.ADD) }, enabled = draft.steps.size < MAX_STEPS) { change(current); addStep() }
+        }
+        FamilyGroup("Steps", steps + add)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+            if (saved) FamilyButton("Delete", { deleting = true }, kind = ButtonKind.TEXT)
+            FamilyButton("Run", { actions.runScene(current) }, kind = ButtonKind.TONAL, glyph = Glyph.PLAY_ARROW,
+                enabled = draft.steps.isNotEmpty() && ui.sceneRun == null)
+            FamilyButton("Save", { actions.saveScene(current); back() }, kind = ButtonKind.PRIMARY, glyph = Glyph.CHECK,
+                enabled = current.name.isNotEmpty() && draft.steps.isNotEmpty())
+        }
+    }
+    picked?.let { i ->
+        val step = draft.steps.getOrNull(i) ?: return@let
+        FamilyDialog("${i + 1}. ${step.title()}", { picked = null },
+            confirmButton = { FamilyButton("Remove", { picked = null; change(current.copy(steps = draft.steps.filterIndexed { j, _ -> j != i })) }, kind = ButtonKind.TEXT) },
+            dismissButton = {
+                Row {
+                    if (i > 0) FamilyButton("Move up", {
+                        picked = null
+                        change(current.copy(steps = draft.steps.toMutableList().also { it.add(i - 1, it.removeAt(i)) }))
+                    }, kind = ButtonKind.TEXT)
+                    FamilyButton("Cancel", { picked = null }, kind = ButtonKind.TEXT)
+                }
+            }) {
+            Text("Steps run in order. Remove this one or move it earlier.")
+        }
+    }
+    if (deleting) FamilyDialog("Delete ${draft.name}?", { deleting = false },
+        confirmButton = { FamilyButton("Delete", { deleting = false; actions.deleteScene(draft.id); back() }, kind = ButtonKind.TEXT) },
+        dismissButton = { FamilyButton("Cancel", { deleting = false }, kind = ButtonKind.TEXT) }) {
+        Text("The scene goes from this phone. Nothing changes on the PC.")
+    }
+}
+
+internal const val MAX_STEPS = 20
+
+/** The steps a scene can take; the PC's outputs, refresh rates and Launch buttons are read from what it reports now. */
+@Composable
+internal fun StepPage(ui: Ui, add: (Step) -> Unit, back: () -> Unit) {
+    val state = (ui.link as? Link.Online)?.state
+    var asking by rememberSaveable { mutableStateOf<String?>(null) }
+    var value by rememberSaveable { mutableFloatStateOf(30f) }
+    fun row(step: Step, summary: String? = null) = @Composable { place: RowPlace ->
+        FamilyRow(place, step.title(), summary, leading = { EntryIcon(step.glyph()) }) { add(step) }
+    }
+    PageScaffold("Add a step", back) {
+        FamilyGroup("PC", listOf(
+            row(Step.Wake, "Skipped when the PC is already up"),
+            row(Step.SignIn, "With the stored Windows password; skipped when signed in"),
+            row(Step.Power(PowerAction.SLEEP)), row(Step.Power(PowerAction.RESTART)), row(Step.Power(PowerAction.SHUTDOWN)), row(Step.Power(PowerAction.LOCK)),
+            { place -> FamilyRow(place, "Wait", "A pause before the next step", leading = { EntryIcon(Glyph.SCHEDULE) }) { value = 10f; asking = "wait" } },
+        ))
+        val sound = mutableListOf<@Composable (RowPlace) -> Unit>(
+            { place -> FamilyRow(place, "Volume", "Set it to a level", leading = { EntryIcon(Glyph.VOLUME_UP) }) {
+                value = (state?.sound?.volume ?: 30).toFloat(); asking = "volume" } },
+            row(Step.Mute(true)), row(Step.Mute(false)),
+            row(Step.Media(MediaAction.PLAY_PAUSE)), row(Step.Media(MediaAction.NEXT)), row(Step.Media(MediaAction.PREVIOUS)),
+        )
+        for (o in state?.sound?.outputs.orEmpty()) sound += row(Step.Output(o.id, o.name))
+        FamilyGroup("Sound and media", sound)
+        val display = mutableListOf(row(Step.Screen(false)), row(Step.Screen(true)), row(Step.NightLight(true)), row(Step.NightLight(false)),
+            row(Step.Hdr(true)), row(Step.Hdr(false)))
+        state?.display?.let { d -> for (hz in d.rates) display += row(Step.Refresh(hz), "At ${d.width} x ${d.height}") }
+        FamilyGroup("Display", display)
+        val launch = state?.launch.orEmpty()
+        if (launch.isNotEmpty()) FamilyGroup("Launch", launch.map { row(Step.Launch(it.id, it.name), it.kind.label) })
+        if (state == null) Text("Outputs, refresh rates and Launch buttons show here while the PC is up.", Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    asking?.let { what ->
+        val volume = what == "volume"
+        FamilyDialog(if (volume) "Volume" else "Wait", { asking = null },
+            confirmButton = { FamilyButton("Add", {
+                asking = null
+                add(if (volume) Step.Volume(value.roundToInt()) else Step.Wait(value.roundToInt()))
+            }, kind = ButtonKind.TEXT) },
+            dismissButton = { FamilyButton("Cancel", { asking = null }, kind = ButtonKind.TEXT) }) {
+            FamilyGroup(null, listOf(
+                { place -> SliderRow(place, if (volume) "Volume" else "Seconds", if (volume) "${value.roundToInt()} %" else "${value.roundToInt()} s", value,
+                    { value = it }, range = if (volume) 0f..100f else 1f..120f) },
+            ))
+        }
+    }
+}
+
+/** Action search (docs/IDEAS.md 75): every action and page by name; a tap runs it or opens it. */
+@Composable
+internal fun SearchPage(ui: Ui, actions: Actions, open: (String) -> Unit, back: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var asking by remember { mutableStateOf<Found?>(null) }
+    val found = Search.find(query, Search.all(ui))
+    val tap = { f: Found ->
+        when (val go = f.go) {
+            is Go.Open -> open(go.page)
+            is Go.RunScene -> actions.runScene(go.scene)
+            is Go.Run -> if (go.ask) asking = f else actions.runScene(Scene("search", f.title, listOf(go.step)))
+        }
+    }
+    PageScaffold("Search", back) {
+        FamilySearchField(query, { query = it }, "Mute, sleep, night light, a game", ImeAction.Search)
+        if (found.isEmpty()) EmptyState(Glyph.SEARCH, "Nothing found", "No action or page is called that.")
+        else FamilyGroup(null, found.map { f ->
+            @Composable { place: RowPlace -> FamilyRow(place, f.title, f.detail, leading = { EntryIcon(f.glyph) }, enabled = ui.sceneRun == null || f.go is Go.Open) { tap(f) } }
+        })
+    }
+    asking?.let { f ->
+        FamilyDialog("${f.title} the PC?", { asking = null },
+            confirmButton = { FamilyButton(f.title, { asking = null; actions.runScene(Scene("search", f.title, listOf((f.go as Go.Run).step))) }, kind = ButtonKind.TEXT) },
+            dismissButton = { FamilyButton("Cancel", { asking = null }, kind = ButtonKind.TEXT) }) {
+            Text("Open apps close without saving.")
+        }
+    }
+}

@@ -80,6 +80,9 @@ data class Ui(
     val logonSave: Fetch<Unit> = Fetch.Off,
     /** A sign-in or unlock the phone asked for is under way. */
     val signingIn: Boolean = false,
+    val scenes: List<Scene> = emptyList(),
+    /** The scene running now and its step. */
+    val sceneRun: SceneRun? = null,
 )
 
 /** Something a page asks the PC for once, when it opens. */
@@ -128,6 +131,10 @@ interface Actions {
     fun closeInput()
     fun input(input: Input)
     fun speed(value: Float)
+    fun saveScene(scene: Scene)
+    fun deleteScene(id: String)
+    fun runScene(scene: Scene)
+    fun stopScene()
 
     object None : Actions {
         override fun scan() {}
@@ -166,6 +173,10 @@ interface Actions {
         override fun closeInput() {}
         override fun input(input: Input) {}
         override fun speed(value: Float) {}
+        override fun saveScene(scene: Scene) {}
+        override fun deleteScene(id: String) {}
+        override fun runScene(scene: Scene) {}
+        override fun stopScene() {}
     }
 }
 
@@ -191,7 +202,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
         if (running) return
         running = true
         val g = ++generation
-        update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed()) }
+        update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes()) }
         if (store.paired() != null) work.execute { follow(g) }
     }
 
@@ -422,14 +433,17 @@ class Remote(private val context: Context, val messages: Messages, private val o
 
     override fun cancelPair() { update { it.copy(pending = null, pairing = false, pairError = null) } }
 
-    override fun wake() {
-        val p = store.paired() ?: return
+    override fun wake() { startWake(autoSignIn = true)?.let(messages::show) }
+
+    /** Sends Wake and follows it; returns why it cannot, or null. [autoSignIn] lets the PC's sign-in after Wake run. */
+    private fun startWake(autoSignIn: Boolean): String? {
+        val p = store.paired() ?: return "Not paired"
         val home = atHome(p)
         val relay = store.relay()
-        if (!home && relay == null) { messages.show("Wake works only at home, or through a relay"); return }
-        if (p.mac.isEmpty()) { messages.show("The PC has no wired network for Wake"); return }
+        if (!home && relay == null) return "Wake works only at home, or through a relay"
+        if (p.mac.isEmpty()) return "The PC has no wired network for Wake"
         val g = generation
-        signInAfterWake = System.currentTimeMillis() + 5 * 60_000
+        signInAfterWake = if (autoSignIn) System.currentTimeMillis() + 5 * 60_000 else 0
         update { it.copy(waking = 0) }
         work.execute {
             if (home) {
@@ -454,6 +468,123 @@ class Remote(private val context: Context, val messages: Messages, private val o
                 }
                 update { if (it.waking != null) it.copy(waking = s) else it }
                 Thread.sleep(1000)
+            }
+        }
+        return null
+    }
+
+    override fun saveScene(scene: Scene) {
+        val list = ui.scenes.toMutableList()
+        val i = list.indexOfFirst { it.id == scene.id }
+        if (i >= 0) list[i] = scene else list += scene
+        store.scenes(list)
+        update { it.copy(scenes = list) }
+    }
+
+    override fun deleteScene(id: String) {
+        val list = ui.scenes.filter { it.id != id }
+        store.scenes(list)
+        update { it.copy(scenes = list) }
+    }
+
+    @Volatile private var sceneStop = false
+    private class SceneFailed(message: String) : Exception(message)
+
+    /** Runs the steps one after another while the app is in front; a step that fails stops the scene and says why. */
+    override fun runScene(scene: Scene) {
+        if (ui.sceneRun != null || scene.steps.isEmpty() || store.paired() == null) return
+        sceneStop = false
+        update { it.copy(sceneRun = SceneRun(scene.id, 0)) }
+        val signInLater = scene.steps.contains(Step.SignIn)
+        work.execute {
+            var error: String? = null
+            for ((i, step) in scene.steps.withIndex()) {
+                if (sceneStop || !running) break
+                update { it.copy(sceneRun = SceneRun(scene.id, i)) }
+                error = try {
+                    runStep(step, signInLater)
+                    null
+                } catch (e: SceneFailed) {
+                    e.message
+                } catch (e: AgentError) {
+                    if (e.status == 401) update { it.copy(link = Link.Refused) }
+                    e.message
+                } catch (_: Exception) {
+                    "The PC is not answering"
+                }
+                if (error != null) break
+            }
+            update { it.copy(sceneRun = null) }
+            messages.show(when {
+                sceneStop || !running -> "Stopped ${scene.name}"
+                error != null -> "${scene.name} stopped: $error"
+                else -> "Done: ${scene.name}"
+            })
+        }
+    }
+
+    override fun stopScene() { sceneStop = true }
+
+    /** Waits up to [seconds] for [ok] on the PC's state as the phone sees it now; false when it never came or the scene stopped. */
+    private fun waitFor(seconds: Int, ok: (PcState) -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + seconds * 1000L
+        while (System.currentTimeMillis() < end) {
+            if (sceneStop || !running) throw SceneFailed("Stopped")
+            (ui.link as? Link.Online)?.state?.let { if (ok(it)) return true }
+            Thread.sleep(400)
+        }
+        return false
+    }
+
+    private fun online(): Pair<Agent, PcState> {
+        val link = ui.link as? Link.Online ?: throw SceneFailed("The PC is not answering")
+        return agent(store.paired() ?: throw SceneFailed("Not paired"), link.address) to link.state
+    }
+
+    /** A step that needs the signed-in user: waits for the desktop, then retries while the PC's helper starts. */
+    private fun asUser(call: (Agent) -> Unit) {
+        if (!waitFor(USER_WAIT) { it.signedIn && it.logon.screen == null }) throw SceneFailed("Sign in on the PC")
+        val end = System.currentTimeMillis() + USER_WAIT * 1000L
+        while (true) {
+            try {
+                call(online().first)
+                return
+            } catch (e: AgentError) {
+                if (e.status != 503 || System.currentTimeMillis() > end) throw e
+            }
+            if (sceneStop) throw SceneFailed("Stopped")
+            Thread.sleep(1500)
+        }
+    }
+
+    private fun runStep(step: Step, signInLater: Boolean) {
+        when (step) {
+            Step.Wake -> {
+                if (ui.link is Link.Online) return
+                startWake(autoSignIn = !signInLater)?.let { throw SceneFailed(it) }
+                if (!waitFor(WAKE_WAIT + 10) { true }) throw SceneFailed("The PC did not wake")
+            }
+            Step.SignIn -> {
+                if (!waitFor(USER_WAIT) { (it.signedIn && it.logon.screen == null) || it.logon.screen != null }) throw SceneFailed("The PC shows no sign-in screen")
+                val (agent, state) = online()
+                if (state.logon.screen == null) return
+                if (state.logon.account == null) throw SceneFailed("Store the Windows password in Settings")
+                agent.signIn(lock = false)
+                if (!waitFor(USER_WAIT) { it.signedIn && it.logon.screen == null }) throw SceneFailed("Windows did not sign in")
+            }
+            is Step.Power -> if (step.action == PowerAction.LOCK) asUser { it.power(step.action) } else online().first.power(step.action)
+            is Step.Volume -> asUser { it.volume(step.value) }
+            is Step.Mute -> asUser { it.mute(step.on) }
+            is Step.Media -> asUser { it.media(step.action, null) }
+            is Step.Screen -> asUser { it.screen(step.on) }
+            is Step.NightLight -> asUser { it.nightLight(step.on) }
+            is Step.Hdr -> asUser { it.hdr(step.on) }
+            is Step.Refresh -> asUser { it.refresh(step.hz) }
+            is Step.Output -> asUser { it.output(step.id) }
+            is Step.Launch -> asUser { it.runLaunch(step.id) }
+            is Step.Wait -> {
+                val end = System.currentTimeMillis() + step.seconds * 1000L
+                while (System.currentTimeMillis() < end) { if (sceneStop || !running) throw SceneFailed("Stopped"); Thread.sleep(250) }
             }
         }
     }
@@ -723,6 +854,8 @@ class Remote(private val context: Context, val messages: Messages, private val o
 
     companion object {
         const val WAKE_WAIT = 60
+        /** How long a scene waits for Windows to show the sign-in screen, sign in, or start the desktop. */
+        const val USER_WAIT = 90
         const val ART_PX = 384
 
         fun sameSubnet(a: Inet4Address, b: Inet4Address, prefix: Int): Boolean {

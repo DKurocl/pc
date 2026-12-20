@@ -153,6 +153,19 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 - Lock is always one tap. Every sign-in and unlock is logged with which phone asked; a phone that is forgotten
   loses the ability at once; nothing works unless the request comes over the pinned, paired channel.
 
+### 1.14 Scenes and action search (M10b)
+
+- A scene is a named list of up to 20 steps the phone runs in order with one tap: Wake (skipped when the PC is up),
+  Sign in or Unlock (with the stored password; skipped when signed in), Sleep, Restart, Shut down, Lock, a pause,
+  volume to a level, mute or unmute, play or pause, next or previous track, an output, screen on or off, night light,
+  HDR, a refresh rate, a Launch button. Each step is a call the app already makes; nothing new on the PC.
+- Scenes are kept on the phone (they start with Wake, which the PC cannot do) and run while the app is open. A step
+  that needs the signed-in user waits up to 90 s for the desktop, and retries while the helper starts. A step that
+  fails stops the scene with why; a tap on the running scene stops it.
+- Scenes marked "Show on Home" sit on Home under Scenes (pinned favourites: a one-step scene pins any action).
+- Search (Home's header): every action and page by name and common words; a tap runs or opens it. Restart and Shut
+  down ask first, as on Home.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

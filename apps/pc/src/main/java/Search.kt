@@ -1,0 +1,64 @@
+package ua.olex.pc
+
+import ua.olex.family.Glyph
+
+/** What a search result does when tapped. */
+sealed interface Go {
+    /** Runs one step, as a scene of one; [ask] first for what closes apps. */
+    data class Run(val step: Step, val ask: Boolean = false) : Go
+    data class RunScene(val scene: Scene) : Go
+    data class Open(val page: String) : Go
+}
+
+/** One thing the app can do, as action search (docs/IDEAS.md 75) lists it. */
+data class Found(val title: String, val detail: String?, val glyph: Glyph, val go: Go, val words: String = "")
+
+/** Every action and page, found by words: each word typed must appear in the title, the detail or the extra words. */
+object Search {
+    fun all(ui: Ui): List<Found> {
+        val state = (ui.link as? Link.Online)?.state
+        val out = ArrayList<Found>()
+        for (s in ui.scenes) out += Found(s.name, s.summary(), Glyph.AUTO_AWESOME, Go.RunScene(s), "scene")
+        out += Found("Wake the PC", null, Glyph.POWER_SETTINGS_NEW, Go.Run(Step.Wake), "power on start boot")
+        out += Found(if (state?.logon?.screen == LogonScreen.LOCKED) "Unlock" else "Sign in", "With the stored Windows password", Glyph.VPN_KEY,
+            Go.Run(Step.SignIn), "sign in log in logon unlock windows password")
+        out += Found("Sleep", null, Glyph.BEDTIME, Go.Run(Step.Power(PowerAction.SLEEP)), "power suspend")
+        out += Found("Restart", null, Glyph.REFRESH, Go.Run(Step.Power(PowerAction.RESTART), ask = true), "power reboot")
+        out += Found("Shut down", null, Glyph.POWER_SETTINGS_NEW, Go.Run(Step.Power(PowerAction.SHUTDOWN), ask = true), "power off turn off")
+        out += Found("Lock", null, Glyph.LOCK, Go.Run(Step.Power(PowerAction.LOCK)), "power lock screen")
+        out += Found("Timer", "Sleep, shut down or restart later", Glyph.TIMER, Go.Open("timer"), "schedule later")
+        out += Found("Mute", null, Glyph.VOLUME_OFF, Go.Run(Step.Mute(true)), "sound volume audio silence")
+        out += Found("Unmute", null, Glyph.VOLUME_UP, Go.Run(Step.Mute(false)), "sound volume audio")
+        out += Found("Play or pause", null, Glyph.PLAY_ARROW, Go.Run(Step.Media(MediaAction.PLAY_PAUSE)), "media music video resume")
+        out += Found("Next track", null, Glyph.SKIP_NEXT, Go.Run(Step.Media(MediaAction.NEXT)), "media music skip song")
+        out += Found("Previous track", null, Glyph.SKIP_PREVIOUS, Go.Run(Step.Media(MediaAction.PREVIOUS)), "media music back song")
+        out += Found("Output", "Speakers or headphones", Glyph.SPEAKER, Go.Open("output"), "sound audio device headphones speakers")
+        out += Found("App volumes", "Volume for each app", Glyph.EQUALIZER, Go.Open("apps"), "sound mixer audio")
+        out += Found("Screen off", null, Glyph.TV, Go.Run(Step.Screen(false)), "display monitor standby")
+        out += Found("Screen on", null, Glyph.TV, Go.Run(Step.Screen(true)), "display monitor wake")
+        out += Found("Night light on", null, Glyph.NIGHTLIGHT, Go.Run(Step.NightLight(true)), "display warm blue light")
+        out += Found("Night light off", null, Glyph.NIGHTLIGHT, Go.Run(Step.NightLight(false)), "display warm blue light")
+        out += Found("HDR on", null, Glyph.HD, Go.Run(Step.Hdr(true)), "display monitor")
+        out += Found("HDR off", null, Glyph.HD, Go.Run(Step.Hdr(false)), "display monitor")
+        out += Found("Refresh rate", state?.display?.let { "${it.refresh} Hz" }, Glyph.SPEED, Go.Open("refresh"), "display monitor hz fps")
+        out += Found("Touchpad", "Move, click and scroll", Glyph.MOUSE, Go.Open("touchpad"), "mouse pointer cursor")
+        out += Found("Keyboard", "Type on the PC", Glyph.KEYBOARD, Go.Open("keyboard"), "type text keys")
+        for (item in state?.launch.orEmpty()) out += Found("Start ${item.name}", item.kind.label, Glyph.APPS, Go.Run(Step.Launch(item.id, item.name)),
+            "launch open run app game")
+        out += Found("Launch buttons", "Add or remove", Glyph.EDIT, Go.Open("launch"), "launch app game link edit")
+        out += Found("Scenes", "Several steps with one tap", Glyph.AUTO_AWESOME, Go.Open("scenes"), "scene routine macro automation")
+        out += Found("PC info", "Processor, graphics, memory", Glyph.INFO, Go.Open("info"), "system hardware specs about")
+        out += Found("Windows password", "For Sign in and Unlock", Glyph.VPN_KEY, Go.Open("logon-password"), "sign in logon")
+        out += Found("Settings", null, Glyph.SETTINGS, Go.Open("settings"), "pair unpair relay")
+        return out
+    }
+
+    fun find(query: String, all: List<Found>): List<Found> {
+        val words = query.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return all
+        return all.filter { f ->
+            val text = "${f.title} ${f.detail.orEmpty()} ${f.words}".lowercase()
+            words.all { text.contains(it) }
+        }
+    }
+}

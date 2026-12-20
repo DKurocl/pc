@@ -16,7 +16,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -246,6 +248,44 @@ class GalleryTest {
         capture("unpair-confirm", variant)
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
+        // Scenes (docs/IDEAS.md 69, 77) and action search (75).
+        val gameNight = Scene("g1", "Game night", listOf(Step.Wake, Step.SignIn, Step.Volume(40), Step.Launch("a1b2c3d4e5f6", "Dota 2")))
+        val bed = Scene("b1", "Bedtime", listOf(Step.Media(MediaAction.PLAY_PAUSE), Step.Wait(30), Step.Power(PowerAction.SLEEP)), pinned = false)
+        ui = ui.copy(scenes = listOf(gameNight, bed))
+        tab("Home")
+        compose.onNodeWithText("All scenes").scrolled()
+        capture("home-scenes", variant)
+        ui = ui.copy(sceneRun = SceneRun("g1", 1))
+        capture("home-scene-running", variant)
+        ui = ui.copy(sceneRun = null)
+        compose.onNodeWithText("All scenes").performClick()
+        capture("scenes", variant)
+        compose.onNodeWithText("Game night").performClick()
+        capture("scene-edit", variant)
+        compose.onNodeWithText("Add a step").scrolled().performClick()
+        capture("scene-step", variant)
+        compose.onNodeWithText("Start Dota 2").scrolled()
+        capture("scene-step-launch", variant)
+        compose.onNodeWithText("Volume").scrolled().performClick()
+        capture("scene-step-volume", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("3. Volume 40 %").scrolled().performClick()
+        capture("scene-step-menu", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Make a scene").performClick()
+        capture("scene-new", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Search").performClick()
+        capture("search", variant)
+        compose.onNode(hasSetTextAction()).performTextInput("night")
+        capture("search-night", variant)
+        compose.onNode(hasSetTextAction()).performTextInput("zzz")
+        capture("search-nothing", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(scenes = emptyList())
         tab("Home")
         compose.onNodeWithText("Shut down").scrolled().performClick()
         capture("shutdown-confirm", variant)

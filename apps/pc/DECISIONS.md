@@ -189,3 +189,16 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - Home's Back handler (another tab goes Home) is on only while Home is the page on top, so Back from a page opened
   from a tab still closes that page.
 - The per-app volume row is now "App volumes", so it is not mistaken for the Apps tab.
+
+## Scenes and search (M10b, 2026-12-20)
+
+- Triggers, schedules and NFC (70-72) moved to M10d: they need work while the app is closed, which M10c's tiles and
+  shortcuts start, so M10b stays complete on its own.
+- Scenes live on the phone, not the PC: the first step is usually Wake. They run only while the app is open, like
+  every other control (no background work yet); leaving the app stops a running scene and says so.
+- Pinned favourites (77) are scenes with "Show on Home"; a one-step scene pins any single action, so there is no
+  second pinning system.
+- A Wake step in a scene that also signs in turns off the automatic "sign in and lock" after Wake, so the scene's own
+  sign-in leaves the PC unlocked.
+- Search is a fixed list built from the app's own actions plus the scenes and Launch buttons, matched word by word on
+  title and a few common words; no index, no network.
