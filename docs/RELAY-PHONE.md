@@ -37,4 +37,16 @@ History: an old Redmi 10C was tried first and died (worn battery and charging po
 - The cable sits loosely in the phone's port; reseat it when the PC stops seeing the phone.
 - Charging switch for the 80/70 limit: `/sys/class/power_supply/battery/input_suspend` (1 stops charging).
 - Never relock the bootloader.
+- Set up as the relay on 2026-12-20:
+  - charge limit: `docs/relay-phone/charge-limit.sh` in `/data/adb/service.d/` (Magisk runs it at boot), 80/70 %
+    through `input_suspend`;
+  - 40 packages disabled (`docs/relay-phone/disabled.txt`, undo with `restore.sh`); Play Store, Play services,
+    WebView, keyboard, Files picker and system parts kept;
+  - brightness 1, screen off after 15 s, animations off, Wi-Fi never sleeps, scanning, location, Bluetooth and
+    mobile data off, automatic system updates off;
+  - PC Relay relay-v18 installed (owner signer checked), in the Doze whitelist with background running allowed; its
+    foreground service runs. Over an adb tunnel it answers on 47601 with TLS 1.3, certificate CN=PC Relay from the
+    Keystore, and 401 not_paired without a token: the Keystore-backed TLS server works on a real device.
+- Left for the owner: install Tailscale from the Play Store and sign in, then pair the relay from PC (Settings ->
+  Wake away from home) and try Wake on mobile data.
 
