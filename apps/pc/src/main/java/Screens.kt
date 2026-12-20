@@ -57,6 +57,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }
                 "timer" -> TimerPage(actions, now, back)
                 "output" -> OutputPage(ui, actions, back)
+                "refresh" -> RefreshPage(ui, actions, back)
                 "settings" -> SettingsPage(ui, actions, { page = "licences" }, back)
                 "licences" -> LicencesPage(back)
                 else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now) { page = it }
@@ -135,6 +136,7 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
             TimerGroup(state.timer, actions, now, open)
             SoundGroup(state, actions, open)
             MediaGroup(state, ui, actions)
+            DisplayGroup(state, actions, open)
         }
     }
 }
@@ -225,8 +227,8 @@ private fun TimerGroup(timer: Timer?, actions: Actions, now: () -> Long, open: (
 private fun SoundGroup(state: PcState, actions: Actions, open: (String) -> Unit) {
     val sound = state.sound
     if (sound == null || !state.signedIn) {
-        FamilyGroup("Sound and media", listOf(
-            { place -> FamilyRow(place, "Sign in on the PC", "Sound and media belong to the signed-in user", leading = { EntryIcon(Glyph.PERSON) }) },
+        FamilyGroup("Sound, media and display", listOf(
+            { place -> FamilyRow(place, "Sign in on the PC", "Sound, media and the display belong to the signed-in user", leading = { EntryIcon(Glyph.PERSON) }) },
         ))
         return
     }
@@ -290,6 +292,19 @@ private fun Cover(art: androidx.compose.ui.graphics.ImageBitmap?) {
     }
 }
 
+@Composable
+private fun DisplayGroup(state: PcState, actions: Actions, open: (String) -> Unit) {
+    val d = state.display ?: return
+    if (!state.signedIn) return
+    val rows = ArrayList<@Composable (RowPlace) -> Unit>()
+    rows += { place -> SwitchRow(place, "Screen", if (d.screenOn) d.monitor else "${d.monitor} is in standby", d.screenOn) { actions.screen(it) } }
+    d.hdr?.let { on -> rows += { place -> SwitchRow(place, "HDR", null, on) { actions.hdr(it) } } }
+    rows += { place -> FamilyRow(place, "Refresh rate", "${d.refresh} Hz at ${d.width} x ${d.height}", leading = { EntryIcon(Glyph.SPEED) },
+        enabled = d.rates.size > 1) { open("refresh") } }
+    d.nightLight?.let { on -> rows += { place -> SwitchRow(place, "Night light", null, on) { actions.nightLight(it) } } }
+    FamilyGroup("Display", rows)
+}
+
 // ---- Timer ----
 
 private val minuteChips = listOf(15, 30, 60, 90)
@@ -351,6 +366,19 @@ private fun OutputPage(ui: Ui, actions: Actions, back: () -> Unit) {
     }
     ChoicePage("Output", outputs.map { it.name }, outputs.indexOfFirst { it.isDefault }, back,
         footer = "The chosen output becomes the default for everything on the PC.") { actions.output(outputs[it].id) }
+}
+
+// ---- Refresh rate ----
+
+@Composable
+private fun RefreshPage(ui: Ui, actions: Actions, back: () -> Unit) {
+    val d = (ui.link as? Link.Online)?.state?.display
+    if (d == null) {
+        PageScaffold("Refresh rate", back) { EmptyState(Glyph.COMPUTER, "No monitor", "The PC reports no monitor now.") }
+        return
+    }
+    ChoicePage("Refresh rate", d.rates.map { "$it Hz" }, d.rates.indexOf(d.refresh), back,
+        footer = "The rates ${d.monitor} offers at ${d.width} x ${d.height}.") { actions.refresh(d.rates[it]) }
 }
 
 // ---- Settings ----

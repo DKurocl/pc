@@ -100,6 +100,17 @@ class GalleryTest {
         compose.onNodeWithText("Google Chrome").performClick()
         compose.onNodeWithContentDescription("Next").scrolled()
         capture("online-other-session", variant)
+        compose.onNodeWithText("Night light").scrolled()
+        capture("online-display", variant)
+        // A monitor without HDR, the screen in standby, night light in a format the agent does not know.
+        val limited = online.copy(display = online.display!!.copy(screenOn = false, hdr = null, nightLight = null))
+        ui = ui.copy(link = Link.Online(limited, Via.HOME, "192.168.31.166"))
+        compose.onNodeWithText("Refresh rate").scrolled()
+        capture("display-limited", variant)
+        compose.onNodeWithText("Refresh rate").performClick()
+        capture("refresh-rate", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(link = Link.Online(online, Via.HOME, "192.168.31.166"))
         // Through Tailscale, Wake ready, no timer, nothing playing.
         val quiet = online.copy(wake = online.wake.copy(ready = true, missing = emptyList()), timer = null,
             media = Media(emptyList(), null), addresses = online.addresses.copy(tailscale = "100.101.102.103"))

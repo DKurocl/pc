@@ -96,6 +96,10 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     fun volume(v: Int) { call("PUT", "/v1/sound/volume", Json.obj("volume" to v.coerceIn(0, 100))) }
     fun mute(m: Boolean) { call("PUT", "/v1/sound/mute", Json.obj("muted" to m)) }
     fun media(a: MediaAction, session: String?) { call("POST", "/v1/media", Json.obj("action" to a.wire, "session" to session)) }
+    fun screen(on: Boolean) { call("PUT", "/v1/display/screen", Json.obj("on" to on)) }
+    fun hdr(on: Boolean) { call("PUT", "/v1/display/hdr", Json.obj("on" to on)) }
+    fun refresh(hz: Int) { call("PUT", "/v1/display/refresh", Json.obj("hz" to hz)) }
+    fun nightLight(on: Boolean) { call("PUT", "/v1/display/nightlight", Json.obj("on" to on)) }
     fun art(session: String): ByteArray = call("GET", "/v1/media/art?session=" + java.net.URLEncoder.encode(session, "UTF-8").replace("+", "%20"))
 
     /**

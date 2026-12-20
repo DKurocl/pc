@@ -17,6 +17,7 @@ pub struct State {
     pub timer: Option<Timer>,
     pub sound: Option<Sound>,
     pub media: Option<Media>,
+    pub display: Option<Display>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -100,6 +101,37 @@ pub struct MediaSession {
     pub can_previous: bool,
     /// Changes whenever the artwork changes; `None` when the session has none.
     pub art: Option<String>,
+}
+
+/// The monitor (SPEC.md 1.5), read by the tray helper.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Display {
+    /// The monitor's own name ("Odyssey G5").
+    pub monitor: String,
+    pub screen_on: bool,
+    /// `None` when the monitor cannot show HDR.
+    pub hdr: Option<bool>,
+    pub width: u32,
+    pub height: u32,
+    /// Hz now.
+    pub refresh: u32,
+    /// The rates the monitor offers at the current resolution, lowest first.
+    pub rates: Vec<u32>,
+    /// `None` when Windows keeps night light in a format the agent does not know: the switch is hidden.
+    pub night_light: Option<bool>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchRequest {
+    pub on: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshRequest {
+    pub hz: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -451,5 +483,27 @@ mod tests {
             serde_json::from_str(include_str!("../../protocol/fixtures/timer-request.json"))
                 .unwrap();
         assert_eq!(t.action, TimerAction::Sleep);
+        let r: RefreshRequest =
+            serde_json::from_str(include_str!("../../protocol/fixtures/refresh-request.json"))
+                .unwrap();
+        assert_eq!(r.hz, 120);
+        let s: SwitchRequest =
+            serde_json::from_str(include_str!("../../protocol/fixtures/switch-request.json"))
+                .unwrap();
+        assert!(!s.on);
+    }
+
+    #[test]
+    fn display_matches_fixture() {
+        let state: State =
+            serde_json::from_str(include_str!("../../protocol/fixtures/state.json")).unwrap();
+        let d = state.display.unwrap();
+        assert_eq!(d.monitor, "Odyssey G5");
+        assert_eq!((d.width, d.height, d.refresh), (2560, 1440, 165));
+        assert_eq!(d.rates, [59, 60, 75, 100, 120, 165]);
+        assert_eq!(
+            (d.screen_on, d.hdr, d.night_light),
+            (true, Some(false), Some(true))
+        );
     }
 }

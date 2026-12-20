@@ -64,6 +64,10 @@ interface Actions {
     fun volume(value: Int)
     fun mute(muted: Boolean)
     fun media(action: MediaAction, session: String?)
+    fun screen(on: Boolean)
+    fun hdr(on: Boolean)
+    fun refresh(hz: Int)
+    fun nightLight(on: Boolean)
     fun unpair()
     fun forgetRelay()
 
@@ -82,6 +86,10 @@ interface Actions {
         override fun volume(value: Int) {}
         override fun mute(muted: Boolean) {}
         override fun media(action: MediaAction, session: String?) {}
+        override fun screen(on: Boolean) {}
+        override fun hdr(on: Boolean) {}
+        override fun refresh(hz: Int) {}
+        override fun nightLight(on: Boolean) {}
         override fun unpair() {}
     }
 }
@@ -342,6 +350,10 @@ class Remote(private val context: Context, val messages: Messages, private val o
     override fun output(id: String) = control("change the output") { it.output(id) }
     override fun mute(muted: Boolean) = control("change mute") { it.mute(muted) }
     override fun media(action: MediaAction, session: String?) = control("control media") { it.media(action, session) }
+    override fun screen(on: Boolean) = control(if (on) "turn the screen on" else "turn the screen off") { it.screen(on) }
+    override fun hdr(on: Boolean) = control("change HDR") { it.hdr(on) }
+    override fun refresh(hz: Int) = control("change the refresh rate") { it.refresh(hz) }
+    override fun nightLight(on: Boolean) = control("change night light") { it.nightLight(on) }
 
     private val volumeWanted = java.util.concurrent.atomic.AtomicInteger(-1)
 

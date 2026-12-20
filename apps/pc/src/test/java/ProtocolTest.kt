@@ -40,6 +40,7 @@ class ProtocolTest {
         assertEquals(Session("Spotify.exe", "Spotify", "Windowlicker", "Aphex Twin", true, true, true, true, "3f2a9c1d"), media.sessions[0])
         assertNull(media.sessions[1].art)
         assertFalse(media.sessions[1].canNext)
+        assertEquals(Display("Odyssey G5", true, false, 2560, 1440, 165, listOf(59, 60, 75, 100, 120, 165), true), s.display)
     }
 
     @Test fun nobodySignedIn() {
@@ -47,6 +48,7 @@ class ProtocolTest {
         assertFalse(s.signedIn)
         assertNull(s.sound)
         assertNull(s.media)
+        assertNull(s.display)
     }
 
     @Test fun errorsReadTheAgentsWords() {
@@ -64,6 +66,8 @@ class ProtocolTest {
         }
         same("timer-request.json", Json.obj("action" to TimerAction.SLEEP.wire, "dueUnix" to 1766180400L))
         same("media-request.json", Json.obj("action" to MediaAction.PLAY_PAUSE.wire, "session" to "Spotify.exe"))
+        same("refresh-request.json", Json.obj("hz" to 120))
+        same("switch-request.json", Json.obj("on" to false))
     }
 
     @Test fun pairingAnswer() {

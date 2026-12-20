@@ -18,5 +18,9 @@
       { "id": "chrome", "app": "Google Chrome", "title": "A video", "artist": "", "playing": false, "canPlayPause": true, "canNext": false, "canPrevious": false, "art": null }
     ],
     "current": "Spotify.exe"
+  },
+  "display": {
+    "monitor": "Odyssey G5", "screenOn": true, "hdr": false, "width": 2560, "height": 1440, "refresh": 165,
+    "rates": [59, 60, 75, 100, 120, 165], "nightLight": true
   }
 }

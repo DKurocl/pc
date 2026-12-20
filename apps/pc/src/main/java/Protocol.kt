@@ -16,6 +16,7 @@ data class PcState(
     val timer: Timer?,
     val sound: Sound?,
     val media: Media?,
+    val display: Display? = null,
 )
 
 data class Wake(val ready: Boolean, val missing: List<String>, val mac: String, val broadcast: String?)
@@ -27,6 +28,12 @@ data class Session(
     val canPlayPause: Boolean, val canNext: Boolean, val canPrevious: Boolean, val art: String?,
 )
 data class Media(val sessions: List<Session>, val current: String?)
+
+/** The monitor (SPEC.md 1.5). [hdr] is null without HDR; [nightLight] is null when the agent does not know Windows' format. */
+data class Display(
+    val monitor: String, val screenOn: Boolean, val hdr: Boolean?, val width: Int, val height: Int, val refresh: Int,
+    val rates: List<Int>, val nightLight: Boolean?,
+)
 
 enum class TimerAction(val wire: String, val label: String, val doing: String) {
     SLEEP("sleep", "Sleep", "Sleeps"), SHUTDOWN("shutdown", "Shut down", "Shuts down"), RESTART("restart", "Restart", "Restarts");
@@ -49,6 +56,7 @@ object Json {
         var timer: Timer? = null
         var sound: Sound? = null
         var media: Media? = null
+        var display: Display? = null
         r.obj { key ->
             when (key) {
                 "pc" -> {
@@ -91,12 +99,24 @@ object Json {
                         "current" -> current = r.stringOrNull(); else -> r.skipValue() } }
                     Media(sessions, current)
                 }
+                "display" -> display = r.orNull { display(r) }
                 else -> r.skipValue()
             }
         }
         val (name, version, signedIn) = pc ?: error("no pc")
         PcState(name, version, signedIn, wake ?: Wake(false, emptyList(), "", null), addresses ?: Addresses(null, null, PORT),
-            timer, sound, media)
+            timer, sound, media, display)
+    }
+
+    private fun display(r: JsonReader): Display {
+        var monitor = ""; var screenOn = true; var hdr: Boolean? = null; var width = 0; var height = 0; var refresh = 0
+        var rates = emptyList<Int>(); var night: Boolean? = null
+        r.obj { when (it) {
+            "monitor" -> monitor = r.nextString(); "screenOn" -> screenOn = r.nextBoolean(); "hdr" -> hdr = r.orNull { r.nextBoolean() }
+            "width" -> width = r.nextInt(); "height" -> height = r.nextInt(); "refresh" -> refresh = r.nextInt()
+            "rates" -> rates = r.list { r.nextInt() }; "nightLight" -> night = r.orNull { r.nextBoolean() }
+            else -> r.skipValue() } }
+        return Display(monitor, screenOn, hdr, width, height, refresh, rates, night)
     }
 
     private fun session(r: JsonReader): Session {

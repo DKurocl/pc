@@ -11,7 +11,9 @@ use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, W
 use windows::Win32::Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Power::{POWERBROADCAST_SETTING, RegisterPowerSettingNotification};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
     GetSystemMetricsForDpi, SetProcessDpiAwarenessContext,
@@ -37,6 +39,8 @@ pub enum Post {
     TimerWarn(Timer),
     TimerClear,
     PairDone(String),
+    /// Put the monitor in standby (SPEC.md 1.5).
+    ScreenOff,
     Quit,
 }
 
@@ -958,13 +962,32 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         }
                     }
                 }
+                Post::ScreenOff => unsafe {
+                    DefWindowProcW(
+                        hwnd,
+                        WM_SYSCOMMAND,
+                        WPARAM(SC_MONITORPOWER as usize),
+                        LPARAM(2),
+                    );
+                },
                 Post::Quit => unsafe { PostQuitMessage(0) },
             }
             LRESULT(0)
         }
         WM_SETTINGCHANGE | WM_DPICHANGED | WM_DISPLAYCHANGE => {
             with_ui(add_tray);
+            if msg != WM_DPICHANGED {
+                super::display::changed();
+            }
             unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+        }
+        WM_POWERBROADCAST if wp.0 == PBT_POWERSETTINGCHANGE as usize && lp.0 != 0 => {
+            let s = unsafe { &*(lp.0 as *const POWERBROADCAST_SETTING) };
+            if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE && s.DataLength >= 1 {
+                // 0 off, 1 on, 2 dimmed (still showing).
+                super::display::screen_state(s.Data[0] != 0);
+            }
+            LRESULT(1)
         }
         WM_DESTROY => {
             with_ui(|u| unsafe {
@@ -1114,6 +1137,14 @@ pub fn create(link: Arc<Link>) -> Result<Poster, String> {
     }
     .map_err(|e| e.to_string())?;
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+    // The monitor going to standby and back arrives as WM_POWERBROADCAST, the current state at once.
+    unsafe {
+        let _ = RegisterPowerSettingNotification(
+            windows::Win32::Foundation::HANDLE(main.0),
+            &GUID_CONSOLE_DISPLAY_STATE,
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        );
+    }
     UI.with(|u| {
         *u.borrow_mut() = Some(Ui {
             main,

@@ -1,6 +1,7 @@
 //! Everything that touches Windows.
 
 pub mod audio;
+pub mod display;
 pub mod dnssd;
 pub mod dpapi;
 pub mod helper;

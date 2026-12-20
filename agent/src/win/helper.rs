@@ -61,6 +61,7 @@ impl Handler for HelperHandler {
                 return Ok(json!({"mime": mime, "data": base64(&data)}));
             }
             "lock" => super::power::lock(),
+            op if op.starts_with("display.") => super::display::request(op, &args),
             _ => Err(format!("unknown request {op}")),
         }
         .map(|_| json!({}))
@@ -97,6 +98,9 @@ pub fn run() -> Result<(), String> {
     let media = media::start(move |m| l.notify("media", json!(m)))
         .map_err(|e| crate::log(&format!("media: {e}")))
         .ok();
+
+    let l = link.clone();
+    super::display::start(ui, move |d| l.notify("display", json!(d)));
 
     let handler = Arc::new(HelperHandler { audio, media, ui });
     let l = link.clone();

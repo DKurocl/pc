@@ -34,3 +34,15 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - It holds a partial wake lock and a Wi-Fi lock for as long as it runs: it lives on a charger, and a relay that
   sleeps through a request is no relay. Lint's BatteryLife and WakelockTimeout are off for that reason only.
 - Released as `relay-v<n>` next to `pc-v<n>` (not `--latest`), so each Obtainium entry sees one APK.
+
+## Display (M5, 2026-12-20)
+
+- Display lives in the tray helper (the user's session). The monitor is the one the desktop starts on (the owner has
+  one). HDR uses Windows 11 24H2's DisplayConfig HDR calls (types 15 and 16, declared in `win/display.rs`), with no
+  older path. The refresh rates are the monitor's own modes at the current resolution and depth.
+- Screen off is SC_MONITORPOWER through the helper's own window; Screen on is a one-pixel pointer move there and
+  back, since any input wakes a monitor in standby. The console display state notification keeps the switch true.
+- Night light: the agent reads and writes only the CloudStore record shape recorded on the owner's PC
+  (`protocol/fixtures/nightlight-off.hex`, decoded in `agent/src/nightlight.rs`). Any other shape hides the switch.
+- The Refresh rate row uses the kit's SPEED symbol: the kit's symbol font has no monitor glyph, and a font change
+  belongs upstream.

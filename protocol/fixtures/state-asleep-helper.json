@@ -4,5 +4,6 @@
   "addresses": { "home": "192.168.31.166", "tailscale": "100.101.102.103", "port": 47600 },
   "timer": null,
   "sound": null,
-  "media": null
+  "media": null,
+  "display": null
 }

@@ -43,6 +43,7 @@ struct Inner {
     timers: Timers,
     sound: Option<Sound>,
     media: Option<Media>,
+    display: Option<Display>,
     stopping: bool,
 }
 
@@ -90,6 +91,7 @@ impl Agent {
                 timers: Timers::restore(timer),
                 sound: None,
                 media: None,
+                display: None,
                 stopping: false,
             }),
             changed: Condvar::new(),
@@ -145,6 +147,7 @@ impl Agent {
         if !connected {
             g.sound = None;
             g.media = None;
+            g.display = None;
         }
         let warn = g
             .timers
@@ -166,7 +169,12 @@ impl Agent {
 
     pub fn state(&self) -> State {
         let g = self.lock();
-        let (timer, sound, media) = (g.timers.current.clone(), g.sound.clone(), g.media.clone());
+        let (timer, sound, media, display) = (
+            g.timers.current.clone(),
+            g.sound.clone(),
+            g.media.clone(),
+            g.display.clone(),
+        );
         drop(g);
         State {
             pc: PcInfo {
@@ -179,6 +187,7 @@ impl Agent {
             timer,
             sound,
             media,
+            display,
         }
     }
 
@@ -268,6 +277,28 @@ impl Agent {
                 parse::<MediaRequest>(req).and_then(|r| self.call("media.command", json!(r)))
             }
             ("GET", "/v1/media/art") => self.art(req),
+            ("PUT", "/v1/display/screen") => parse::<SwitchRequest>(req)
+                .and_then(|r| self.call("display.screen", json!({"on": r.on}))),
+            ("PUT", "/v1/display/hdr") => parse::<SwitchRequest>(req).and_then(|r| {
+                self.display_has(|d| d.hdr.is_some(), "no_hdr", "This monitor has no HDR")?;
+                self.call("display.hdr", json!({"on": r.on}))
+            }),
+            ("PUT", "/v1/display/refresh") => parse::<RefreshRequest>(req).and_then(|r| {
+                self.display_has(
+                    |d| d.rates.contains(&r.hz),
+                    "bad_rate",
+                    "The monitor does not offer this rate",
+                )?;
+                self.call("display.refresh", json!({"hz": r.hz}))
+            }),
+            ("PUT", "/v1/display/nightlight") => parse::<SwitchRequest>(req).and_then(|r| {
+                self.display_has(
+                    |d| d.night_light.is_some(),
+                    "night_light_unknown",
+                    "Windows keeps night light in a new format; PC Agent leaves it alone",
+                )?;
+                self.call("display.nightlight", json!({"on": r.on}))
+            }),
             (_, p) if KNOWN.contains(&p) => {
                 Err(Response::error(405, "method", "Method not allowed"))
             }
@@ -341,6 +372,24 @@ impl Agent {
         h.call(op, args)
             .map_err(|m| Response::error(500, "helper_failed", &m))?;
         Ok(Response::empty(204))
+    }
+
+    /// Refuses a display control the monitor as last reported cannot do.
+    fn display_has(
+        &self,
+        ok: impl Fn(&Display) -> bool,
+        code: &str,
+        message: &str,
+    ) -> Result<(), Response> {
+        match &self.lock().display {
+            None => Err(Response::error(
+                503,
+                "no_display",
+                "The PC reports no monitor",
+            )),
+            Some(d) if !ok(d) => Err(Response::error(409, code, message)),
+            Some(_) => Ok(()),
+        }
     }
 
     fn power(&self, action: PowerAction) -> Result<Response, Response> {
@@ -443,6 +492,7 @@ impl Agent {
         match op {
             "sound" => g.sound = serde_json::from_value(args).ok(),
             "media" => g.media = serde_json::from_value(args).ok(),
+            "display" => g.display = serde_json::from_value(args).ok(),
             _ => return,
         }
         self.bump(&mut g);
@@ -571,6 +621,10 @@ const KNOWN: &[&str] = &[
     "/v1/sound/mute",
     "/v1/media",
     "/v1/media/art",
+    "/v1/display/screen",
+    "/v1/display/hdr",
+    "/v1/display/refresh",
+    "/v1/display/nightlight",
 ];
 
 #[cfg(test)]
@@ -765,14 +819,19 @@ pub mod tests {
         let v0 = r.agent.version();
         r.agent.on_helper_event("sound", json!(fixture.sound));
         r.agent.on_helper_event("media", json!(fixture.media));
-        assert_eq!(r.agent.wait_change(v0, Duration::ZERO), Some(v0 + 2));
+        r.agent.on_helper_event("display", json!(fixture.display));
+        assert_eq!(r.agent.wait_change(v0, Duration::ZERO), Some(v0 + 3));
         let s = r.agent.state();
         assert!(s.pc.signed_in);
         assert_eq!(s.sound, fixture.sound);
         assert_eq!(s.media, fixture.media);
+        assert_eq!(s.display, fixture.display);
         r.agent.set_helper(None);
         let s = r.agent.state();
-        assert_eq!((s.pc.signed_in, s.sound, s.media), (false, None, None));
+        assert_eq!(
+            (s.pc.signed_in, s.sound, s.media, s.display),
+            (false, None, None, None)
+        );
     }
 
     #[test]
@@ -845,6 +904,60 @@ pub mod tests {
             json!({"action": "playpause", "session": "Spotify.exe"})
         );
         assert_eq!(calls[5].1, json!({"action": "next", "session": null}));
+    }
+
+    #[test]
+    fn display_controls() {
+        let r = rig();
+        let switch_off = include_str!("../../protocol/fixtures/switch-request.json");
+        let refresh = include_str!("../../protocol/fixtures/refresh-request.json");
+        assert_eq!(r.ok("PUT", "/v1/display/screen", switch_off).status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        // The helper has not reported a monitor yet.
+        assert_eq!(r.ok("PUT", "/v1/display/refresh", refresh).status, 503);
+        let fixture: State =
+            serde_json::from_str(include_str!("../../protocol/fixtures/state.json")).unwrap();
+        let mut d = fixture.display.unwrap();
+        r.agent.on_helper_event("display", json!(d));
+        assert_eq!(r.ok("PUT", "/v1/display/screen", switch_off).status, 204);
+        assert_eq!(r.ok("PUT", "/v1/display/hdr", r#"{"on":true}"#).status, 204);
+        assert_eq!(r.ok("PUT", "/v1/display/refresh", refresh).status, 204);
+        assert_eq!(
+            r.ok("PUT", "/v1/display/refresh", r#"{"hz":144}"#).status,
+            409
+        );
+        assert_eq!(
+            r.ok("PUT", "/v1/display/refresh", r#"{"hz":-1}"#).status,
+            400
+        );
+        assert_eq!(
+            r.ok("PUT", "/v1/display/nightlight", r#"{"on":false}"#)
+                .status,
+            204
+        );
+        assert_eq!(r.ok("GET", "/v1/display/hdr", "").status, 405);
+        // No HDR on the monitor, night light in an unknown format: refused, not passed on.
+        d.hdr = None;
+        d.night_light = None;
+        r.agent.on_helper_event("display", json!(d));
+        let resp = r.ok("PUT", "/v1/display/nightlight", r#"{"on":true}"#);
+        assert_eq!(resp.status, 409);
+        assert!(String::from_utf8_lossy(&resp.body).contains("night_light_unknown"));
+        assert_eq!(r.ok("PUT", "/v1/display/hdr", r#"{"on":true}"#).status, 409);
+        let calls = h.calls.lock().unwrap();
+        assert_eq!(
+            calls
+                .iter()
+                .map(|(o, a)| (o.as_str(), a.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("display.screen", json!({"on": false})),
+                ("display.hdr", json!({"on": true})),
+                ("display.refresh", json!({"hz": 120})),
+                ("display.nightlight", json!({"on": false})),
+            ]
+        );
     }
 
     #[test]
