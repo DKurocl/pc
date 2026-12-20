@@ -93,9 +93,11 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 
 ### 1.9 Wake away from home (owner's pick)
 
-- A spare Android phone stays at home on charge and on Tailscale: **PC Relay**, a small app of this repository for
-  that phone (the owner's Xiaomi Mi A3, Android 11). Away from home, Wake asks the relay through Tailscale and the
-  relay sends the magic packet on the home network.
+- A spare Android phone stays at home on charge: **PC Relay**, a small app of this repository for that phone (the
+  owner's Xiaomi Mi A3, Android 11). Away from home, Wake asks the relay through the home router's public address and
+  a port the owner forwards to the relay (Tailscale, when the relay has it, is tried after), and the relay sends the
+  magic packet on the home network. The relay requires the paired phone's client certificate in the TLS handshake,
+  pairs only from the home network, answers only Wake from outside, and drops an outside address that keeps failing.
 - The relay is paired by its own QR code (shown on the relay's screen), pinned like the agent, and does nothing but
   send magic packets to the paired PC's MAC on the paired phone's request. It starts at boot, keeps a foreground
   service, and is exempt from battery optimisation.

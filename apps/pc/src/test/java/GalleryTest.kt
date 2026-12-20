@@ -45,7 +45,7 @@ class GalleryTest {
     private val due = 1766180400L
     private val now = due - 25 * 60
 
-    private val relay = RelayPaired("Xiaomi Mi A3", "100.90.1.2", 47601, "5c".repeat(32))
+    private val relay = RelayPaired("Xiaomi Mi A3", "192.168.31.69", 47601, "203.0.113.7:51234", null, "5c".repeat(32))
     private val paired = Paired("DESKTOP 7800X3D", "192.168.31.166", "100.101.102.103", PORT, "60cf8476588f", "192.168.31.255",
         "ab".repeat(32), "192.168.31.166", "1.0.0")
     private val code = PairCode.parse(File("../../protocol/fixtures/qr.txt").readText())!!
@@ -191,6 +191,9 @@ class GalleryTest {
         ui = ui.copy(relay = relay)
         compose.onNodeWithText("Forget the relay").scrolled()
         capture("settings-relay", variant)
+        compose.onNodeWithText("Address from outside").scrolled().performClick()
+        capture("settings-relay-address", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
         ui = ui.copy(relay = null)
         compose.onNodeWithText("Licences").scrolled().performClick()
         compose.onNodeWithText("Google Sans Flex").performClick()

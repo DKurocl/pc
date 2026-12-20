@@ -112,6 +112,7 @@ interface Actions {
     fun runLaunch(item: LaunchItem)
     fun unpair()
     fun forgetRelay()
+    fun relayPublic(endpoint: String?)
     fun openInput()
     fun closeInput()
     fun input(input: Input)
@@ -124,6 +125,7 @@ interface Actions {
         override fun cancelPair() {}
         override fun wake() {}
         override fun forgetRelay() {}
+        override fun relayPublic(endpoint: String?) {}
         override fun power(action: PowerAction) {}
         override fun setTimer(action: TimerAction, dueUnix: Long) {}
         override fun cancelTimer() {}
@@ -307,6 +309,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
 
     override fun scanned(text: String) {
         RelayCode.parse(text)?.let { pairRelay(it); return }
+        if (RelayCode.isOld(text)) { messages.show("Update PC Relay on the relay phone, then scan its new code"); return }
         val code = PairCode.parse(text)
         if (code == null) { messages.show("This is not a PC Agent or PC Relay code"); return }
         update { it.copy(pending = code, pairError = null, pairing = false) }
@@ -344,7 +347,8 @@ class Remote(private val context: Context, val messages: Messages, private val o
         work.execute {
             val name = Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
             try {
-                val token = Agent(code.tailscale, code.port, code.fingerprint, null).call("POST", "/v1/pair",
+                // At home only: the relay pairs on its home address, and pins this phone's client certificate.
+                val token = Agent(code.lan, code.port, code.fingerprint, null, ClientKey.keystore()).call("POST", "/v1/pair",
                     Json.obj("secret" to code.secret, "name" to name), connectMs = 8000).let { Json.pairToken(String(it)) }
                 store.saveRelay(code, token)
                 store.relaySeen(System.currentTimeMillis() / 1000)
@@ -356,9 +360,14 @@ class Remote(private val context: Context, val messages: Messages, private val o
             } catch (_: javax.net.ssl.SSLException) {
                 messages.show("This is not the relay that showed the code")
             } catch (_: Exception) {
-                messages.show("The relay is not answering. Is Tailscale on, on both phones?")
+                messages.show("The relay is not answering. Pair at home, on the same Wi-Fi as the relay.")
             }
         }
+    }
+
+    override fun relayPublic(endpoint: String?) {
+        store.relayPublic(endpoint?.let(Endpoint::format))
+        update { it.copy(relay = store.relay()) }
     }
 
     override fun forgetRelay() {
@@ -386,14 +395,11 @@ class Remote(private val context: Context, val messages: Messages, private val o
             if (home) {
                 runCatching { WakeOnLan.send(p.mac, listOfNotNull(p.broadcast, p.home, p.last).filter(PairCode::ipv4)) }
             } else if (relay != null) {
-                val failed = runCatching {
-                    Agent(relay.host, relay.port, relay.fingerprint, store.relayToken())
-                        .call("POST", "/v1/wake", Json.obj("mac" to p.mac, "broadcast" to p.broadcast), connectMs = 8000)
-                }.exceptionOrNull()
+                val failed = wakeAway(relay, p)
                 if (failed == null) store.relaySeen(System.currentTimeMillis() / 1000)
                 if (failed != null) {
                     update { it.copy(waking = null) }
-                    messages.show((failed as? AgentError)?.message ?: "${relay.name} is not answering. Is it on Tailscale?")
+                    messages.show(failed)
                     return@execute
                 }
             }
@@ -448,6 +454,27 @@ class Remote(private val context: Context, val messages: Messages, private val o
             }
             update { set(it, f) }
         }
+    }
+
+    /**
+     * Asks the relay to wake the PC from away: through the router's public endpoint, then Tailscale. Returns null when
+     * one took it, or what to tell the owner.
+     */
+    private fun wakeAway(relay: RelayPaired, p: Paired): String? {
+        val ways = relay.away()
+        if (ways.isEmpty()) return "Set the relay's address from outside in Settings"
+        val key = runCatching { ClientKey.keystore() }.getOrElse { return "This phone's relay key is missing. Pair the relay again." }
+        for ((host, port) in ways) {
+            try {
+                Agent(host, port, relay.fingerprint, store.relayToken(), key)
+                    .call("POST", "/v1/wake", Json.obj("mac" to p.mac, "broadcast" to p.broadcast), connectMs = 8000)
+                return null
+            } catch (e: AgentError) {
+                return e.message
+            } catch (_: Exception) {
+            }
+        }
+        return "${relay.name} is not answering from outside. Check the router's port forward."
     }
 
     /** Tells the PC's tray when the relay last answered, or that it is gone, once per change. */

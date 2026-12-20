@@ -11,8 +11,17 @@ import java.net.URL
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.net.Socket
+import java.math.BigInteger
+import java.security.Principal
+import java.security.spec.ECGenParameterSpec
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
+import javax.net.ssl.X509KeyManager
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 
@@ -32,8 +41,49 @@ class PinnedTrust(private val fingerprint: String) : X509TrustManager {
 
     companion object {
         fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-        fun factory(fingerprint: String): SSLSocketFactory =
-            SSLContext.getInstance("TLSv1.3").apply { init(null, arrayOf(PinnedTrust(fingerprint)), null) }.socketFactory
+        fun factory(fingerprint: String, client: ClientKey? = null): SSLSocketFactory =
+            SSLContext.getInstance("TLSv1.3").apply {
+                init(client?.let { arrayOf<KeyManager>(it.manager()) }, arrayOf(PinnedTrust(fingerprint)), null)
+            }.socketFactory
+    }
+}
+
+/**
+ * This phone's client certificate for the relay's mutual TLS: the relay pins its SHA-256 at pairing and refuses any
+ * other in the handshake, so a stolen token alone wakes nothing.
+ */
+class ClientKey(private val key: PrivateKey, val certificate: X509Certificate) {
+    val fingerprint: String get() = PinnedTrust.sha256(certificate.encoded)
+
+    fun manager(): X509KeyManager = object : X509KeyManager {
+        override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?) = ALIAS
+        override fun getCertificateChain(alias: String?) = arrayOf(certificate)
+        override fun getPrivateKey(alias: String?) = key
+        override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?) = arrayOf(ALIAS)
+        override fun getServerAliases(keyType: String?, issuers: Array<out Principal>?) = null
+        override fun chooseServerAlias(keyType: String?, issuers: Array<out Principal>?, socket: Socket?) = null
+    }
+
+    companion object {
+        private const val ALIAS = "relay-client"
+
+        /** The key, made once in the Android Keystore (EC P-256, never leaves the phone's secure hardware). */
+        fun keystore(): ClientKey {
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            if (!ks.containsAlias(ALIAS)) {
+                KeyPairGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
+                    initialize(android.security.keystore.KeyGenParameterSpec.Builder(ALIAS, android.security.keystore.KeyProperties.PURPOSE_SIGN)
+                        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                        .setDigests(android.security.keystore.KeyProperties.DIGEST_NONE, android.security.keystore.KeyProperties.DIGEST_SHA256)
+                        .setCertificateSubject(javax.security.auth.x500.X500Principal("CN=PC"))
+                        .setCertificateSerialNumber(BigInteger.ONE)
+                        .setCertificateNotBefore(java.util.Date(1_700_000_000_000))
+                        .setCertificateNotAfter(java.util.Date(4_102_444_800_000))
+                        .build())
+                }.generateKeyPair()
+            }
+            return ClientKey(ks.getKey(ALIAS, null) as PrivateKey, ks.getCertificate(ALIAS) as X509Certificate)
+        }
     }
 }
 
@@ -41,8 +91,8 @@ class PinnedTrust(private val fingerprint: String) : X509TrustManager {
  * One PC Agent at one address. Every call blocks: run it off the main thread. The certificate is pinned, so the
  * host name does not matter (the agent is reached by address and its certificate names none).
  */
-class Agent(val host: String, val port: Int, private val fingerprint: String, private val token: String?) {
-    private val sockets = PinnedTrust.factory(fingerprint)
+class Agent(val host: String, val port: Int, private val fingerprint: String, private val token: String?, client: ClientKey? = null) {
+    private val sockets = PinnedTrust.factory(fingerprint, client)
     // The pin is the check: the session's certificate must be the paired one, whatever name the address has.
     private val names = javax.net.ssl.HostnameVerifier { _, session ->
         runCatching { PinnedTrust.sha256(session.peerCertificates[0].encoded) == fingerprint }.getOrDefault(false)

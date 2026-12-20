@@ -17,8 +17,14 @@ data class Paired(
     val fingerprint: String, val last: String?, val version: String?,
 )
 
-/** The paired PC Relay, reached through Tailscale. */
-data class RelayPaired(val name: String, val host: String, val port: Int, val fingerprint: String)
+/**
+ * The paired PC Relay: paired at home on [lan], reached from away through the router's [public] endpoint
+ * (`host:port`, set in Settings) or, when it has one, its [tailscale] address.
+ */
+data class RelayPaired(val name: String, val lan: String, val port: Int, val public: String?, val tailscale: String?, val fingerprint: String) {
+    /** Where to send Wake from away, in order: the public endpoint, then Tailscale. */
+    fun away(): List<Pair<String, Int>> = listOfNotNull(public?.let(Endpoint::parse), tailscale?.let { it to port })
+}
 
 /** Keeps the pairing in private preferences (excluded from backup and transfer) and the token sealed by a Keystore key. */
 class Store(context: Context) {
@@ -60,24 +66,32 @@ class Store(context: Context) {
     fun speed(): Float = prefs.getFloat("speed", 1.5f)
     fun speed(v: Float) { prefs.edit { putFloat("speed", v) } }
 
+    /** A relay paired before mutual TLS (it has no home address here) no longer counts: it must be paired again. */
     fun relay(): RelayPaired? {
         val fp = prefs.getString("relay_fp", null) ?: return null
-        val host = prefs.getString("relay_host", null) ?: return null
-        return RelayPaired(prefs.getString("relay_name", "Relay")!!, host, prefs.getInt("relay_port", 47601), fp)
+        val lan = prefs.getString("relay_lan", null) ?: return null
+        return RelayPaired(prefs.getString("relay_name", "Relay")!!, lan, prefs.getInt("relay_port", 47601),
+            prefs.getString("relay_public", null), prefs.getString("relay_tailscale", null), fp)
     }
 
     fun relayToken(): String? = prefs.getString("relay_token", null)?.let { runCatching { open(it) }.getOrNull() }
 
     fun saveRelay(code: RelayCode, token: String) {
         prefs.edit {
-            putString("relay_name", code.name).putString("relay_host", code.tailscale).putInt("relay_port", code.port)
+            remove("relay_host")
+            putString("relay_name", code.name).putString("relay_lan", code.lan).putInt("relay_port", code.port)
+            .putString("relay_public", code.public).putString("relay_tailscale", code.tailscale)
             .putString("relay_fp", code.fingerprint).putString("relay_token", seal(token))
         }
     }
 
+    /** The router's address and forwarded port the owner typed in Settings, or null to clear it. */
+    fun relayPublic(endpoint: String?) { prefs.edit { putString("relay_public", endpoint) } }
+
     fun forgetRelay() {
         prefs.edit {
-            remove("relay_name"); remove("relay_host"); remove("relay_port"); remove("relay_fp"); remove("relay_token")
+            remove("relay_name"); remove("relay_host"); remove("relay_lan"); remove("relay_public"); remove("relay_tailscale")
+            remove("relay_port"); remove("relay_fp"); remove("relay_token")
             remove("relay_seen"); remove("relay_reported"); putBoolean("relay_drop", true)
         }
     }

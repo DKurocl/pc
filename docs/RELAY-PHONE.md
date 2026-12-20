@@ -50,3 +50,14 @@ History: an old Redmi 10C was tried first and died (worn battery and charging po
 - Left for the owner: install Tailscale from the Play Store and sign in, then pair the relay from PC (Settings ->
   Wake away from home) and try Wake on mobile data.
 
+## Through the router, no Tailscale (from relay-v of 2026-12-20 on)
+
+- The relay needs a fixed home address: a DHCP reservation for the Mi A3 on the Mi Router 4A (192.168.31.1). It moved
+  from .69 to .38 once already.
+- A port forward on the router from a random high external TCP port to the relay's home address, port 47601. Type the
+  router's public address and that port on the relay's screen (Save the address from outside) before pairing, so
+  the QR carries it; PC can change it later in Settings, Address from outside.
+- Pair at home: PC must reach the relay's home address, and pairing pins PC's client certificate.
+- Prove mutual TLS: `adb forward tcp:47601 tcp:47601`, then `curl -k https://127.0.0.1:47601/v1/relay` must fail in
+  the handshake (no client certificate). Loopback counts as home, so while the relay's screen shows the code a curl
+  with any client certificate reaches HTTP and gets 401; with the screen closed it fails too.

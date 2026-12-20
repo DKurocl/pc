@@ -248,11 +248,21 @@ object Json {
     }.toString()
 }
 
-/** A PC Relay's QR code (SPEC.md 1.9, protocol/fixtures/relay-code.txt): the spare phone that wakes the PC. */
-data class RelayCode(val name: String, val tailscale: String, val port: Int, val fingerprint: String, val secret: String) {
+/**
+ * A PC Relay's QR code (SPEC.md 1.9, protocol/fixtures/relay-code.txt): the spare phone that wakes the PC. Version 2
+ * carries its home address [lan] (pairing happens there), the [public] endpoint the owner forwarded on the router and
+ * its [tailscale] address, each of the last two only when there is one.
+ */
+data class RelayCode(
+    val name: String, val lan: String, val port: Int, val public: String?, val tailscale: String?,
+    val fingerprint: String, val secret: String,
+) {
     companion object {
+        /** A code from a relay older than mutual TLS, which this PC no longer pairs with. */
+        fun isOld(text: String) = text.trim().startsWith("pcrelay:1?")
+
         fun parse(text: String): RelayCode? {
-            val rest = text.trim().removePrefix("pcrelay:1?").takeIf { it != text.trim() } ?: return null
+            val rest = text.trim().removePrefix("pcrelay:2?").takeIf { it != text.trim() } ?: return null
             val q = HashMap<String, String>()
             for (part in rest.split('&')) {
                 val eq = part.indexOf('=')
@@ -260,13 +270,32 @@ data class RelayCode(val name: String, val tailscale: String, val port: Int, val
                 q[part.substring(0, eq)] = PairCode.unpct(part.substring(eq + 1)) ?: return null
             }
             val name = q["n"]?.takeIf { it.isNotBlank() && it.length <= 64 } ?: return null
-            val tail = q["t"]?.takeIf(PairCode::ipv4) ?: return null
+            val lan = q["l"]?.takeIf(PairCode::ipv4) ?: return null
             val port = q["p"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+            val public = q["e"]?.let { Endpoint.format(it) ?: return null }
+            val tail = q["t"]?.let { it.takeIf(PairCode::ipv4) ?: return null }
             val fp = q["f"]?.takeIf { it.length == 64 && it.all(Char::isHexDigitLower) } ?: return null
             val secret = q["s"]?.takeIf { it.length == 32 && it.all(Char::isHexDigitLower) } ?: return null
-            return RelayCode(name, tail, port, fp, secret)
+            return RelayCode(name, lan, port, public, tail, fp, secret)
         }
     }
+}
+
+/** A public endpoint, `host:port`: the router's address (IPv4 or a name) and the port it forwards to the relay. */
+object Endpoint {
+    fun parse(s: String): Pair<String, Int>? {
+        val t = s.trim()
+        val c = t.lastIndexOf(':')
+        if (c <= 0) return null
+        val host = t.substring(0, c).lowercase()
+        val port = t.substring(c + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        val name = host.length <= 253 && host.split('.').all { l ->
+            l.isNotEmpty() && l.length <= 63 && l.all { it in 'a'..'z' || it in '0'..'9' || it == '-' } && !l.startsWith('-') && !l.endsWith('-')
+        }
+        return if (PairCode.ipv4(host) || name && host.any { it in 'a'..'z' }) host to port else null
+    }
+
+    fun format(s: String): String? = parse(s)?.let { "${it.first}:${it.second}" }
 }
 
 private fun Char.isHexDigitLower() = this in '0'..'9' || this in 'a'..'f'

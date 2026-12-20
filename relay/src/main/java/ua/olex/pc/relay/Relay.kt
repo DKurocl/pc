@@ -14,10 +14,15 @@ import java.security.SecureRandom
 
 const val PORT = 47601
 
-/** The QR code the relay shows and PC scans (protocol/fixtures/relay-code.txt). */
+/**
+ * The QR code the relay shows and PC scans (protocol/fixtures/relay-code.txt): its name, its home address (pairing
+ * happens there), the port, the public endpoint the owner forwarded on the router and the Tailscale address (each
+ * only when there is one), the certificate's SHA-256 and the pairing secret.
+ */
 object RelayCode {
-    fun format(name: String, tailscale: String, port: Int, fingerprint: String, secret: String): String =
-        "pcrelay:1?n=${pct(name)}&t=$tailscale&p=$port&f=$fingerprint&s=$secret"
+    fun format(name: String, lan: String, port: Int, public: String?, tailscale: String?, fingerprint: String, secret: String): String =
+        "pcrelay:2?n=${pct(name)}&l=$lan&p=$port" + (public?.let { "&e=${pct(it)}" } ?: "") +
+            (tailscale?.let { "&t=$it" } ?: "") + "&f=$fingerprint&s=$secret"
 
     /** Percent-encodes everything but the unreserved characters, with upper-case hex, as the agent's QR does. */
     fun pct(s: String): String = buildString {
@@ -27,6 +32,22 @@ object RelayCode {
             else append('%').append("%02X".format(c))
         }
     }
+}
+
+/** A public endpoint, `host:port`: the router's address (IPv4 or a name) and the port it forwards to the relay. */
+object Endpoint {
+    fun parse(s: String): Pair<String, Int>? {
+        val c = s.trim().lastIndexOf(':')
+        if (c <= 0) return null
+        val host = s.trim().substring(0, c).lowercase()
+        val port = s.trim().substring(c + 1).toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        val name = host.length <= 253 && host.split('.').all { l ->
+            l.isNotEmpty() && l.length <= 63 && l.all { it in 'a'..'z' || it in '0'..'9' || it == '-' } && !l.startsWith('-') && !l.endsWith('-')
+        }
+        return if (Api.isIpv4(host) || name && host.any { it in 'a'..'z' }) host to port else null
+    }
+
+    fun format(s: String): String? = parse(s)?.let { "${it.first}:${it.second}" }
 }
 
 /** Wake-on-LAN: 6 x 0xFF, then the MAC 16 times, over UDP port 9. */
@@ -57,6 +78,9 @@ object Networks {
     /** The relay's Tailscale address (100.64.0.0/10), or null when Tailscale is off. */
     fun tailscale(): String? = ipv4s().firstOrNull { isTailscale(it.first) }?.first
 
+    /** The relay's address on the home network, where PC pairs with it. */
+    fun lan(): String? = ipv4s().firstOrNull { isPrivate(it.first) }?.first
+
     /** Broadcast addresses of the home networks (not Tailscale), plus the limited broadcast. */
     fun broadcasts(): List<String> =
         ipv4s().filter { !isTailscale(it.first) }.mapNotNull { it.second } + "255.255.255.255"
@@ -64,6 +88,22 @@ object Networks {
     fun isTailscale(a: String): Boolean {
         val p = a.split('.').mapNotNull { it.toIntOrNull() }
         return p.size == 4 && p[0] == 100 && p[1] in 64..127
+    }
+
+    /** A home network address (RFC 1918). */
+    fun isPrivate(a: String): Boolean {
+        val p = a.split('.').mapNotNull { it.toIntOrNull() }
+        return p.size == 4 && (p[0] == 10 || p[0] == 172 && p[1] in 16..31 || p[0] == 192 && p[1] == 168)
+    }
+
+    /**
+     * Whether a connection comes from the home network or this phone itself: RFC 1918, link-local and loopback, and
+     * their IPv6 kinds. A connection through the router's port forward keeps its public source, so it is not local.
+     */
+    fun isLocal(a: InetAddress): Boolean {
+        if (a.isLoopbackAddress || a.isLinkLocalAddress || a.isSiteLocalAddress) return true
+        val b = a.address
+        return b.size == 16 && (b[0].toInt() and 0xfe) == 0xfc
     }
 
     private fun ipv4s(): List<Pair<String, String?>> = runCatching {
@@ -82,7 +122,8 @@ interface Keep {
 
 /**
  * Pairing and tokens. The relay's screen opens pairing with a fresh secret in the QR code; the phone sends the
- * secret back once and gets a token, of which the relay keeps only the SHA-256. Five wrong secrets close pairing.
+ * secret back once, over a TLS session in which it showed its own client certificate, and gets a token. The relay
+ * keeps the SHA-256 of the token and pins the SHA-256 of that certificate. Five wrong secrets close pairing.
  */
 class Pairing(private val keep: Keep, private val random: SecureRandom = SecureRandom()) {
     private var secret: String? = null
@@ -92,8 +133,8 @@ class Pairing(private val keep: Keep, private val random: SecureRandom = SecureR
     @Synchronized fun close() { secret = null }
     @Synchronized fun isOpen() = secret != null
 
-    /** The token for a phone that sent the right secret, or null. */
-    @Synchronized fun pair(given: String, name: String): String? {
+    /** The token for a phone that sent the right secret, or null; [client] is its certificate's SHA-256. */
+    @Synchronized fun pair(given: String, name: String, client: String): String? {
         val s = secret ?: return null
         if (!MessageDigest.isEqual(s.toByteArray(), given.toByteArray())) {
             if (++misses >= 5) secret = null
@@ -103,8 +144,12 @@ class Pairing(private val keep: Keep, private val random: SecureRandom = SecureR
         val token = hex(ByteArray(32).also(random::nextBytes))
         keep.put("token", sha256(token))
         keep.put("phone", name.take(64))
+        keep.put("client", client)
         return token
     }
+
+    /** The paired phone's client certificate (SHA-256), the only one the relay's TLS accepts outside pairing. */
+    fun client(): String? = keep.get("client")
 
     fun allowed(token: String?): Boolean {
         val stored = keep.get("token") ?: return false
@@ -112,7 +157,7 @@ class Pairing(private val keep: Keep, private val random: SecureRandom = SecureR
     }
 
     fun phone(): String? = keep.get("phone")
-    fun forget() { keep.put("token", null); keep.put("phone", null) }
+    fun forget() { keep.put("token", null); keep.put("phone", null); keep.put("client", null) }
 
     companion object {
         fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
@@ -175,6 +220,8 @@ object Http {
 /**
  * The relay's API, in the agent's shape so PC's client serves both:
  * POST /v1/pair {secret, name} -> {token}; POST /v1/wake {mac, broadcast?} -> 204; GET /v1/relay -> {name, version}.
+ * Only /v1/wake answers a connection from outside the home network; [handle] is told where the connection came
+ * from and which client certificate it showed.
  */
 class Api(
     private val pairing: Pairing,
@@ -182,21 +229,24 @@ class Api(
     private val version: String,
     private val wake: (mac: String, broadcast: String?) -> Unit,
 ) {
-    fun handle(r: Http.Request): Pair<Int, String?> = runCatching { route(r) }
+    fun handle(r: Http.Request, local: Boolean, client: String?): Pair<Int, String?> = runCatching { route(r, local, client) }
         .getOrElse { error(400, "bad_request", "The relay could not read that request") }
 
-    private fun route(r: Http.Request): Pair<Int, String?> {
+    private fun route(r: Http.Request, local: Boolean, client: String?): Pair<Int, String?> {
         val token = r.headers["authorization"]?.removePrefix("Bearer ")
+        if (!local && (r.method to r.path) != ("POST" to "/v1/wake")) return error(403, "home_only", "Only Wake is reachable from outside")
+        val paired = pairing.allowed(token) && client != null && client == pairing.client()
         return when (r.method to r.path) {
             "POST" to "/v1/pair" -> {
                 if (!pairing.isOpen()) return error(403, "pairing_closed", "Open PC Relay on the relay phone to pair")
+                if (client == null) return error(403, "no_certificate", "Pair from PC, which shows its own certificate")
                 val j = JSONObject(r.body)
-                val t = pairing.pair(j.getString("secret"), j.optString("name", "Phone"))
+                val t = pairing.pair(j.getString("secret"), j.optString("name", "Phone"), client)
                     ?: return error(403, "bad_secret", "That code is old; scan the one on the relay now")
                 200 to JSONObject().put("token", t).put("phoneId", "relay").toString()
             }
             "POST" to "/v1/wake" -> {
-                if (!pairing.allowed(token)) return error(401, "not_paired", "This phone is not paired with the relay")
+                if (!paired) return error(401, "not_paired", "This phone is not paired with the relay")
                 val j = JSONObject(r.body)
                 val mac = j.getString("mac")
                 if (!Magic.isMac(mac)) return error(400, "bad_mac", "That is not a MAC address")
@@ -205,7 +255,7 @@ class Api(
                 204 to null
             }
             "GET" to "/v1/relay" -> {
-                if (!pairing.allowed(token)) return error(401, "not_paired", "This phone is not paired with the relay")
+                if (!paired) return error(401, "not_paired", "This phone is not paired with the relay")
                 200 to JSONObject().put("name", name()).put("version", version).toString()
             }
             else -> error(404, "not_found", "No such thing on the relay")
@@ -217,5 +267,119 @@ class Api(
 
     companion object {
         fun isIpv4(s: String) = s.split('.').let { p -> p.size == 4 && p.all { it.isNotEmpty() && it.length <= 3 && it.toIntOrNull() in 0..255 } }
+    }
+}
+
+/**
+ * Decides in the TLS handshake which client certificates get through: the paired phone's, and while the relay's
+ * screen shows the pairing code, any from the home network (pairing then pins it). Everything else fails the
+ * handshake, so nothing from outside without the paired phone's key ever reaches HTTP. A pin on a self-signed
+ * certificate is the whole check, as no CA could vouch for the phone's Keystore key.
+ */
+@android.annotation.SuppressLint("CustomX509TrustManager")
+class ClientTrust(private val pairing: Pairing) : javax.net.ssl.X509ExtendedTrustManager() {
+    fun allows(chain: Array<out java.security.cert.X509Certificate>?, from: InetAddress?): Boolean {
+        val leaf = chain?.firstOrNull() ?: return false
+        val sha = Pairing.hex(MessageDigest.getInstance("SHA-256").digest(leaf.encoded))
+        val pinned = pairing.client()
+        if (pinned != null && MessageDigest.isEqual(pinned.toByteArray(), sha.toByteArray())) return true
+        return pairing.isOpen() && from != null && Networks.isLocal(from)
+    }
+
+    private fun check(chain: Array<out java.security.cert.X509Certificate>?, from: InetAddress?) {
+        if (!allows(chain, from)) throw java.security.cert.CertificateException("Not the paired phone")
+    }
+
+    override fun checkClientTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?, socket: java.net.Socket?) =
+        check(chain, socket?.inetAddress)
+    override fun checkClientTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?, engine: javax.net.ssl.SSLEngine?) =
+        check(chain, null)
+    override fun checkClientTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) = check(chain, null)
+    override fun checkServerTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?, socket: java.net.Socket?) =
+        throw java.security.cert.CertificateException("The relay is a server")
+    override fun checkServerTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?, engine: javax.net.ssl.SSLEngine?) =
+        throw java.security.cert.CertificateException("The relay is a server")
+    override fun checkServerTrusted(chain: Array<out java.security.cert.X509Certificate>?, authType: String?) =
+        throw java.security.cert.CertificateException("The relay is a server")
+    override fun getAcceptedIssuers(): Array<java.security.cert.X509Certificate> = emptyArray()
+}
+
+/**
+ * Keeps scanners off: an address outside the home network that fails [LIMIT] handshakes or requests is dropped for
+ * an hour. Kept in memory only; home addresses are never dropped, so a mistyped pairing cannot lock the owner out.
+ */
+class Guard(private val clock: () -> Long = System::currentTimeMillis) {
+    private val misses = HashMap<String, Int>()
+    private val banned = HashMap<String, Long>()
+
+    @Synchronized fun allowed(a: InetAddress): Boolean {
+        val until = banned[a.hostAddress] ?: return true
+        if (clock() < until) return false
+        banned.remove(a.hostAddress)
+        return true
+    }
+
+    @Synchronized fun failed(a: InetAddress) {
+        if (Networks.isLocal(a)) return
+        val key = a.hostAddress ?: return
+        // Bounded: a flood of new addresses empties the counts rather than the phone's memory.
+        if (misses.size > MAX_TRACKED) misses.clear()
+        if (banned.size > MAX_TRACKED) banned.entries.removeIf { it.value <= clock() }
+        val n = (misses[key] ?: 0) + 1
+        if (n >= LIMIT) { misses.remove(key); banned[key] = clock() + BAN_MS } else misses[key] = n
+    }
+
+    @Synchronized fun succeeded(a: InetAddress) { misses.remove(a.hostAddress) }
+
+    companion object {
+        const val LIMIT = 5
+        const val BAN_MS = 3_600_000L
+        const val MAX_TRACKED = 4096
+    }
+}
+
+/**
+ * Serves one [SSLServerSocket]: TLS 1.3 with a client certificate required, at most [MAX_OPEN] connections at once,
+ * 5 s to finish the handshake and the request, and a [Guard] that drops an outside address after repeated failures.
+ */
+class Listener(private val server: javax.net.ssl.SSLServerSocket, private val api: Api, private val guard: Guard) {
+    private val open = java.util.concurrent.Semaphore(MAX_OPEN)
+    private val workers = java.util.concurrent.Executors.newCachedThreadPool()
+
+    fun run() {
+        server.enabledProtocols = arrayOf("TLSv1.3")
+        server.needClientAuth = true
+        while (!server.isClosed) {
+            val c = runCatching { server.accept() as javax.net.ssl.SSLSocket }.getOrNull() ?: continue
+            val from = c.inetAddress
+            if (!guard.allowed(from) || !open.tryAcquire()) { runCatching { c.close() }; continue }
+            workers.execute {
+                try { serve(c, from) } finally { open.release() }
+            }
+        }
+        workers.shutdownNow()
+    }
+
+    private fun serve(c: javax.net.ssl.SSLSocket, from: InetAddress) = runCatching {
+        c.use {
+            it.soTimeout = TIMEOUT_MS
+            try {
+                it.startHandshake()
+            } catch (e: java.io.IOException) {
+                guard.failed(from)
+                return@use
+            }
+            val leaf = runCatching { it.session.peerCertificates.firstOrNull() }.getOrNull()
+            val client = leaf?.let { l -> Pairing.hex(MessageDigest.getInstance("SHA-256").digest(l.encoded)) }
+            val r = Http.read(it.getInputStream()) ?: run { guard.failed(from); return@use }
+            val (status, body) = api.handle(r, Networks.isLocal(from), client)
+            if (status >= 400) guard.failed(from) else guard.succeeded(from)
+            Http.write(it.getOutputStream(), status, body)
+        }
+    }
+
+    companion object {
+        const val MAX_OPEN = 8
+        const val TIMEOUT_MS = 5_000
     }
 }

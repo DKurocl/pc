@@ -132,6 +132,8 @@ class ProtocolTest {
     @Test fun relayCodeMatchesFixture() {
         val c = RelayCode.parse(fixture("relay-code.txt"))!!
         assertEquals("Xiaomi Mi A3", c.name)
+        assertEquals("192.168.31.69", c.lan)
+        assertEquals("203.0.113.7:51234", c.public)
         assertEquals("100.101.102.103", c.tailscale)
         assertEquals(47601, c.port)
         assertEquals("5c2e57db99715e0fc65befdcf8febd1a00222a104a24d635f27f97d949abc107", c.fingerprint)
@@ -139,6 +141,67 @@ class ProtocolTest {
         assertEquals(null, PairCode.parse(fixture("relay-code.txt")))
         assertEquals(null, RelayCode.parse(fixture("qr.txt")))
         assertEquals(null, RelayCode.parse(fixture("relay-code.txt").replace("t=100.101.102.103", "t=nowhere")))
+        assertEquals(null, RelayCode.parse(fixture("relay-code.txt").replace("e=203.0.113.7%3A51234", "e=203.0.113.7")))
+        assertEquals(null, RelayCode.parse(fixture("relay-code.txt").replace("l=192.168.31.69&", "")))
+        // The public endpoint and Tailscale are optional.
+        val bare = RelayCode.parse(fixture("relay-code.txt").replace("&e=203.0.113.7%3A51234", "").replace("&t=100.101.102.103", ""))!!
+        assertEquals(null, bare.public)
+        assertEquals(null, bare.tailscale)
+        // A relay from before mutual TLS is told apart, so PC can ask for an update.
+        val old = "pcrelay:1?n=R&t=100.101.102.103&p=47601&f=${"ab".repeat(32)}&s=${"cd".repeat(16)}"
+        assertEquals(null, RelayCode.parse(old))
+        assertTrue(RelayCode.isOld(old))
+    }
+
+    @Test fun relayIsReachedFromAwayByItsPublicEndpointThenTailscale() {
+        val r = RelayPaired("R", "192.168.31.69", 47601, "home.example.net:51234", "100.64.0.9", "ab".repeat(32))
+        assertEquals(listOf("home.example.net" to 51234, "100.64.0.9" to 47601), r.away())
+        assertEquals(emptyList<Pair<String, Int>>(), r.copy(public = null, tailscale = null).away())
+        assertEquals("203.0.113.7:51234", Endpoint.format(" 203.0.113.7:51234 "))
+        assertEquals(null, Endpoint.parse("203.0.113.7"))
+        assertEquals(null, Endpoint.parse("203.0.113.7:99999"))
+        assertEquals(null, Endpoint.parse("https://x:1"))
+    }
+
+    /** The relay's handshake takes this phone's client certificate; a real TLS 1.3 handshake over loopback. */
+    @Test fun clientKeyIsShownInTheHandshake() {
+        val ks = java.security.KeyStore.getInstance("PKCS12").apply {
+            java.io.File("../../relay/src/test/resources/tls/client.p12").inputStream().use { load(it, "testpass".toCharArray()) }
+        }
+        val key = ClientKey(ks.getKey("client", "testpass".toCharArray()) as java.security.PrivateKey,
+            ks.getCertificate("client") as java.security.cert.X509Certificate)
+        assertEquals("b4e1fd33871e21817533236e66b653c1d0b6037b33baeb61dfdcecde98d1afa9", key.fingerprint)
+        val serverKeys = java.security.KeyStore.getInstance("PKCS12").apply {
+            java.io.File("../../relay/src/test/resources/tls/server.p12").inputStream().use { load(it, "testpass".toCharArray()) }
+        }
+        val serverPin = PinnedTrust.sha256(serverKeys.getCertificate("server").encoded)
+        var seen: String? = null
+        val trust = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(c: Array<out java.security.cert.X509Certificate>?, a: String?) { seen = PinnedTrust.sha256(c!![0].encoded) }
+            override fun checkServerTrusted(c: Array<out java.security.cert.X509Certificate>?, a: String?) {}
+            override fun getAcceptedIssuers() = emptyArray<java.security.cert.X509Certificate>()
+        }
+        val ctx = javax.net.ssl.SSLContext.getInstance("TLSv1.3").apply {
+            init(javax.net.ssl.KeyManagerFactory.getInstance("SunX509").apply { init(serverKeys, "testpass".toCharArray()) }.keyManagers, arrayOf(trust), null)
+        }
+        val server = ctx.serverSocketFactory.createServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress()) as javax.net.ssl.SSLServerSocket
+        server.needClientAuth = true
+        val t = Thread {
+            runCatching {
+                (server.accept() as javax.net.ssl.SSLSocket).use { s ->
+                    s.startHandshake()
+                    s.outputStream.write("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                }
+            }
+        }.apply { start() }
+        try {
+            (PinnedTrust.factory(serverPin, key).createSocket(java.net.InetAddress.getLoopbackAddress(), server.localPort) as javax.net.ssl.SSLSocket).use { s ->
+                s.startHandshake()
+                assertTrue(s.inputStream.bufferedReader().readLine().startsWith("HTTP/1.1 204"))
+            }
+            t.join(3000)
+            assertEquals(key.fingerprint, seen)
+        } finally { server.close() }
     }
 
     @Test fun pairCodeRefusesOthers() {

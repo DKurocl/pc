@@ -119,3 +119,29 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   a moment while the PC reconnects. The kit's `PageScaffold` now keeps the place the user scrolled to
   (`rememberKeptScroll`, saved with the page) and returns there once the content is tall enough, so every page of every
   app gets it. `NavigationTest` covers Back, the Back gesture, a page that is short for a moment and a scroll by hand.
+
+## Relay through the router, with mutual TLS (2026-12-20)
+
+- The owner wants Wake from away without Tailscale, through the router's public address (Mi Router 4A, a port
+  forward to the relay's 47601). That puts the relay on the internet, so it is hardened rather than hidden:
+  - Mutual TLS. At pairing PC makes a client key in the Android Keystore (EC P-256, `CN=PC`, never exportable) and
+    shows its certificate in the handshake; the relay pins its SHA-256 next to the token's hash. Afterwards the
+    relay's TLS trust refuses every other certificate in the handshake, so nothing without the paired phone's key
+    reaches HTTP. The bearer token stays as a second factor: Wake needs both.
+  - Home only. While the relay's screen shows the code, the handshake also lets in any certificate from the home
+    network (RFC 1918, link-local, loopback, IPv6 ULA), which pairing then pins. `/v1/pair` and `/v1/relay` refuse a
+    connection from outside; only `/v1/wake` answers there. A port forward keeps the public source address, which
+    is what makes the check hold.
+  - Rate limit, in memory: an outside address with 5 failed handshakes or requests is dropped for an hour; home
+    addresses are never dropped. At most 8 connections at once, 5 s to finish the handshake and the request.
+- QR v2 (`protocol/fixtures/relay-code.txt`): `pcrelay:2?n&l&p&e&t&f&s`, with the relay's home address `l`, the
+  public endpoint `e` (`host:port`, percent-encoded, only when the owner typed it on the relay) and Tailscale `t`
+  (only when the relay is on it). PC stores the endpoint and lets the owner change it in Settings (Address from
+  outside). Neither side asks an outside service for the public address: the owner types it.
+- Away from home Wake tries the public endpoint, then Tailscale. Tailscale costs nothing to keep as a second address,
+  so it stays as a fallback. At home Wake still sends the magic packet itself.
+- A relay paired before this (QR v1, no client certificate) no longer counts and must be paired again; PC says to
+  update the relay when it sees a v1 code.
+- The relay's tests do real TLS 1.3 handshakes over loopback against its listener with test keys in
+  `relay/src/test/resources/tls` (made with keytool, password `testpass`): the paired certificate reaches HTTP, an
+  unknown one and none fail the handshake, and a new one gets in only while pairing is open.

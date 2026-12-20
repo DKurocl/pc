@@ -11,7 +11,9 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.text.InputType
 import android.widget.Button
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -28,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var qr: ImageView
     private lateinit var battery: Button
     private lateinit var forget: Button
+    private lateinit var endpoint: EditText
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,6 +38,21 @@ class MainActivity : Activity() {
         status = TextView(this).apply { textSize = 18f; setPadding(0, 0, 0, pad / 2) }
         qr = ImageView(this).apply { adjustViewBounds = true; setBackgroundColor(Color.WHITE) }
         battery = Button(this).apply { text = "Let the relay run in the background"; setOnClickListener { askBattery() } }
+        endpoint = EditText(this).apply {
+            hint = "Router address and forwarded port, like 203.0.113.7:51234"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine()
+            setText(Relay.public(this@MainActivity) ?: "")
+        }
+        val save = Button(this).apply {
+            text = "Save the address from outside"
+            setOnClickListener {
+                val typed = endpoint.text.toString().trim()
+                val ok = if (typed.isEmpty()) null else Endpoint.format(typed)
+                if (typed.isNotEmpty() && ok == null) endpoint.error = "Type the router's address, a colon and the port"
+                else { Relay.public(this@MainActivity, ok); endpoint.setText(ok ?: ""); refresh() }
+            }
+        }
         forget = Button(this).apply {
             text = "Forget the paired phone"
             setOnClickListener { Relay.pairing(this@MainActivity).forget(); refresh() }
@@ -46,6 +64,8 @@ class MainActivity : Activity() {
             addView(TextView(context).apply { text = "PC Relay"; textSize = 28f; setPadding(0, 0, 0, pad / 2) })
             addView(status)
             addView(qr, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(endpoint, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(save)
             addView(battery)
             addView(forget)
         })
@@ -64,17 +84,21 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         val pairing = Relay.pairing(this)
+        val lan = Networks.lan()
+        val public = Relay.public(this)
         val tailscale = Networks.tailscale()
         val phone = pairing.phone()
         val lines = mutableListOf(
-            if (tailscale != null) "On Tailscale at $tailscale" else "Tailscale is off. Turn it on, then come back here.",
+            if (lan != null) "At home at $lan" else "Not on the home Wi-Fi. Connect it, then come back here.",
+            if (public != null) "From outside at $public" else "From outside: not set. Forward a port on the router to $lan:$PORT, then type the router's address and that port below.",
             if (phone != null) "Paired with $phone" else "Not paired yet",
         )
-        if (tailscale != null) {
-            val code = RelayCode.format(Relay.name(), tailscale, PORT, Tls.fingerprint(), pairing.open())
+        if (tailscale != null) lines += "Also on Tailscale at $tailscale"
+        if (lan != null) {
+            val code = RelayCode.format(Relay.name(), lan, PORT, public, tailscale, Tls.fingerprint(), pairing.open())
             qr.setImageBitmap(qrBitmap(code))
             qr.visibility = View.VISIBLE
-            lines += "In PC, open Settings, Relay, and scan this code."
+            lines += "In PC at home, open Settings, Wake away from home, and scan this code."
         } else {
             pairing.close()
             qr.visibility = View.GONE

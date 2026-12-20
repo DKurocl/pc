@@ -57,10 +57,10 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
         ui.paired == null && page != "licences" -> null
         else -> page
     }
-    val parent = { k: String? -> when (k) { "licences" -> if (ui.paired != null) "settings" else null; "launch-add" -> "launch"; else -> null } }
+    val parent = { k: String? -> when (k) { "licences" -> if (ui.paired != null) "settings" else null; "launch-add" -> "launch"; "relay-address" -> "settings"; else -> null } }
     val back = { if (ui.pending != null) actions.cancelPair() else page = parent(page) }
     Box(modifier.fillMaxSize()) {
-        PageHost(shown, parent, { k -> when (k) { null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add" -> 2; else -> 1 } }, back) { key ->
+        PageHost(shown, parent, { k -> when (k) { null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add" -> 2; "relay-address" -> 2; else -> 1 } }, back) { key ->
             when (key) {
                 "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }
                 "timer" -> TimerPage(actions, now, back)
@@ -72,7 +72,8 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "launch" -> LaunchPage(ui, actions, { page = "launch-add" }, back)
                 "launch-add" -> LaunchAddPage(ui, actions, back)
                 "info" -> InfoPage(ui, actions, back)
-                "settings" -> SettingsPage(ui, actions, { page = "licences" }, back)
+                "settings" -> SettingsPage(ui, actions, { page = "licences" }, { page = "relay-address" }, back)
+                "relay-address" -> ui.relay?.let { RelayAddressPage(it, actions, back) }
                 "licences" -> LicencesPage(back)
                 else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now) { page = it }
             }
@@ -718,7 +719,7 @@ private fun RefreshPage(ui: Ui, actions: Actions, back: () -> Unit) {
 // ---- Settings ----
 
 @Composable
-private fun SettingsPage(ui: Ui, actions: Actions, licences: () -> Unit, back: () -> Unit) {
+private fun SettingsPage(ui: Ui, actions: Actions, licences: () -> Unit, relayAddress: () -> Unit, back: () -> Unit) {
     val p = ui.paired ?: return
     var asking by remember { mutableStateOf(false) }
     val version = ((ui.link as? Link.Online)?.state?.version) ?: p.version
@@ -736,10 +737,12 @@ private fun SettingsPage(ui: Ui, actions: Actions, licences: () -> Unit, back: (
         ))
         val relay = ui.relay
         FamilyGroup("Wake away from home", if (relay == null) listOf(
-            { place -> FamilyRow(place, "Pair a relay", "A spare phone at home on Tailscale wakes the PC when you are away",
+            { place -> FamilyRow(place, "Pair a relay", "A spare phone at home wakes the PC when you are away. Pair it at home.",
                 leading = { EntryIcon(Glyph.QR_CODE) }) { actions.scan() } },
         ) else listOf(
-            { place -> FamilyRow(place, "Relay", "${relay.name}, ${relay.host}") },
+            { place -> FamilyRow(place, "Relay", "${relay.name}, ${relay.lan} at home") },
+            { place -> FamilyRow(place, "Address from outside", relay.public ?: "Not set. Wake from away needs it.",
+                leading = { EntryIcon(Glyph.EDIT) }) { relayAddress() } },
             { place -> FamilyRow(place, "Forget the relay", "Wake works only at home again", danger = true,
                 leading = { EntryIcon(Glyph.DELETE) }) { actions.forgetRelay() } },
         ))
@@ -752,6 +755,23 @@ private fun SettingsPage(ui: Ui, actions: Actions, licences: () -> Unit, back: (
         confirmButton = { FamilyButton("Unpair", { asking = false; actions.unpair() }, kind = ButtonKind.TEXT) },
         dismissButton = { FamilyButton("Cancel", { asking = false }, kind = ButtonKind.TEXT) }) {
         Text("To control it again, pair from the PC's tray.")
+    }
+}
+
+/** The router's public address and the port it forwards to the relay, which Wake uses from away; empty clears it. */
+@Composable
+private fun RelayAddressPage(relay: RelayPaired, actions: Actions, back: () -> Unit) {
+    var text by remember { mutableStateOf(TextFieldValue().atEnd(relay.public ?: "")) }
+    val typed = text.text.trim()
+    val ok = typed.isEmpty() || Endpoint.parse(typed) != null
+    val save = { actions.relayPublic(typed.ifEmpty { null }); back() }
+    PageScaffold("Address from outside", back) {
+        Text("The router's public address and the port it forwards to ${relay.name} at ${relay.lan}, port ${relay.port}.",
+            style = MaterialTheme.typography.bodyLarge)
+        FamilyTextField(text, { text = it }, "Such as 203.0.113.7:51234", singleLine = true, imeAction = ImeAction.Done,
+            onImeAction = { if (ok) save() }, autoCorrect = false)
+        if (!ok) Text("Type the address, a colon and the port.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        FamilyButton("Save", save, kind = ButtonKind.PRIMARY, glyph = Glyph.CHECK, enabled = ok)
     }
 }
 

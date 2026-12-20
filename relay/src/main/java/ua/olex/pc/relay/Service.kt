@@ -24,7 +24,6 @@ import java.security.MessageDigest
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.util.Date
-import java.util.concurrent.Executors
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
@@ -47,6 +46,19 @@ object Relay {
     }
 
     fun name(): String = (Build.MANUFACTURER + " " + Build.MODEL).trim()
+
+    /**
+     * The router's public address and the port it forwards to the relay, as the owner typed it (`host:port`). The
+     * relay never asks an outside service for its public address.
+     */
+    fun public(context: Context): String? =
+        context.getSharedPreferences("relay", Context.MODE_PRIVATE).getString("public", null)
+
+    fun public(context: Context, endpoint: String?) {
+        context.getSharedPreferences("relay", Context.MODE_PRIVATE).edit().apply {
+            if (endpoint == null) remove("public") else putString("public", endpoint)
+        }.apply()
+    }
 }
 
 /** The relay's self-signed certificate, made once in the Android Keystore; PC pins its SHA-256. */
@@ -74,22 +86,22 @@ object Tls {
 
     fun fingerprint(): String = Pairing.hex(MessageDigest.getInstance("SHA-256").digest(certificate().encoded))
 
-    fun context(): SSLContext {
+    /** The server side: the relay's own key, and [trust] deciding which client certificates get through. */
+    fun context(trust: ClientTrust): SSLContext {
         certificate()
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store(), null) }
-        return SSLContext.getInstance("TLSv1.3").apply { init(kmf.keyManagers, null, null) }
+        return SSLContext.getInstance("TLSv1.3").apply { init(kmf.keyManagers, arrayOf(trust), null) }
     }
 }
 
 /**
  * Keeps the relay listening: a foreground service that holds the CPU and Wi-Fi awake (the relay lives on a
- * charger) and serves the API over TLS 1.3 on [PORT].
+ * charger) and serves the API over TLS 1.3 on [PORT], with a client certificate required (see [Listener]).
  */
 class RelayService : Service() {
     private var server: ServerSocket? = null
     private var wake: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
-    private val workers = Executors.newFixedThreadPool(2)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -112,29 +124,12 @@ class RelayService : Service() {
             Magic.send(mac, listOfNotNull(broadcast) + Networks.broadcasts())
             Log.i(TAG, "woke $mac")
         }
-        Thread({ serve(api) }, "relay-accept").start()
-    }
-
-    private fun serve(api: Api) {
+        val pairing = Relay.pairing(this)
         val s = runCatching {
-            (Tls.context().serverSocketFactory.createServerSocket(PORT) as SSLServerSocket).apply {
-                enabledProtocols = arrayOf("TLSv1.3")
-            }
+            Tls.context(ClientTrust(pairing)).serverSocketFactory.createServerSocket(PORT) as SSLServerSocket
         }.getOrElse { Log.e(TAG, "cannot listen", it); stopSelf(); return }
         server = s
-        while (!s.isClosed) {
-            val c = runCatching { s.accept() }.getOrNull() ?: continue
-            workers.execute {
-                runCatching {
-                    c.use {
-                        it.soTimeout = 10_000
-                        val r = Http.read(it.getInputStream()) ?: return@use
-                        val (status, body) = api.handle(r)
-                        Http.write(it.getOutputStream(), status, body)
-                    }
-                }
-            }
-        }
+        Thread({ Listener(s, api, Guard()).run() }, "relay-accept").start()
     }
 
     private fun versionName(): String =
@@ -155,7 +150,6 @@ class RelayService : Service() {
 
     override fun onDestroy() {
         runCatching { server?.close() }
-        workers.shutdownNow()
         wake?.release()
         wifi?.release()
         super.onDestroy()
