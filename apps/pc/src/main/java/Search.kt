@@ -33,6 +33,8 @@ object Search {
         out += Found("Power schedule", "Sleep or shut down at set times", Glyph.SCHEDULE, Go.Open("power-schedule"), "weekly weekday timer bedtime")
         out += Found("When it goes quiet", "After downloads, work or when nobody uses it", Glyph.BEDTIME, Go.Open("power-quiet"),
             "smart off download finished render asleep idle fall asleep")
+        out += Found("Power history", "What woke it, what keeps it awake", Glyph.HISTORY, Go.Open("power-history"),
+            "wake reason woke sleep blockers requests event log uptime")
         out += Found("Power plan", state?.power?.let { p -> p.plans.firstOrNull { it.id == p.plan }?.name }, Glyph.SPEED, Go.Open("plan"),
             "power balanced performance saver")
         out += Found("Timer", "Sleep, shut down or restart later", Glyph.TIMER, Go.Open("timer"), "schedule later")

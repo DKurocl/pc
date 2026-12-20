@@ -19,6 +19,17 @@ import org.robolectric.annotation.Config
 class ProtocolTest {
     private fun fixture(name: String) = File("../../protocol/fixtures/$name").readText()
 
+    @Test fun historyMatchesFixture() {
+        val h = Json.history(fixture("power-history.json"))
+        assertEquals(listOf(EventKind.WAKE, EventKind.SLEEP, EventKind.BOOT), h.events.map { it.kind })
+        assertEquals(By.PHONE, h.events[1].by)
+        assertEquals("Realtek PCIe 2.5GbE Family Controller", h.events[0].source)
+        assertEquals(listOf(AwakeHolder("display", "chrome.exe", "Video Wake Lock")), h.holders)
+        assertEquals(listOf(WakeDevice("Realtek PCIe 2.5GbE Family Controller", armed = true, network = true),
+            WakeDevice("HID Keyboard Device", armed = false, network = false)), h.wakeDevices)
+        assertEquals("""{"name":"HID Keyboard Device","armed":true}""", Json.obj("name" to "HID Keyboard Device", "armed" to true))
+    }
+
     @Test fun powerMatchesFixtures() {
         val p = Json.state(fixture("state.json")).power
         assertEquals(1766003600L, p.awakeUntil)

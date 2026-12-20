@@ -64,12 +64,13 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
     var rule by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(-1) }
     val parent = { k: String? -> when (k) {
         "licences" -> if (ui.paired != null) "settings" else null
-        "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "plan", "power-schedule", "power-quiet" -> "power"; "power-rule" -> "power-schedule"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
+        "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "plan", "power-schedule", "power-quiet", "power-history" -> "power"; "power-rule" -> "power-schedule"
+        "power-wake" -> "power-history"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
         else -> null
     } }
     val depth = { k: String? -> when (k) {
-        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet" -> 2
-        "scene-step", "scene-time", "scene-nfc", "scene-when", "power-rule" -> 3
+        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet", "power-history" -> 2
+        "scene-step", "scene-time", "scene-nfc", "scene-when", "power-rule", "power-wake" -> 3
         else -> 1
     } }
     val back = { if (ui.pending != null) actions.cancelPair() else page = parent(page) }
@@ -89,6 +90,8 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "power-schedule" -> SchedulePage(ui, { page = it }, { rule = it }, back)
                 "power-rule" -> RulePage(ui, actions, rule, back)
                 "power-quiet" -> QuietPage(ui, actions, back)
+                "power-history" -> HistoryPage(ui, actions, { page = it }, now, back)
+                "power-wake" -> WakeDevicesPage(ui, actions, back)
                 "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }
                 "timer" -> TimerPage(actions, now, back)
                 "output" -> OutputPage(ui, actions, back)
@@ -456,6 +459,10 @@ private fun PowerPage(ui: Ui, actions: Actions, open: (String) -> Unit, back: ()
             { place -> FamilyRow(place, "Schedule", scheduleLine(p.schedule), leading = { EntryIcon(Glyph.SCHEDULE) }) { open("power-schedule") } },
             { place -> FamilyRow(place, "When it goes quiet", p.quiet?.line() ?: "After downloads, work, or when nobody uses it",
                 leading = { EntryIcon(Glyph.BEDTIME) }) { open("power-quiet") } },
+        ))
+        FamilyGroup(null, listOf(
+            { place -> FamilyRow(place, "Power history", "The last week, what woke it, what keeps it awake", leading = { EntryIcon(Glyph.HISTORY) }) {
+                open("power-history") } },
         ))
         FamilyGroup("Start up", listOf(
             { place -> FamilyRow(place, "Restart into UEFI", "The BIOS settings, on the PC's screen", leading = { EntryIcon(Glyph.MEMORY) }) {

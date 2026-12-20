@@ -4,6 +4,7 @@
 //! service in the user's session), `console <dir>` (the service's work in this window, for checks).
 
 mod agent;
+mod history;
 mod http;
 mod input;
 mod launch;

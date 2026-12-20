@@ -138,3 +138,88 @@ internal fun QuietPage(ui: Ui, actions: Actions, back: () -> Unit) {
             glyph = Glyph.CHECK, enabled = any)
     }
 }
+
+/** The last week's power events, what keeps the PC awake now (docs/IDEAS.md 131, 133). */
+@Composable
+internal fun HistoryPage(ui: Ui, actions: Actions, open: (String) -> Unit, now: () -> Long, back: () -> Unit) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { actions.loadHistory() }
+    PageScaffold("Power history", back) {
+        when (val f = ui.history) {
+            Fetch.Off, Fetch.Loading -> HeroCard(container = Surfaces.card) {
+                Text("Reading the PC", style = MaterialTheme.typography.titleMedium)
+                Text("Windows' event log for the last week.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            is Fetch.Failed -> {
+                val bad = Status.bad()
+                HeroCard(container = bad.paper) {
+                    Text(f.message, color = bad.ink, style = MaterialTheme.typography.titleMedium)
+                    FamilyButton("Try again", actions::loadHistory, Modifier.padding(top = 8.dp), kind = ButtonKind.TONAL, glyph = Glyph.REFRESH)
+                }
+            }
+            is Fetch.Ready -> {
+                val h = f.value
+                FamilyGroup("Keeping it awake now", if (h.holders.isEmpty()) listOf(
+                    { place -> FamilyRow(place, "Nothing", "Windows sleeps as it is set to", leading = { EntryIcon(Glyph.BEDTIME) }) },
+                ) else h.holders.map { a ->
+                    { place: RowPlace -> FamilyRow(place, a.who, listOfNotNull(holderKind(a.kind), a.reason).joinToString(": "),
+                        leading = { EntryIcon(if (a.kind == "display") Glyph.TV else Glyph.SUNNY) }) }
+                })
+                val armed = h.wakeDevices.count { it.armed }
+                FamilyGroup(null, listOf(
+                    { place -> FamilyRow(place, "Devices that can wake it", "$armed of ${h.wakeDevices.size} on", leading = { EntryIcon(Glyph.MOUSE) }) {
+                        open("power-wake") } },
+                ))
+                if (h.events.isEmpty()) EmptyState(Glyph.HISTORY, "Nothing in the last week", "Windows logged no starts, sleeps or wakes.")
+                val zone = java.time.ZoneId.systemDefault()
+                val today = java.time.Instant.ofEpochSecond(now()).atZone(zone).toLocalDate()
+                for ((day, events) in h.events.groupBy { java.time.Instant.ofEpochSecond(it.at).atZone(zone).toLocalDate() }) {
+                    FamilyGroup(dayTitle(day, today), events.map { e ->
+                        { place: RowPlace -> FamilyRow(place, "${e.kind.label} at ${hhmm(e.at, zone)}", eventLine(e),
+                            leading = { EntryIcon(e.kind.glyph()) }) }
+                    })
+                }
+                Note("From Windows' System log. \"From the phone\" and the rest come from what PC Agent did; a wake by the network is Wake from this phone or the relay.")
+            }
+        }
+    }
+}
+
+private fun holderKind(kind: String) = when (kind) {
+    "display" -> "Keeps the screen on"; "system" -> "Keeps it from sleeping"; "awaymode" -> "Away mode"; else -> "Keeps it running"
+}
+
+private fun hhmm(at: Long, zone: java.time.ZoneId) =
+    java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).format(java.time.Instant.ofEpochSecond(at).atZone(zone))
+
+private fun dayTitle(day: java.time.LocalDate, today: java.time.LocalDate) = when (day) {
+    today -> "Today"
+    today.minusDays(1) -> "Yesterday"
+    else -> day.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.ENGLISH))
+}
+
+private fun EventKind.glyph() = when (this) {
+    EventKind.BOOT -> Glyph.POWER_SETTINGS_NEW; EventKind.SHUTDOWN -> Glyph.POWER_SETTINGS_NEW; EventKind.CRASH -> Glyph.WARNING
+    EventKind.SLEEP -> Glyph.BEDTIME; EventKind.WAKE -> Glyph.SUNNY
+}
+
+private fun eventLine(e: PowerEvent): String? = when {
+    e.by != null -> e.by.label.replaceFirstChar { it.uppercase() }
+    e.kind == EventKind.WAKE && e.source != null -> "By ${e.source}"
+    e.kind == EventKind.CRASH -> "Power lost, a hang or a crash"
+    else -> null
+}
+
+/** The devices armed to wake the PC (docs/IDEAS.md 132): stop the one that wakes it at night. */
+@Composable
+internal fun WakeDevicesPage(ui: Ui, actions: Actions, back: () -> Unit) {
+    val devices = (ui.history as? Fetch.Ready)?.value?.wakeDevices
+    PageScaffold("Devices that can wake it", back) {
+        if (devices == null) { EmptyState(Glyph.MOUSE, "Not read yet", "Open the power history first."); return@PageScaffold }
+        if (devices.isEmpty()) { EmptyState(Glyph.MOUSE, "No devices", "Windows lets no device wake this PC."); return@PageScaffold }
+        FamilyGroup(null, devices.map { d ->
+            { place: RowPlace -> SwitchRow(place, d.name, if (d.network) "Wake from the phone needs it" else null, d.armed, enabled = !d.network) {
+                actions.setWakeDevice(d.name, it) } }
+        })
+        Note("A mouse nudged at night wakes the PC; turn it off here. Turned off from the phone, a device stays in this list so it can be turned on again.")
+    }
+}

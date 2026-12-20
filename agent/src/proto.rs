@@ -48,6 +48,76 @@ pub struct PowerState {
     pub quiet: Option<Quiet>,
 }
 
+/// GET /v1/power/history (M11c): the last week's power events, newest first, what keeps the PC awake now, and the
+/// devices that may wake it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerHistory {
+    pub events: Vec<PowerEvent>,
+    pub requests: Vec<AwakeHolder>,
+    pub wake_devices: Vec<WakeDevice>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerEvent {
+    pub at: i64,
+    pub kind: PowerEventKind,
+    /// What PC Agent did that caused it.
+    pub by: Option<By>,
+    /// For a wake: what Windows says woke it.
+    pub source: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PowerEventKind {
+    Boot,
+    Shutdown,
+    /// Windows went down without shutting down (power lost, a hang, a crash).
+    Crash,
+    Sleep,
+    Wake,
+}
+
+/// Who asked PC Agent to sleep, shut down or restart.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum By {
+    /// A button or a scene on the phone.
+    Phone,
+    /// The timer set from the phone.
+    Timer,
+    Schedule,
+    Quiet,
+}
+
+/// One line of `powercfg /requests`: something holding the PC or its screen awake.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AwakeHolder {
+    /// display, system, awaymode or execution.
+    pub kind: String,
+    pub who: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WakeDevice {
+    pub name: String,
+    pub armed: bool,
+    /// The network adapter Wake from the phone uses: it cannot be turned off from the phone.
+    pub network: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WakeDeviceRequest {
+    pub name: String,
+    pub armed: bool,
+}
+
 /// Sleep, shut down or restart at a time on some days (ISO weekdays, Monday 1).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

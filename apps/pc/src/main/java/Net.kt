@@ -141,6 +141,8 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     fun power(a: PowerAction) { call("POST", "/v1/power", Json.obj("action" to a.wire)) }
     fun awake(minutes: Int) { call("PUT", "/v1/power/awake", Json.obj("minutes" to minutes)) }
     fun plan(id: String) { call("PUT", "/v1/power/plan", Json.obj("id" to id)) }
+    fun history(): PowerHistory = Json.history(String(call("GET", "/v1/power/history", readMs = 15_000)))
+    fun wakeDevice(name: String, armed: Boolean) { call("PUT", "/v1/power/wake-device", Json.obj("name" to name, "armed" to armed)) }
     fun schedule(rules: List<PowerRule>) { call("PUT", "/v1/power/schedule", Json.schedule(rules)) }
     fun quiet(q: Quiet?) { if (q == null) call("DELETE", "/v1/power/quiet") else call("PUT", "/v1/power/quiet", Json.quiet(q)) }
     fun setTimer(a: TimerAction, dueUnix: Long) { call("PUT", "/v1/timer", Json.obj("action" to a.wire, "dueUnix" to dueUnix)) }

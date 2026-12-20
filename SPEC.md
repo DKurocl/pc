@@ -205,6 +205,18 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   /v1/power/quiet`, fixture `power-quiet.json`; the state's `power.quiet`. The watch is not kept over a restart of
   PC Agent.
 
+### 1.17 Power history, wake reasons and what keeps it awake (M11c)
+
+- `GET /v1/power/history` (fixture `power-history.json`): the last week's starts, shutdowns, sleeps, wakes and
+  power losses from Windows' System log (Kernel-General 12/13, Kernel-Power 41/42/107, Power-Troubleshooter 1 with
+  what woke it), newest first. A sleep or shutdown PC Agent caused says who asked: the phone, the timer, the
+  schedule or the watch for quiet (PC Agent keeps its last 100 actions in `power-log.json`).
+- What keeps it awake now, from `powercfg /requests`: the app, driver or service, whether it holds the screen or
+  the PC, and the reason it gave.
+- The devices armed to wake the PC (`powercfg /devicequery wake_armed`), each with a switch
+  (`PUT /v1/power/wake-device {name, armed}`); the wired adapter Wake from the phone uses cannot be turned off (409).
+  A device turned off from the phone stays listed (`wake-off.json`) so it can be turned on again.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

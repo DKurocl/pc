@@ -76,6 +76,8 @@ data class Ui(
     val choices: Fetch<LaunchChoices> = Fetch.Off,
     /** The PC info page, read when it opens. */
     val info: Fetch<PcInfo> = Fetch.Off,
+    /** The power history page, read when it opens. */
+    val history: Fetch<PowerHistory> = Fetch.Off,
     /** Storing the Windows password: Ready once the PC took it. */
     val logonSave: Fetch<Unit> = Fetch.Off,
     /** A sign-in or unlock the phone asked for is under way. */
@@ -143,6 +145,8 @@ interface Actions {
     fun setPlan(id: String)
     fun setSchedule(rules: List<PowerRule>)
     fun watchQuiet(quiet: Quiet?)
+    fun loadHistory()
+    fun setWakeDevice(name: String, armed: Boolean)
 
     object None : Actions {
         override fun scan() {}
@@ -192,6 +196,8 @@ interface Actions {
         override fun setPlan(id: String) {}
         override fun setSchedule(rules: List<PowerRule>) {}
         override fun watchQuiet(quiet: Quiet?) {}
+        override fun loadHistory() {}
+        override fun setWakeDevice(name: String, armed: Boolean) {}
     }
 }
 
@@ -725,6 +731,13 @@ class Remote(
 
     override fun loadChoices() = fetch({ u, f -> u.copy(choices = f) }) { it.launchChoices() }
     override fun loadInfo() = fetch({ u, f -> u.copy(info = f) }) { it.info() }
+    override fun loadHistory() = fetch({ u, f -> u.copy(history = f) }) { it.history() }
+    // Reads the history again after the change, so the list shows what Windows now says.
+    override fun setWakeDevice(name: String, armed: Boolean) = control("change the device") {
+        it.wakeDevice(name, armed)
+        val h = it.history()
+        update { u -> u.copy(history = Fetch.Ready(h)) }
+    }
 
     private fun <T> fetch(set: (Ui, Fetch<T>) -> Ui, get: (Agent) -> T) {
         val link = ui.link as? Link.Online

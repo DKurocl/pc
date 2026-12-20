@@ -262,3 +262,13 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   phone's own sleep (bedtime mode, sleep tracking) is left out: it needs a sleep app's data on the phone.
 - "Finished" needs to have seen busy first, so a watch started on a calm PC does not fire at once; thresholds are in
   SPEC.md 1.16 and `agent/src/quiet.rs`, tested with readings.
+
+## Power history (M11c, 2026-12-20)
+
+- The event log through `EvtQuery`, rendered to XML and read by element and data names, which are the same in every
+  language. On the owner's PC Windows logs no Power-Troubleshooter event, so Kernel-Power 107 (resumed) counts as a
+  wake too; when both are logged within two minutes they are one wake and keep the troubleshooter's source.
+- `powercfg /requests` has no API; its category words are English upper case in every language, entries start with
+  `[`, so the parser does not read the localized "None". Tested with Ukrainian text.
+- "Block the culprit" is a switch per wake device (`powercfg /devicedisablewake`). Wake timers are not listed:
+  `powercfg /waketimers` is free text in Windows' language, and the history already shows when and by what it woke.

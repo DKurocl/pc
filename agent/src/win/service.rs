@@ -72,6 +72,18 @@ impl System for WinSystem {
     fn utc_offset(&self) -> i64 {
         super::power::utc_offset()
     }
+    fn power_events(&self) -> Vec<crate::proto::PowerEvent> {
+        super::history::events()
+    }
+    fn power_requests(&self) -> Vec<crate::proto::AwakeHolder> {
+        super::history::requests()
+    }
+    fn wake_armed(&self) -> (Vec<String>, Option<String>) {
+        super::history::wake_armed()
+    }
+    fn set_wake_device(&self, name: &str, armed: bool) -> Result<(), String> {
+        super::history::set_wake_device(name, armed)
+    }
     fn info(&self) -> crate::proto::Info {
         super::sensors::info()
     }

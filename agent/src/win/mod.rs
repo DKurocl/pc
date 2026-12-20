@@ -5,6 +5,7 @@ pub mod display;
 pub mod dnssd;
 pub mod dpapi;
 pub mod helper;
+pub mod history;
 pub mod input;
 pub mod install;
 pub mod launch;

@@ -1,0 +1,14 @@
+{
+  "events": [
+    { "at": 1766003000, "kind": "wake", "by": null, "source": "Realtek PCIe 2.5GbE Family Controller" },
+    { "at": 1766000002, "kind": "sleep", "by": "phone", "source": null },
+    { "at": 1765990000, "kind": "boot", "by": null, "source": null }
+  ],
+  "requests": [
+    { "kind": "display", "who": "chrome.exe", "reason": "Video Wake Lock" }
+  ],
+  "wakeDevices": [
+    { "name": "Realtek PCIe 2.5GbE Family Controller", "armed": true, "network": true },
+    { "name": "HID Keyboard Device", "armed": false, "network": false }
+  ]
+}

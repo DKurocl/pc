@@ -41,6 +41,13 @@ pub trait System: Send + Sync + 'static {
     fn firmware(&self) -> Result<(), String>;
     /// Windows' offset from UTC now, in seconds east (daylight saving included).
     fn utc_offset(&self) -> i64;
+    /// The last week's power events from the event log, in any order, without who caused them.
+    fn power_events(&self) -> Vec<PowerEvent>;
+    /// What keeps Windows awake now.
+    fn power_requests(&self) -> Vec<AwakeHolder>;
+    /// The devices armed to wake the PC, and the name of the adapter Wake from the phone uses.
+    fn wake_armed(&self) -> (Vec<String>, Option<String>);
+    fn set_wake_device(&self, name: &str, armed: bool) -> Result<(), String>;
 }
 
 /// Reads the counters; holds what reading needs open (the GPU library) while monitoring runs.
@@ -100,6 +107,11 @@ struct Inner {
     /// The schedule's time last turned into a timer, so a cancelled one is not set again.
     schedule_armed: Option<i64>,
     quiet: Option<crate::quiet::Watch>,
+    /// Who set the timer running now.
+    timer_by: By,
+    own: Vec<crate::history::Own>,
+    /// Devices the phone stopped from waking the PC, so they can be allowed again.
+    wake_off: Vec<String>,
 }
 
 /// The longest keep awake the phone can ask for.
@@ -144,6 +156,8 @@ impl Agent {
         let launch = load(&dir, "launch.json").unwrap_or_default();
         let relay = load(&dir, "relay.json");
         let schedule = load(&dir, "schedule.json").unwrap_or_default();
+        let own = load(&dir, "power-log.json").unwrap_or_default();
+        let wake_off = load(&dir, "wake-off.json").unwrap_or_default();
         let restarted = dir
             .as_ref()
             .is_some_and(|d| std::fs::remove_file(d.join(crate::logon::RESTART_MARK)).is_ok());
@@ -181,6 +195,9 @@ impl Agent {
                 schedule,
                 schedule_armed: None,
                 quiet: None,
+                timer_by: By::Timer,
+                own,
+                wake_off,
             }),
             changed: Condvar::new(),
             timer_cv: Condvar::new(),
@@ -588,6 +605,10 @@ impl Agent {
             }
             ("PUT", "/v1/power/quiet") => parse::<Quiet>(req).and_then(|q| self.set_quiet(Some(q))),
             ("DELETE", "/v1/power/quiet") => self.set_quiet(None),
+            ("GET", "/v1/power/history") => Ok(Response::json(200, &self.history())),
+            ("PUT", "/v1/power/wake-device") => {
+                parse::<WakeDeviceRequest>(req).and_then(|r| self.wake_device(&r.name, r.armed))
+            }
             ("PUT", "/v1/timer") => parse::<Timer>(req).and_then(|t| self.set_timer(t)),
             ("DELETE", "/v1/timer") => {
                 self.cancel_timer();
@@ -899,6 +920,62 @@ impl Agent {
         Ok(Response::empty(204))
     }
 
+    fn history(&self) -> PowerHistory {
+        let events = self.sys.power_events();
+        let requests = self.sys.power_requests();
+        let (armed, network) = self.sys.wake_armed();
+        let g = self.lock();
+        let mut devices: Vec<WakeDevice> = armed
+            .iter()
+            .map(|n| WakeDevice {
+                name: n.clone(),
+                armed: true,
+                network: network.as_deref() == Some(n.as_str()),
+            })
+            .collect();
+        for n in &g.wake_off {
+            if !armed.contains(n) {
+                devices.push(WakeDevice {
+                    name: n.clone(),
+                    armed: false,
+                    network: network.as_deref() == Some(n.as_str()),
+                });
+            }
+        }
+        PowerHistory {
+            events: crate::history::join(events, &g.own),
+            requests,
+            wake_devices: devices,
+        }
+    }
+
+    /// Stops a device waking the PC, or lets it again; never the adapter Wake from the phone needs.
+    fn wake_device(&self, name: &str, armed: bool) -> Result<Response, Response> {
+        let (list, network) = self.sys.wake_armed();
+        if !armed && network.as_deref() == Some(name) {
+            return Err(Response::error(
+                409,
+                "wake_needed",
+                "Wake from the phone needs this device",
+            ));
+        }
+        let known =
+            list.iter().any(|n| n == name) || self.lock().wake_off.iter().any(|n| n == name);
+        if !known {
+            return Err(Response::error(404, "no_device", "No such wake device"));
+        }
+        self.sys
+            .set_wake_device(name, armed)
+            .map_err(|e| Response::error(500, "wake_device_failed", &e))?;
+        let mut g = self.lock();
+        g.wake_off.retain(|n| n != name);
+        if !armed {
+            g.wake_off.push(name.to_string());
+        }
+        self.save("wake-off.json", &g.wake_off);
+        Ok(Response::empty(204))
+    }
+
     fn set_schedule(&self, rules: Vec<PowerRule>) -> Result<Response, Response> {
         crate::quiet::check(&rules).map_err(|m| Response::error(400, "schedule", m))?;
         let mut g = self.lock();
@@ -964,6 +1041,7 @@ impl Agent {
                 due_unix: now + crate::quiet::QUIET_TIMER,
             };
             if g.timers.set(timer, now).is_ok() {
+                g.timer_by = By::Quiet;
                 crate::log(&format!("the PC went quiet: {action:?} by the timer"));
                 self.timer_changed(&mut g);
             } else {
@@ -997,6 +1075,7 @@ impl Agent {
                 .is_ok()
         {
             g.schedule_armed = Some(at);
+            g.timer_by = By::Schedule;
             crate::log(&format!("the schedule set the timer: {action:?}"));
             self.timer_changed(&mut g);
         }
@@ -1041,7 +1120,19 @@ impl Agent {
 
     /// Sleep, Restart or Shut down now. A restart leaves a mark, so the agent that starts next knows the phone
     /// started it (and may sign in by itself, SPEC.md 1.13).
-    fn power_now(&self, action: TimerAction) -> Result<(), String> {
+    fn power_now(&self, action: TimerAction, by: By) -> Result<(), String> {
+        let now = self.sys.now();
+        {
+            let mut g = self.lock();
+            g.own.push(crate::history::Own {
+                at: now,
+                action,
+                by,
+            });
+            let over = g.own.len().saturating_sub(crate::history::MAX_OWN);
+            g.own.drain(..over);
+            self.save("power-log.json", &g.own);
+        }
         if action == TimerAction::Restart
             && let Some(d) = &self.dir
         {
@@ -1060,7 +1151,7 @@ impl Agent {
         std::thread::spawn(move || {
             std::thread::sleep(delay);
             if let Some(me) = me
-                && let Err(e) = me.power_now(action)
+                && let Err(e) = me.power_now(action, By::Phone)
             {
                 crate::log(&format!("power {action:?} failed: {e}"));
             }
@@ -1073,6 +1164,7 @@ impl Agent {
         g.timers
             .set(t, now)
             .map_err(|m| Response::error(400, "timer", m))?;
+        g.timer_by = By::Timer;
         self.timer_changed(&mut g);
         drop(g);
         self.notify_helper("timer.clear", json!({}));
@@ -1271,12 +1363,13 @@ impl Agent {
                     g = self.lock();
                 }
                 Tick::Fire(action) => {
+                    let by = g.timer_by;
                     self.save("timer.json", &g.timers.current);
                     self.bump(&mut g);
                     drop(g);
                     self.notify_helper("timer.clear", json!({}));
                     crate::log(&format!("timer: {action:?}"));
-                    if let Err(e) = self.power_now(action) {
+                    if let Err(e) = self.power_now(action, by) {
                         crate::log(&format!("timer {action:?} failed: {e}"));
                     }
                     g = self.lock();
@@ -1306,6 +1399,8 @@ const KNOWN: &[&str] = &[
     "/v1/power/plan",
     "/v1/power/schedule",
     "/v1/power/quiet",
+    "/v1/power/history",
+    "/v1/power/wake-device",
     "/v1/timer",
     "/v1/timer/extend",
     "/v1/sound/output",
@@ -1338,6 +1433,8 @@ pub mod tests {
         pub calls: Arc<Mutex<Vec<String>>>,
     }
 
+    /// The adapter Wake from the phone uses, in protocol/fixtures/power-history.json.
+    pub const NIC: &str = "Realtek PCIe 2.5GbE Family Controller";
     /// Kyiv in winter, UTC+2.
     pub const KYIV: i64 = 7200;
     /// The plans in protocol/fixtures/state.json.
@@ -1415,6 +1512,45 @@ pub mod tests {
         }
         fn utc_offset(&self) -> i64 {
             KYIV
+        }
+        fn power_events(&self) -> Vec<PowerEvent> {
+            let e = |at, kind, source: Option<&str>| PowerEvent {
+                at,
+                kind,
+                by: None,
+                source: source.map(String::from),
+            };
+            vec![
+                e(1_765_990_000, PowerEventKind::Boot, None),
+                e(1_766_003_000, PowerEventKind::Wake, Some(NIC)),
+                e(1_766_000_002, PowerEventKind::Sleep, None),
+            ]
+        }
+        fn power_requests(&self) -> Vec<AwakeHolder> {
+            crate::history::requests("DISPLAY:\n[PROCESS] C:\\Apps\\chrome.exe\nVideo Wake Lock\n")
+        }
+        fn wake_armed(&self) -> (Vec<String>, Option<String>) {
+            let calls = self.calls.lock().unwrap();
+            let off = |n: &str| {
+                calls
+                    .iter()
+                    .rev()
+                    .find_map(|c| c.strip_prefix(&format!("wake {n} ")))
+                    == Some("false")
+            };
+            let armed = [NIC, "HID Keyboard Device"]
+                .into_iter()
+                .filter(|n| !off(n))
+                .map(String::from)
+                .collect();
+            (armed, Some(NIC.into()))
+        }
+        fn set_wake_device(&self, name: &str, armed: bool) -> Result<(), String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("wake {name} {armed}"));
+            Ok(())
         }
         fn logon_store(&self, password: &str) -> Result<String, crate::logon::VaultError> {
             match password {
@@ -1721,6 +1857,54 @@ pub mod tests {
             })
         );
         assert_eq!(s.power.quiet, None);
+    }
+
+    #[test]
+    fn history_matches_the_fixture_and_says_who_did_it() {
+        let r = rig();
+        assert_eq!(
+            r.ok("POST", "/v1/power", r#"{"action":"sleep"}"#).status,
+            204
+        );
+        wait_for(|| r.agent.lock().own.len() == 1);
+        let res = r.ok("GET", "/v1/power/history", "");
+        assert_eq!(res.status, 200);
+        let got: Value = serde_json::from_slice(&res.body).unwrap();
+        let want: Value =
+            serde_json::from_str(include_str!("../../protocol/fixtures/power-history.json"))
+                .unwrap();
+        // Before the phone turns the keyboard off, it is armed.
+        let mut before = want.clone();
+        before["wakeDevices"][1]["armed"] = json!(true);
+        assert_eq!(got, before);
+        let body = |name: &str, armed: bool| json!({"name": name, "armed": armed}).to_string();
+        assert_eq!(
+            r.ok("PUT", "/v1/power/wake-device", &body(NIC, false))
+                .status,
+            409
+        );
+        assert_eq!(
+            r.ok("PUT", "/v1/power/wake-device", &body("Nope", false))
+                .status,
+            404
+        );
+        let keyboard = "HID Keyboard Device";
+        assert_eq!(
+            r.ok("PUT", "/v1/power/wake-device", &body(keyboard, false))
+                .status,
+            204
+        );
+        let got: Value =
+            serde_json::from_slice(&r.ok("GET", "/v1/power/history", "").body).unwrap();
+        assert_eq!(got, want);
+        // Turned off from the phone, it stays listed so it can be allowed again.
+        assert_eq!(
+            r.ok("PUT", "/v1/power/wake-device", &body(keyboard, true))
+                .status,
+            204
+        );
+        assert_eq!(r.agent.history().wake_devices.len(), 2);
+        assert!(r.agent.history().wake_devices.iter().all(|d| d.armed));
     }
 
     #[test]

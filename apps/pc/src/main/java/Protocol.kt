@@ -36,6 +36,27 @@ data class PowerRule(val at: At, val action: TimerAction) {
     fun title() = "${action.label} at ${"%02d:%02d".format(at.hour, at.minute)}"
 }
 
+/** GET /v1/power/history (M11c): the last week, newest first; what keeps the PC awake; the devices that may wake it. */
+data class PowerHistory(val events: List<PowerEvent>, val holders: List<AwakeHolder>, val wakeDevices: List<WakeDevice>)
+
+enum class EventKind(val wire: String, val label: String) {
+    BOOT("boot", "Started"), SHUTDOWN("shutdown", "Shut down"), CRASH("crash", "Went off without shutting down"),
+    SLEEP("sleep", "Slept"), WAKE("wake", "Woke");
+    companion object { fun of(wire: String) = entries.firstOrNull { it.wire == wire } }
+}
+
+enum class By(val wire: String, val label: String) {
+    PHONE("phone", "from the phone"), TIMER("timer", "by the timer"), SCHEDULE("schedule", "by the schedule"), QUIET("quiet", "when it went quiet");
+    companion object { fun of(wire: String) = entries.firstOrNull { it.wire == wire } }
+}
+
+data class PowerEvent(val at: Long, val kind: EventKind, val by: By?, val source: String?)
+
+/** Something holding the PC ([kind] system, awaymode or execution) or its screen (display) awake. */
+data class AwakeHolder(val kind: String, val who: String, val reason: String?)
+
+data class WakeDevice(val name: String, val armed: Boolean, val network: Boolean)
+
 /** Sleep or shut down when downloads finish, work finishes and nobody touched the PC for [idleMinutes]. */
 data class Quiet(val action: TimerAction, val downloads: Boolean, val work: Boolean, val idleMinutes: Int?) {
     fun line(): String {
@@ -253,6 +274,31 @@ object Json {
             }
             else -> r.skipValue() } }
         return Monitor(cpu, memUsed, memTotal, gpu, disks, down, up, uptime, batteries)
+    }
+
+    fun history(text: String): PowerHistory = JsonReader(StringReader(text)).use { r ->
+        var events = emptyList<PowerEvent>(); var holders = emptyList<AwakeHolder>(); var devices = emptyList<WakeDevice>()
+        r.obj { key -> when (key) {
+            "events" -> events = r.list {
+                var at = 0L; var kind: EventKind? = null; var by: By? = null; var source: String? = null
+                r.obj { when (it) {
+                    "at" -> at = r.nextLong(); "kind" -> kind = EventKind.of(r.nextString())
+                    "by" -> by = r.stringOrNull()?.let(By::of); "source" -> source = r.stringOrNull(); else -> r.skipValue() } }
+                kind?.let { PowerEvent(at, it, by, source) }
+            }.filterNotNull()
+            "requests" -> holders = r.list {
+                var kind = ""; var who = ""; var reason: String? = null
+                r.obj { when (it) { "kind" -> kind = r.nextString(); "who" -> who = r.nextString(); "reason" -> reason = r.stringOrNull(); else -> r.skipValue() } }
+                AwakeHolder(kind, who, reason)
+            }
+            "wakeDevices" -> devices = r.list {
+                var name = ""; var armed = false; var network = false
+                r.obj { when (it) { "name" -> name = r.nextString(); "armed" -> armed = r.nextBoolean(); "network" -> network = r.nextBoolean(); else -> r.skipValue() } }
+                WakeDevice(name, armed, network)
+            }
+            else -> r.skipValue()
+        } }
+        PowerHistory(events, holders, devices)
     }
 
     fun info(text: String): PcInfo = JsonReader(StringReader(text)).use { r ->
