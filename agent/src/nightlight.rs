@@ -165,6 +165,32 @@ mod tests {
         );
     }
 
+    fn on() -> Vec<u8> {
+        unhex_fixture(include_str!("../../protocol/fixtures/nightlight-on.hex"))
+    }
+
+    /// Recorded right after `on()`, when Settings turned night light off again.
+    fn off_later() -> Vec<u8> {
+        unhex_fixture(include_str!(
+            "../../protocol/fixtures/nightlight-off-later.hex"
+        ))
+    }
+
+    #[test]
+    fn reads_what_settings_wrote_on_and_off() {
+        assert_eq!(read(&on()), Some(true));
+        assert_eq!(read(&off_later()), Some(false));
+        // Turning the recorded "on" off gives Windows' own "off" but for the stamp and the transition time,
+        // which Settings moved too; the agent keeps the old one.
+        let off = write(&on(), false, read_stamp(&off_later()) as i64).unwrap();
+        assert_eq!(off.len(), off_later().len());
+        let time_at = off.len() - 13;
+        assert_eq!(off[..time_at], off_later()[..time_at]);
+        assert_eq!(off[off.len() - 4..], off_later()[off.len() - 4..]);
+        // And back: exactly what Windows wrote.
+        assert_eq!(write(&off, true, read_stamp(&on()) as i64).unwrap(), on());
+    }
+
     #[test]
     fn refuses_other_shapes() {
         let good = off();

@@ -43,7 +43,8 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - Screen off is SC_MONITORPOWER through the helper's own window; Screen on is a one-pixel pointer move there and
   back, since any input wakes a monitor in standby. The console display state notification keeps the switch true.
 - Night light: the agent reads and writes only the CloudStore record shape recorded on the owner's PC
-  (`protocol/fixtures/nightlight-off.hex`, decoded in `agent/src/nightlight.rs`). Any other shape hides the switch.
+  (`protocol/fixtures/nightlight-*.hex`: off, then on and off again as Settings wrote them on 2026-12-20; decoded
+  in `agent/src/nightlight.rs`). Any other shape hides the switch.
 - The Refresh rate row uses the kit's SPEED symbol: the kit's symbol font has no monitor glyph, and a font change
   belongs upstream.
 
