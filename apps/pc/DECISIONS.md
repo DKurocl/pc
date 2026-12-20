@@ -346,3 +346,14 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   exact alarm, and the owner can change every step. Play waits for a media session because an app that starts
   with Windows offers one only some seconds after sign-in; the volume climb runs on the phone, which is awake for
   the scene anyway.
+
+## Listen on the phone (M13c)
+
+- A quiet 524 Hz tone measured on the default 48 kHz stereo output gave the same loopback amplitude before,
+  during and after endpoint mute. Other drivers are unverified. The helper keeps the endpoint reference for
+  restoration even if another output becomes default.
+- Control messages are ordered pipe events. Bounded channels drop frames for a slow listener without holding up
+  the helper. Silence keeps the stream alive and makes a disconnected phone detectable even between tracks.
+- Only an explicit start opens the mediaPlayback service. A lost stream ends the session without automatic
+  reconnection. The notification action and the page both stop listening. With notifications denied the page
+  remains available. The service gives up audio focus on exit.

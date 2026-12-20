@@ -209,6 +209,13 @@ class GalleryTest {
         compose.onNodeWithText("Media sleep timer").scrolled().performClick()
         capture("media-sleep", variant)
         compose.onNodeWithContentDescription("Back").performClick()
+        val beforeListen = ui.link
+        compose.onNodeWithText("Listen on the phone").scrolled().performClick()
+        capture("listen-update", variant)
+        ui = ui.copy(link = Link.Online(online.copy(version = AUDIO_AGENT), Via.HOME, "192.168.31.166"))
+        capture("listen", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(link = beforeListen)
         // Messages, speech, reminders and countdowns (docs/IDEAS.md 99, 100, 152, 153) need agent 1.14.0.
         val newer = Link.Online(online.copy(version = PLAY_AGENT), Via.HOME, "192.168.31.166")
         val older = ui.link

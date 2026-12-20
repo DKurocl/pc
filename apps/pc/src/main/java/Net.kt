@@ -137,6 +137,7 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     fun pair(secret: String, name: String): String =
         Json.pairToken(String(call("POST", "/v1/pair", Json.obj("secret" to secret, "name" to name))))
 
+    fun audio(mute: Boolean) = open("GET", if (mute) "/v1/audio?mute=1" else "/v1/audio", 3000, 6000)
     fun unpair() { call("DELETE", "/v1/pair") }
     fun power(a: PowerAction) { call("POST", "/v1/power", Json.obj("action" to a.wire)) }
     fun awake(minutes: Int) { call("PUT", "/v1/power/awake", Json.obj("minutes" to minutes)) }

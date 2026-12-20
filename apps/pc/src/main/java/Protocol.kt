@@ -185,6 +185,7 @@ enum class MediaAction(val wire: String) { PLAY_PAUSE("playpause"), NEXT("next")
 
 /** The first agent that knows media "play", messages, speech and reminders (M13b). */
 const val PLAY_AGENT = "1.14.0"
+const val AUDIO_AGENT = "1.15.0"
 
 /** A refusal from the agent: `{ "error": ..., "message": ... }` with its HTTP status. */
 class AgentError(val status: Int, val code: String, override val message: String) : Exception(message)

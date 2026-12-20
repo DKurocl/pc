@@ -292,6 +292,17 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   need agent 1.14.0; with an older one the page says so.
 - Fixtures: `state.json` (reminders), `message.json`, `reminder.json`.
 
+### 1.24 Listen on the phone (M13c)
+
+- Control, Sound, Listen on the phone starts playback of the default Windows output on the phone. The phone
+  remembers the optional "Mute the PC while listening" setting, off initially. Stop from this page or the
+  notification. Audio focus loss, unpairing, sleep, a lost connection or logging out also ends playback.
+- Agent 1.15.0: paired GET /v1/audio (add ?mute=1 for temporary mute). HTTP 200, no content length. Each frame
+  is a little-endian u32 sample rate, u32 byte length and 20 ms of signed 16-bit little-endian stereo PCM.
+  Fixture: audio.hex. The rate can change between frames when the PC changes output.
+- The helper uses WASAPI shared loopback only while requested. First listener starts capture, last stops it.
+  Only endpoints muted by capture are unmuted on release. No audio is stored.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on
@@ -316,7 +327,7 @@ lighting, fans, overlay) belongs to Omni in DKurocl/library, not here.
 - **Quick Settings tile "PC"**: shows Online or Asleep or off; when the PC is not up, a tap sends Wake; when it is
   up, a tap opens the app.
 - State refreshes while the app is open (a live stream from the agent, section 3); nothing runs in the background
-  and there is no foreground service. The tile asks only when it is visible.
+  except the explicitly started services described above. The tile asks only when it is visible.
 - Haptics, motion, light and dark, 200 % font: as FAMILY-STYLE says. Every screen and state (not paired, checking,
   asleep, online, timer running, nothing playing, several media sessions, Wake not set up) is in `GalleryTest`.
 

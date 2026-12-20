@@ -82,6 +82,9 @@ class Store(context: Context) {
 
     /** The touchpad's pointer speed, a multiplier of finger travel. */
     /** Whether the PC's media shows on the lock screen while PC is in the background (docs/IDEAS.md 16). */
+    fun muteListening(): Boolean = prefs.getBoolean("mute_listening", false)
+    fun muteListening(on: Boolean) { prefs.edit { putBoolean("mute_listening", on) } }
+
     fun lockMedia(): Boolean = prefs.getBoolean("lock_media", false)
     fun lockMedia(on: Boolean) { prefs.edit { putBoolean("lock_media", on) } }
 

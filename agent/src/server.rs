@@ -84,6 +84,12 @@ fn connection(agent: &Agent, tcp: TcpStream, config: Arc<ServerConfig>) -> io::R
                 }
             }
             Reply::Events => return events(agent, r.get_mut()),
+            Reply::Audio { phone, mute } => {
+                r.get_ref()
+                    .sock
+                    .set_write_timeout(Some(Duration::from_secs(3)))?;
+                return crate::audio_stream::serve(agent, &phone, mute, r.get_mut());
+            }
             Reply::Input { acks } => return input(agent, &mut r, acks),
         }
     }
@@ -406,6 +412,56 @@ mod tests {
         let mut s = BufReader::new(client(port, &fp));
         request(s.get_mut(), "GET", "/v1/state", Some(&token), "");
         assert_eq!(response(&mut s).0, 200);
+        agent.stop();
+    }
+
+    #[test]
+    fn audio_is_paired_live_and_ends_on_suspend() {
+        use crate::agent::tests::FakeHelper;
+        let (agent, port, fp) = start();
+        let open = agent
+            .on_helper_request("pair.open", &serde_json::json!({}))
+            .unwrap();
+        let qr = QrPayload::parse(open["uri"].as_str().unwrap()).unwrap();
+        let mut s = BufReader::new(client(port, &fp));
+        request(
+            s.get_mut(),
+            "POST",
+            "/v1/pair",
+            None,
+            &format!(r#"{{"secret":"{}","name":"Pixel"}}"#, qr.secret),
+        );
+        let token = serde_json::from_str::<PairResponse>(&response(&mut s).1)
+            .unwrap()
+            .token;
+        request(s.get_mut(), "GET", "/v1/audio", None, "");
+        assert_eq!(response(&mut s).0, 401);
+        request(s.get_mut(), "GET", "/v1/audio", Some(&token), "");
+        assert_eq!(response(&mut s).0, 503);
+        let h = Arc::new(FakeHelper::default());
+        agent.set_helper(Some(h.clone()));
+        request(s.get_mut(), "GET", "/v1/audio?mute=1", Some(&token), "");
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") {
+            assert_ne!(s.read_line(&mut head).unwrap(), 0);
+        }
+        assert!(head.starts_with("HTTP/1.1 200 ") && !head.contains("Content-Length"));
+        assert_eq!(h.notes.lock().unwrap().last().unwrap().1["mute"], true);
+        let expected =
+            crate::nightlight::unhex_fixture(include_str!("../../protocol/fixtures/audio.hex"));
+        let event = serde_json::json!({"rate":8000,"pcm":crate::proto::base64(&expected[8..])});
+        let version = agent.version();
+        agent.on_helper_event("audio", event.clone());
+        let mut actual = vec![0; expected.len()];
+        s.read_exact(&mut actual).unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(agent.version(), version);
+        agent.suspending();
+        agent.on_helper_event("audio", event);
+        let mut rest = vec![];
+        let _ = s.read_to_end(&mut rest);
+        assert!(rest.is_empty());
+        assert_eq!(h.notes.lock().unwrap().last().unwrap().0, "audio.stop");
         agent.stop();
     }
 

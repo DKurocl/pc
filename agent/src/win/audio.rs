@@ -413,7 +413,7 @@ pub fn program(pid: u32) -> Option<(String, String)> {
     Some((path.to_lowercase(), name.trim().to_string()))
 }
 
-fn device_id(d: &IMMDevice) -> windows::core::Result<String> {
+pub(super) fn device_id(d: &IMMDevice) -> windows::core::Result<String> {
     unsafe {
         let p = d.GetId()?;
         let s = p.to_string().unwrap_or_default();

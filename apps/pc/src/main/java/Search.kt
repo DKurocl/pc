@@ -35,6 +35,7 @@ object Search {
             "smart off download finished render asleep idle fall asleep")
         out += Found("Shortcuts", "For the app in front", Glyph.ADS_CLICK, Go.Open("hotkeys"), "hotkeys keys panel app macro deck")
         out += Found("Deck", "Scenes and shortcuts as big buttons", Glyph.APPS, Go.Open("deck"), "deck stream grid buttons macro")
+        out += Found("Listen on the phone", "Play the PC's audio here", Glyph.HEADPHONES, Go.Open("listen"), "sound audio headphones stream listen")
         out += Found("Microphone", "Mute, level and which one", Glyph.MIC, Go.Open("mic"), "microphone mic mute input")
         out += Found("Night volume limit", "Keep the PC quiet at night", Glyph.BEDTIME, Go.Open("night-limit"), "night volume limit quiet")
         out += Found("On the PC screen", "A message, speech, a reminder or a countdown on the PC", Glyph.TEXT_SNIPPET, Go.Open("pc-screen"),

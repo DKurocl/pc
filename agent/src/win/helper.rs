@@ -15,6 +15,7 @@ use windows::core::w;
 
 struct HelperHandler {
     audio: Audio,
+    loopback: super::loopback::Worker,
     media: Option<MediaControl>,
     ui: Poster,
 }
@@ -22,6 +23,8 @@ struct HelperHandler {
 impl Handler for HelperHandler {
     fn event(&self, op: &str, args: Value) {
         match op {
+            "audio.start" => self.loopback.set(Some(args["mute"] == true)),
+            "audio.stop" => self.loopback.set(None),
             "timer.warn" => {
                 if let Ok(t) = serde_json::from_value::<Timer>(args) {
                     self.ui.post(Post::TimerWarn(t));
@@ -143,7 +146,13 @@ pub fn run() -> Result<(), String> {
     let l = link.clone();
     super::display::start(ui, move |d| l.notify("display", json!(d)));
 
-    let handler = Arc::new(HelperHandler { audio, media, ui });
+    let loopback = super::loopback::Worker::new(link.clone());
+    let handler = Arc::new(HelperHandler {
+        audio,
+        media,
+        ui,
+        loopback,
+    });
     let l = link.clone();
     std::thread::spawn(move || {
         l.run(from_service, handler);

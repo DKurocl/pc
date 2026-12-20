@@ -1048,6 +1048,7 @@ class Remote(
     }
 
     override fun unpair() {
+        ListenService.stop(context)
         val link = ui.link as? Link.Online
         val p = store.paired()
         work.execute {

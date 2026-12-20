@@ -98,6 +98,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "mic" -> MicPage(ui, actions, { page = it }, back)
                 "mic-input" -> MicInputPage(ui, actions, back)
                 "night-limit" -> NightLimitPage(ui, actions, back)
+                "listen" -> ListenPage(ui, back)
                 "pc-screen" -> PcScreenPage(ui, actions, now, back)
                 "media-sleep" -> MediaSleepPage(ui, actions, back)
                 "refresh" -> RefreshPage(ui, actions, back)
@@ -369,6 +370,11 @@ private fun SoundGroup(state: PcState, actions: Actions, open: (String) -> Unit)
         { place -> SwitchRow(place, "Mute", null, sound.muted) { actions.mute(it) } },
         { place -> FamilyRow(place, "Output", output?.name ?: "No output", leading = { EntryIcon(Glyph.SPEAKER) },
             enabled = sound.outputs.isNotEmpty()) { open("output") } },
+        { place -> FamilyRow(place, "Listen on the phone", when {
+            ListenService.status.active -> "Listening"
+            !agentAtLeast(state.version, AUDIO_AGENT) -> "Needs PC Agent $AUDIO_AGENT"
+            else -> "Play the PC's audio here"
+        }, leading = { EntryIcon(Glyph.HEADPHONES) }) { open("listen") } },
         { place -> FamilyRow(place, "App volumes", appsLine(sound.apps), leading = { EntryIcon(Glyph.EQUALIZER) }) { open("apps") } },
         { place -> FamilyRow(place, "Microphone", sound.mic?.let { m -> (if (m.muted) "Muted, " else "") + (m.inputs.firstOrNull { it.isDefault }?.name ?: "${m.volume} %") } ?: "None",
             leading = { EntryIcon(Glyph.MIC) }) { open("mic") } },

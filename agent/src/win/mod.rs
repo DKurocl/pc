@@ -10,6 +10,7 @@ pub mod input;
 pub mod install;
 pub mod launch;
 pub mod logon;
+mod loopback;
 pub mod media;
 pub mod net;
 pub mod pipe;

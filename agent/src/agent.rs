@@ -78,6 +78,10 @@ pub enum Reply {
     Http(Response),
     /// Serve the events stream to this phone.
     Events,
+    Audio {
+        phone: String,
+        mute: bool,
+    },
     /// Switch to the input stream (SPEC.md 1.6): answer 101, then read frames; `acks` when the phone asked for them.
     Input {
         acks: bool,
@@ -135,6 +139,7 @@ pub struct Agent {
     changed: Condvar,
     timer_cv: Condvar,
     helper: Mutex<Option<Arc<dyn HelperLink>>>,
+    pub audio: crate::audio_stream::Hub,
 }
 
 fn load<T: DeserializeOwned>(dir: &Option<PathBuf>, name: &str) -> Option<T> {
@@ -210,6 +215,7 @@ impl Agent {
             changed: Condvar::new(),
             timer_cv: Condvar::new(),
             helper: Mutex::new(None),
+            audio: Default::default(),
         })
     }
 
@@ -319,10 +325,19 @@ impl Agent {
             .clone()
     }
 
+    pub fn listen(&self, mute: bool) -> Option<crate::audio_stream::Listener<'_>> {
+        let current = self.helper.lock().unwrap_or_else(|e| e.into_inner());
+        Some(self.audio.listen(current.as_ref()?.clone(), mute))
+    }
+
     /// The tray helper connected (`Some`) or left (`None`).
     pub fn set_helper(&self, link: Option<Arc<dyn HelperLink>>) {
         let connected = link.is_some();
-        *self.helper.lock().unwrap_or_else(|e| e.into_inner()) = link;
+        {
+            let mut current = self.helper.lock().unwrap_or_else(|e| e.into_inner());
+            self.audio.reset();
+            *current = link;
+        }
         let mut g = self.lock();
         if !connected {
             g.sound = None;
@@ -559,6 +574,10 @@ impl Agent {
         }
     }
 
+    pub fn paired(&self, phone: &str) -> bool {
+        self.lock().phones.iter().any(|p| p.id == phone)
+    }
+
     pub fn napping(&self) -> bool {
         self.lock().napping.is_some_and(|t| t.elapsed() < NAP_MAX)
     }
@@ -584,6 +603,15 @@ impl Agent {
         };
         let r = match route {
             ("GET", "/v1/events") => return Reply::Events,
+            ("GET", "/v1/audio") => {
+                if self.helper().is_none() {
+                    return Reply::Http(not_signed_in());
+                }
+                return Reply::Audio {
+                    phone,
+                    mute: req.query == "mute=1",
+                };
+            }
             ("GET", "/v1/input") => {
                 if !req
                     .header("upgrade")
@@ -1627,6 +1655,10 @@ impl Agent {
 
     /// A state change pushed by the helper.
     pub fn on_helper_event(&self, op: &str, args: Value) {
+        if op == "audio" {
+            self.audio.publish(&args);
+            return;
+        }
         let mut g = self.lock();
         match op {
             "sound" => {
@@ -2102,7 +2134,7 @@ pub mod tests {
             };
             match self.agent.handle(&req) {
                 Reply::Http(r) => r,
-                Reply::Events => Response::empty(299),
+                Reply::Events | Reply::Audio { .. } => Response::empty(299),
                 Reply::Input { .. } => Response::empty(101),
             }
         }
@@ -2879,7 +2911,7 @@ pub mod tests {
                 Reply::Http(resp) => resp.status,
                 Reply::Input { acks: true } => 101,
                 Reply::Input { acks: false } => 100,
-                Reply::Events => 0,
+                Reply::Events | Reply::Audio { .. } => 0,
             }
         };
         assert_eq!(send(None), 426);
