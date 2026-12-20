@@ -20,7 +20,20 @@ data class PcState(
     val launch: List<LaunchItem> = emptyList(),
     /** Read only while a phone listens on the events stream; null until the first reading. */
     val monitor: Monitor? = null,
+    val logon: Logon = Logon(null, null, false),
 )
+
+/** Signing in from the phone (SPEC.md 1.13). */
+data class Logon(
+    /** The Windows account whose password the PC keeps, if one is stored. */
+    val account: String?,
+    /** The screen PC Agent's sign-in tile sits on now, if the PC shows one. */
+    val screen: LogonScreen?,
+    /** Sign in by itself after a restart or Wake from the phone, then lock at once. */
+    val afterRestart: Boolean,
+)
+
+enum class LogonScreen { SIGN_IN, LOCKED }
 
 /** Monitoring (SPEC.md 1.10). Sizes in bytes, rates in bytes a second. */
 data class Monitor(
@@ -85,6 +98,7 @@ object Json {
         var display: Display? = null
         var launch = emptyList<LaunchItem>()
         var monitor: Monitor? = null
+        var logon = Logon(null, null, false)
         r.obj { key ->
             when (key) {
                 "pc" -> {
@@ -139,12 +153,20 @@ object Json {
                     kind?.let { LaunchItem(id, it, name, target) }
                 }.filterNotNull()
                 "monitor" -> monitor = r.orNull { monitor(r) }
+                "logon" -> logon = r.orNull {
+                    var account: String? = null; var screen: LogonScreen? = null; var after = false
+                    r.obj { when (it) {
+                        "account" -> account = r.stringOrNull()
+                        "screen" -> screen = when (r.stringOrNull()) { "signIn" -> LogonScreen.SIGN_IN; "locked" -> LogonScreen.LOCKED; else -> null }
+                        "afterRestart" -> after = r.nextBoolean(); else -> r.skipValue() } }
+                    Logon(account, screen, after)
+                } ?: logon
                 else -> r.skipValue()
             }
         }
         val (name, version, signedIn) = pc ?: error("no pc")
         PcState(name, version, signedIn, wake ?: Wake(false, emptyList(), "", null), addresses ?: Addresses(null, null, PORT),
-            timer, sound, media, display, launch, monitor)
+            timer, sound, media, display, launch, monitor, logon)
     }
 
     private fun monitor(r: JsonReader): Monitor {

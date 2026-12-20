@@ -25,6 +25,11 @@ pub trait System: Send + Sync + 'static {
     /// Starts reading the sensors (SPEC.md 1.10); dropped when no phone listens any more.
     fn sampler(&self) -> Box<dyn Sampler>;
     fn info(&self) -> Info;
+    /// Checks the password against the Windows account and keeps it sealed; returns the account's name.
+    fn logon_store(&self, password: &str) -> Result<String, crate::logon::VaultError>;
+    fn logon_clear(&self);
+    /// The account whose password is stored.
+    fn logon_account(&self) -> Option<String>;
 }
 
 /// Reads the counters; holds what reading needs open (the GPU library) while monitoring runs.
@@ -77,6 +82,7 @@ struct Inner {
     stopping: bool,
     /// When Windows said it is going to sleep; cleared when it wakes (or after [`NAP_MAX`], should no wake come).
     napping: Option<std::time::Instant>,
+    logon: crate::logon::Logons,
 }
 
 /// How long the agent counts the PC as going to sleep without hearing that it woke.
@@ -116,6 +122,14 @@ impl Agent {
         let timer: Option<Timer> = load(&dir, "timer.json").unwrap_or_default();
         let launch = load(&dir, "launch.json").unwrap_or_default();
         let relay = load(&dir, "relay.json");
+        let restarted = dir
+            .as_ref()
+            .is_some_and(|d| std::fs::remove_file(d.join(crate::logon::RESTART_MARK)).is_ok());
+        let logon = crate::logon::Logons::new(
+            sys.logon_account(),
+            load(&dir, crate::logon::SETTINGS).unwrap_or_default(),
+            restarted,
+        );
         Arc::new_cyclic(|me| Agent {
             sys,
             dir,
@@ -138,6 +152,7 @@ impl Agent {
                 relay,
                 stopping: false,
                 napping: None,
+                logon,
             }),
             changed: Condvar::new(),
             timer_cv: Condvar::new(),
@@ -259,10 +274,24 @@ impl Agent {
             .warned()
             .then(|| g.timers.current.clone())
             .flatten();
+        let lock = connected && g.logon.lock_due();
         self.bump(&mut g);
         drop(g);
         if let (true, Some(t)) = (connected, warn) {
             self.notify_helper("timer.warn", json!(t));
+        }
+        if lock {
+            // Signed in from the phone with lock: the session runs, behind the lock screen.
+            let me = self.me.upgrade();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                if let Some(h) = me.and_then(|m| m.helper()) {
+                    match h.call("lock", json!({})) {
+                        Ok(_) => crate::log("locked the session signed in from the phone"),
+                        Err(e) => crate::log(&format!("lock after sign-in failed: {e}")),
+                    }
+                }
+            });
         }
     }
 
@@ -274,6 +303,11 @@ impl Agent {
 
     pub fn state(&self) -> State {
         let g = self.lock();
+        let logon = LogonState {
+            account: g.logon.account.clone(),
+            screen: g.logon.screen(),
+            after_restart: g.logon.settings.after_restart,
+        };
         let (timer, sound, media, display, launch, monitor) = (
             g.timers.current.clone(),
             g.sound.clone(),
@@ -297,6 +331,7 @@ impl Agent {
             display,
             launch,
             monitor,
+            logon,
         }
     }
 
@@ -344,6 +379,110 @@ impl Agent {
         let mut g = self.lock();
         g.napping = None;
         self.bump(&mut g);
+    }
+
+    // ---- The sign-in tile (SPEC.md 1.13) ----
+
+    /// A sign-in tile connected; returns its id and where its go arrives.
+    pub fn logon_shown(&self, screen: LogonScreen) -> (u64, std::sync::mpsc::Receiver<()>) {
+        let mut g = self.lock();
+        let shown = g.logon.show(screen);
+        if g.logon.auto_go().is_some() {
+            crate::log("signing in by itself after the phone's restart");
+        }
+        self.bump(&mut g);
+        shown
+    }
+
+    pub fn logon_answer(&self, id: u64, status: i32) {
+        let mut g = self.lock();
+        g.logon.answer(id, status);
+        crate::log(&format!("sign-in answered {:#x}", status as u32));
+        self.bump(&mut g);
+    }
+
+    pub fn logon_gone(&self, id: u64) {
+        let mut g = self.lock();
+        g.logon.gone(id);
+        self.bump(&mut g);
+    }
+
+    fn logon_store(&self, password: &str) -> Result<Response, Response> {
+        use crate::logon::VaultError;
+        if password.is_empty() {
+            return Err(Response::error(400, "bad_request", "Type the password"));
+        }
+        let account = self.sys.logon_store(password).map_err(|e| match e {
+            VaultError::WrongPassword => {
+                Response::error(403, "wrong_password", "Windows did not take this password")
+            }
+            VaultError::NoAccount => {
+                Response::error(409, "no_account", "Sign in on the PC once first")
+            }
+            VaultError::Failed(m) => Response::error(500, "store_failed", &m),
+        })?;
+        let mut g = self.lock();
+        g.logon.account = Some(account);
+        self.bump(&mut g);
+        Ok(Response::empty(204))
+    }
+
+    fn logon_go(&self, phone: &str, lock: bool) -> Result<Response, Response> {
+        let mut g = self.lock();
+        if g.logon.account.is_none() {
+            return Err(Response::error(
+                409,
+                "no_password",
+                "Store the Windows password first",
+            ));
+        }
+        let name = g
+            .phones
+            .iter()
+            .find(|p| p.id == phone)
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        let Some(id) = g.logon.go(lock) else {
+            return Err(Response::error(
+                409,
+                "no_screen",
+                "The PC is not at the sign-in or lock screen",
+            ));
+        };
+        crate::log(&format!("sign-in asked by {name}"));
+        let deadline = std::time::Instant::now() + crate::logon::ANSWER_WAIT;
+        let answer = loop {
+            if let Some(a) = g.logon.answered(id) {
+                break Some(a);
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break None;
+            }
+            g = self
+                .changed
+                .wait_timeout(g, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        };
+        match answer {
+            Some(0) => Ok(Response::empty(204)),
+            Some(pc_logon::wire::STATUS_LOGON_FAILURE) => Err(Response::error(
+                403,
+                "wrong_password",
+                "Windows did not take the stored password. Store it again.",
+            )),
+            Some(s) => Err(Response::error(
+                500,
+                "sign_in_failed",
+                &format!("Windows answered {:#x}", s as u32),
+            )),
+            None => Err(Response::error(
+                504,
+                "no_answer",
+                "The sign-in screen did not answer",
+            )),
+        }
     }
 
     pub fn napping(&self) -> bool {
@@ -446,6 +585,26 @@ impl Agent {
                 self.call("display.nightlight", json!({"on": r.on}))
             }),
             ("GET", "/v1/info") => Ok(Response::json(200, &self.sys.info())),
+            ("PUT", "/v1/logon") => {
+                parse::<PasswordRequest>(req).and_then(|r| self.logon_store(&r.password))
+            }
+            ("DELETE", "/v1/logon") => {
+                self.sys.logon_clear();
+                let mut g = self.lock();
+                g.logon.account = None;
+                self.bump(&mut g);
+                Ok(Response::empty(204))
+            }
+            ("PUT", "/v1/logon/auto") => parse::<SwitchRequest>(req).map(|r| {
+                let mut g = self.lock();
+                g.logon.settings.after_restart = r.on;
+                self.save(crate::logon::SETTINGS, &g.logon.settings);
+                self.bump(&mut g);
+                Response::empty(204)
+            }),
+            ("POST", "/v1/logon/go") => {
+                parse::<GoRequest>(req).and_then(|r| self.logon_go(&phone, r.lock))
+            }
             ("PUT", "/v1/relay") => parse::<RelaySeen>(req).map(|r| {
                 let mut g = self.lock();
                 self.save("relay.json", &r);
@@ -617,6 +776,17 @@ impl Agent {
         Ok(Response::empty(204))
     }
 
+    /// Sleep, Restart or Shut down now. A restart leaves a mark, so the agent that starts next knows the phone
+    /// started it (and may sign in by itself, SPEC.md 1.13).
+    fn power_now(&self, action: TimerAction) -> Result<(), String> {
+        if action == TimerAction::Restart
+            && let Some(d) = &self.dir
+        {
+            let _ = std::fs::write(d.join(crate::logon::RESTART_MARK), b"");
+        }
+        self.sys.power(action)
+    }
+
     /// Answers the phone first: the action runs a moment after the response is written.
     fn run_power_later(&self, action: TimerAction) {
         let me = self.me.upgrade();
@@ -627,7 +797,7 @@ impl Agent {
         std::thread::spawn(move || {
             std::thread::sleep(delay);
             if let Some(me) = me
-                && let Err(e) = me.sys.power(action)
+                && let Err(e) = me.power_now(action)
             {
                 crate::log(&format!("power {action:?} failed: {e}"));
             }
@@ -843,7 +1013,7 @@ impl Agent {
                     drop(g);
                     self.notify_helper("timer.clear", json!({}));
                     crate::log(&format!("timer: {action:?}"));
-                    if let Err(e) = self.sys.power(action) {
+                    if let Err(e) = self.power_now(action) {
                         crate::log(&format!("timer {action:?} failed: {e}"));
                     }
                     g = self.lock();
@@ -931,7 +1101,21 @@ pub mod tests {
         fn info(&self) -> Info {
             serde_json::from_str(include_str!("../../protocol/fixtures/info.json")).unwrap()
         }
+        fn logon_store(&self, password: &str) -> Result<String, crate::logon::VaultError> {
+            match password {
+                PASSWORD => Ok("dkurocl".into()),
+                "no account" => Err(crate::logon::VaultError::NoAccount),
+                _ => Err(crate::logon::VaultError::WrongPassword),
+            }
+        }
+        fn logon_clear(&self) {}
+        fn logon_account(&self) -> Option<String> {
+            None
+        }
     }
+
+    /// The password in protocol/fixtures/logon-password.json.
+    pub const PASSWORD: &str = "correct horse battery staple";
 
     /// The samples recorded on the owner's PC, over and over.
     struct Recorded(usize);
@@ -1625,6 +1809,137 @@ pub mod tests {
         assert_eq!(again.state().timer.unwrap().due_unix, now + 600);
         let phones = std::fs::read_to_string(dir.join("phones.json")).unwrap();
         assert!(!phones.contains(&r.token));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn stores_the_password_and_signs_in_through_the_tile() {
+        let r = rig();
+        let state =
+            || -> State { serde_json::from_slice(&r.ok("GET", "/v1/state", "").body).unwrap() };
+        assert_eq!(state().logon, LogonState::default());
+        let go = include_str!("../../protocol/fixtures/logon-go.json");
+        assert_eq!(
+            r.ok("POST", "/v1/logon/go", go).status,
+            409,
+            "no password yet"
+        );
+        assert_eq!(
+            r.ok("PUT", "/v1/logon", r#"{"password":"nope"}"#).status,
+            403
+        );
+        assert_eq!(
+            r.ok("PUT", "/v1/logon", r#"{"password":"no account"}"#)
+                .status,
+            409
+        );
+        assert_eq!(r.ok("PUT", "/v1/logon", r#"{"password":""}"#).status, 400);
+        let stored = include_str!("../../protocol/fixtures/logon-password.json");
+        assert_eq!(r.ok("PUT", "/v1/logon", stored).status, 204);
+        assert_eq!(state().logon.account.as_deref(), Some("dkurocl"));
+        assert_eq!(r.send("PUT", "/v1/logon", None, stored).status, 401);
+
+        let no_screen = r.ok("POST", "/v1/logon/go", go);
+        assert_eq!(
+            (no_screen.status, error_code(&no_screen)),
+            (409, "no_screen".into())
+        );
+
+        // A tile on the lock screen takes the go and Windows answers; then a wrong password.
+        let (id, rx) = r.agent.logon_shown(LogonScreen::Locked);
+        assert_eq!(state().logon.screen, Some(LogonScreen::Locked));
+        let a = r.agent.clone();
+        let tile = std::thread::spawn(move || {
+            rx.recv().unwrap();
+            a.logon_answer(id, 0);
+            rx.recv().unwrap();
+            a.logon_answer(id, pc_logon::wire::STATUS_LOGON_FAILURE);
+        });
+        assert_eq!(
+            r.ok("POST", "/v1/logon/go", r#"{"lock":false}"#).status,
+            204
+        );
+        let wrong = r.ok("POST", "/v1/logon/go", "{}");
+        assert_eq!(
+            (wrong.status, error_code(&wrong)),
+            (403, "wrong_password".into())
+        );
+        tile.join().unwrap();
+        r.agent.logon_gone(id);
+        assert_eq!(state().logon.screen, None);
+
+        assert_eq!(r.ok("DELETE", "/v1/logon", "").status, 204);
+        assert_eq!(state().logon.account, None);
+    }
+
+    fn error_code(r: &Response) -> String {
+        serde_json::from_slice::<Value>(&r.body).unwrap()["error"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn a_sign_in_with_lock_locks_the_new_session() {
+        let r = rig();
+        let stored = include_str!("../../protocol/fixtures/logon-password.json");
+        assert_eq!(r.ok("PUT", "/v1/logon", stored).status, 204);
+        let (id, rx) = r.agent.logon_shown(LogonScreen::SignIn);
+        let a = r.agent.clone();
+        let tile = std::thread::spawn(move || {
+            rx.recv().unwrap();
+            a.logon_answer(id, 0);
+        });
+        let go = include_str!("../../protocol/fixtures/logon-go.json");
+        assert_eq!(r.ok("POST", "/v1/logon/go", go).status, 204);
+        tile.join().unwrap();
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let locked = || h.calls.lock().unwrap().iter().any(|(op, _)| op == "lock");
+        let start = std::time::Instant::now();
+        while !locked() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(locked());
+        // The next session is left alone.
+        r.agent.set_helper(None);
+        let h2 = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h2.clone()));
+        std::thread::sleep(Duration::from_millis(1800));
+        assert!(h2.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn signs_in_by_itself_after_the_phones_restart_when_asked() {
+        let dir = std::env::temp_dir().join(format!("pc-logon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let r = rig_in(Some(dir.clone()));
+        assert_eq!(r.ok("PUT", "/v1/logon/auto", r#"{"on":true}"#).status, 204);
+        assert!(r.agent.state().logon.after_restart);
+        assert_eq!(
+            r.ok("POST", "/v1/power", r#"{"action":"restart"}"#).status,
+            204
+        );
+        wait_for(|| r.powered.lock().unwrap().contains(&TimerAction::Restart));
+        assert!(dir.join(crate::logon::RESTART_MARK).exists());
+        r.agent.stop();
+
+        // The agent that starts after the restart.
+        let r = rig_in(Some(dir.clone()));
+        assert!(!dir.join(crate::logon::RESTART_MARK).exists());
+        let stored = include_str!("../../protocol/fixtures/logon-password.json");
+        assert_eq!(r.ok("PUT", "/v1/logon", stored).status, 204);
+        let (_, rx) = r.agent.logon_shown(LogonScreen::SignIn);
+        assert!(rx.try_recv().is_ok(), "went by itself");
+        r.agent.stop();
+
+        // A start nobody asked for signs in by nothing.
+        let r = rig_in(Some(dir.clone()));
+        assert_eq!(r.ok("PUT", "/v1/logon", stored).status, 204);
+        let (_, rx) = r.agent.logon_shown(LogonScreen::SignIn);
+        assert!(rx.try_recv().is_err());
+        r.agent.stop();
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -133,13 +133,23 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 
 - After Wake or a restart the PC sits at the sign-in screen, where the helper does not run, so input, media, sound
   per app, launch and the tray cannot work. The owner wants the PC usable from the phone right after it boots.
-- Sign-in from the phone: a Windows credential provider (a COM DLL from the agent, registered by `pc-agent install`)
-  adds a "PC" tile to the sign-in and lock screens. The owner stores their Windows password once, from the phone,
+- Sign-in from the phone: a Windows credential provider (`pc_logon.dll`, a COM DLL beside `pc-agent.exe`, copied and
+  registered by `pc-agent install`, removed by `uninstall`) sits on the sign-in and lock screens. It shows no tile of
+  its own until the phone asks, so nobody at the PC sees or can pick it; then it offers one tile, which LogonUI signs
+  in with at once. The owner stores their Windows password once, from the phone,
   encrypted with DPAPI for the machine and readable only by the PCAgent service. When the paired phone asks
   ("Sign in" or "Unlock"), the service tells the provider over a local pipe and Windows signs in as usual.
   Works for a Microsoft account password; Windows Hello PIN cannot be used this way, and the owner is told so.
 - Optional, off by default: sign in automatically after a boot that the phone or a schedule started, then lock at
   once, so the session runs locked and the helper is up while the screen still asks for a password.
+- The tile talks to the service over `\\.\pipe\pc-agent-logon` (SYSTEM only), and takes orders only from the
+  process that runs the PCAgent service. The password crosses no pipe: the tile reads the sealed file itself.
+- API: `PUT /v1/logon {password}` (the agent checks it with Windows first: 403 `wrong_password`), `DELETE /v1/logon`,
+  `PUT /v1/logon/auto {on}`, `POST /v1/logon/go {lock}` (204 once Windows signed in; 409 `no_password` or `no_screen`,
+  403 `wrong_password`, 504 `no_answer`). State: `logon {account, screen: signIn|locked|null, afterRestart}`.
+  Fixtures: `logon-password.json`, `logon-go.json`, `state.json`.
+- "After a boot the phone started": a restart from the phone (now or by its timer) leaves a mark the next agent reads;
+  a Wake from the phone is known to the phone, which asks for the sign-in itself when the PC shows up.
 - Lock is always one tap. Every sign-in and unlock is logged with which phone asked; a phone that is forgotten
   loses the ability at once; nothing works unless the request comes over the pinned, paired channel.
 

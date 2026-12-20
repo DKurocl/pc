@@ -23,6 +23,39 @@ pub struct State {
     pub launch: Vec<crate::launch::Item>,
     #[serde(default)]
     pub monitor: Option<Monitor>,
+    /// Signing in from the phone (SPEC.md 1.13).
+    #[serde(default)]
+    pub logon: LogonState,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LogonState {
+    /// The Windows account whose password is stored, if one is.
+    pub account: Option<String>,
+    /// The screen PC Agent's sign-in tile sits on now, if the PC shows one.
+    pub screen: Option<LogonScreen>,
+    /// Sign in by itself after a restart the phone started, then lock at once.
+    pub after_restart: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LogonScreen {
+    SignIn,
+    Locked,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct PasswordRequest {
+    pub password: String,
+}
+
+#[derive(Deserialize, Debug)]
+pub struct GoRequest {
+    /// Lock right after signing in, so the session runs behind the lock screen.
+    #[serde(default)]
+    pub lock: bool,
 }
 
 /// Monitoring (SPEC.md 1.10): read only while a phone listens on the events stream.

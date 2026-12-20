@@ -131,6 +131,7 @@ pub fn install() -> Result<(), String> {
         copied?;
     }
     lock_down_data(&super::data_dir())?;
+    install_tile(&dir)?;
 
     let bin = format!("\"{}\" service", target.display());
     if service_exists() {
@@ -210,6 +211,81 @@ pub fn install() -> Result<(), String> {
     Ok(())
 }
 
+const PROVIDERS: &str =
+    r"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers";
+const CLASSES: &str = r"HKLM\SOFTWARE\Classes\CLSID";
+
+/// Copies the sign-in tile's DLL from beside this program and registers it with LogonUI (SPEC.md 1.13).
+/// LogonUI may hold the old DLL while a lock or sign-in screen shows: then it is moved aside and goes at the next start.
+fn install_tile(dir: &Path) -> Result<(), String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let from = me.with_file_name(pc_logon::wire::DLL);
+    let target = dir.join(pc_logon::wire::DLL);
+    if !from.exists() {
+        return Err(format!(
+            "{} is not beside pc-agent.exe",
+            pc_logon::wire::DLL
+        ));
+    }
+    if !same_file(&from, &target) && std::fs::copy(&from, &target).is_err() {
+        let aside = dir.join(format!("{}.old", pc_logon::wire::DLL));
+        let _ = std::fs::remove_file(&aside);
+        std::fs::rename(&target, &aside).map_err(|e| format!("{}: {e}", target.display()))?;
+        delete_at_restart(&aside);
+        std::fs::copy(&from, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    }
+    let class = format!(r"{CLASSES}\{}", pc_logon::wire::CLSID_TEXT);
+    let dll = target.display().to_string();
+    for args in [
+        vec!["add", &class, "/ve", "/d", "PC Agent sign-in", "/f"],
+        vec![
+            "add",
+            &format!(r"{class}\InprocServer32"),
+            "/ve",
+            "/d",
+            &dll,
+            "/f",
+        ],
+        vec![
+            "add",
+            &format!(r"{class}\InprocServer32"),
+            "/v",
+            "ThreadingModel",
+            "/d",
+            "Apartment",
+            "/f",
+        ],
+        vec![
+            "add",
+            &format!(r"{PROVIDERS}\{}", pc_logon::wire::CLSID_TEXT),
+            "/ve",
+            "/d",
+            "PC Agent",
+            "/f",
+        ],
+    ] {
+        run("reg.exe", &args)?;
+    }
+    Ok(())
+}
+
+fn uninstall_tile() {
+    for key in [
+        format!(r"{PROVIDERS}\{}", pc_logon::wire::CLSID_TEXT),
+        format!(r"{CLASSES}\{}", pc_logon::wire::CLSID_TEXT),
+    ] {
+        let _ = run("reg.exe", &["delete", &key, "/f"]);
+    }
+}
+
+fn delete_at_restart(path: &Path) {
+    use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
+    let p = super::wide(&path.display().to_string());
+    unsafe {
+        let _ = MoveFileExW(super::pcwstr(&p), None, MOVEFILE_DELAY_UNTIL_REBOOT);
+    }
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
@@ -225,6 +301,7 @@ pub fn uninstall() -> Result<(), String> {
         stop_service();
         sc(&["delete", super::SERVICE_NAME])?;
     }
+    uninstall_tile();
     let _ = run(
         "netsh.exe",
         &[
@@ -245,13 +322,25 @@ pub fn uninstall() -> Result<(), String> {
         .as_ref()
         .is_some_and(|m| m.starts_with(&dir) || same_file(m, &dir.join("pc-agent.exe")));
     if dir.exists() {
+        // LogonUI may still hold the tile's DLL; it goes at the next start then.
+        for name in [
+            pc_logon::wire::DLL.to_string(),
+            format!("{}.old", pc_logon::wire::DLL),
+        ] {
+            let f = dir.join(name);
+            if f.exists() && std::fs::remove_file(&f).is_err() {
+                delete_at_restart(&f);
+            }
+        }
         if running_from_install {
             println!(
                 "Delete {} after this window closes (it holds this program).",
                 dir.display()
             );
         } else {
-            std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            if let Err(e) = std::fs::remove_dir_all(&dir) {
+                println!("{} goes at the next start ({e}).", dir.display());
+            }
         }
     }
     println!("PC Agent is removed. The adapter's wake settings are left on.");

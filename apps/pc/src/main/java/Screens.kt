@@ -57,10 +57,10 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
         ui.paired == null && page != "licences" -> null
         else -> page
     }
-    val parent = { k: String? -> when (k) { "licences" -> if (ui.paired != null) "settings" else null; "launch-add" -> "launch"; "relay-address" -> "settings"; else -> null } }
+    val parent = { k: String? -> when (k) { "licences" -> if (ui.paired != null) "settings" else null; "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; else -> null } }
     val back = { if (ui.pending != null) actions.cancelPair() else page = parent(page) }
     Box(modifier.fillMaxSize()) {
-        PageHost(shown, parent, { k -> when (k) { null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add" -> 2; "relay-address" -> 2; else -> 1 } }, back) { key ->
+        PageHost(shown, parent, { k -> when (k) { null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add" -> 2; "relay-address", "logon-password" -> 2; else -> 1 } }, back) { key ->
             when (key) {
                 "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }
                 "timer" -> TimerPage(actions, now, back)
@@ -72,8 +72,9 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "launch" -> LaunchPage(ui, actions, { page = "launch-add" }, back)
                 "launch-add" -> LaunchAddPage(ui, actions, back)
                 "info" -> InfoPage(ui, actions, back)
-                "settings" -> SettingsPage(ui, actions, { page = "licences" }, { page = "relay-address" }, back)
+                "settings" -> SettingsPage(ui, actions, { page = it }, back)
                 "relay-address" -> ui.relay?.let { RelayAddressPage(it, actions, back) }
+                "logon-password" -> LogonPasswordPage(ui, actions, back)
                 "licences" -> LicencesPage(back)
                 else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now) { page = it }
             }
@@ -172,9 +173,24 @@ private fun StatusCard(ui: Ui, actions: Actions) {
         }
         is Link.Online -> {
             val good = Status.good()
+            val logon = link.state.logon
+            val locked = logon.screen == LogonScreen.LOCKED
             HeroCard(container = good.paper) {
                 Text(if (link.via == Via.HOME) "Online at home" else "Online through Tailscale", color = good.ink, style = MaterialTheme.typography.titleLarge)
-                Text(if (link.state.signedIn) "Someone is signed in" else "At the sign-in screen", color = good.ink, style = MaterialTheme.typography.bodyMedium)
+                Text(when {
+                    locked -> "Locked"
+                    link.state.signedIn -> "Someone is signed in"
+                    else -> "At the sign-in screen"
+                }, color = good.ink, style = MaterialTheme.typography.bodyMedium)
+                if (logon.screen != null) {
+                    if (logon.account != null) {
+                        FamilyButton(if (locked) "Unlock" else "Sign in", actions::signIn, Modifier.padding(top = 8.dp), kind = ButtonKind.PRIMARY,
+                            glyph = if (locked) Glyph.LOCK_OPEN else Glyph.VPN_KEY, busy = ui.signingIn)
+                    } else {
+                        Text("Store the Windows password in Settings to ${if (locked) "unlock" else "sign in"} from here.", color = good.ink,
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
         }
         Link.Asleep -> {
@@ -727,7 +743,7 @@ private fun RefreshPage(ui: Ui, actions: Actions, back: () -> Unit) {
 // ---- Settings ----
 
 @Composable
-private fun SettingsPage(ui: Ui, actions: Actions, licences: () -> Unit, relayAddress: () -> Unit, back: () -> Unit) {
+private fun SettingsPage(ui: Ui, actions: Actions, open: (String) -> Unit, back: () -> Unit) {
     val p = ui.paired ?: return
     var asking by remember { mutableStateOf(false) }
     val version = ((ui.link as? Link.Online)?.state?.version) ?: p.version
@@ -750,12 +766,13 @@ private fun SettingsPage(ui: Ui, actions: Actions, licences: () -> Unit, relayAd
         ) else listOf(
             { place -> FamilyRow(place, "Relay", "${relay.name}, ${relay.lan} at home") },
             { place -> FamilyRow(place, "Address from outside", relay.public ?: "Not set. Wake from away needs it.",
-                leading = { EntryIcon(Glyph.EDIT) }) { relayAddress() } },
+                leading = { EntryIcon(Glyph.EDIT) }) { open("relay-address") } },
             { place -> FamilyRow(place, "Forget the relay", "Wake works only at home again", danger = true,
                 leading = { EntryIcon(Glyph.DELETE) }) { actions.forgetRelay() } },
         ))
+        (ui.link as? Link.Online)?.state?.logon?.let { logon -> SignInGroup(logon, actions) { open("logon-password") } }
         FamilyGroup("About", listOf(
-            { place -> FamilyRow(place, "Licences", "Fonts, symbols and the QR reader", leading = { EntryIcon(Glyph.DESCRIPTION) }) { licences() } },
+            { place -> FamilyRow(place, "Licences", "Fonts, symbols and the QR reader", leading = { EntryIcon(Glyph.DESCRIPTION) }) { open("licences") } },
             { place -> FamilyRow(place, "PC", "Version ${BuildConfigVersion.name(LocalContext.current)}") },
         ))
     }
@@ -763,6 +780,39 @@ private fun SettingsPage(ui: Ui, actions: Actions, licences: () -> Unit, relayAd
         confirmButton = { FamilyButton("Unpair", { asking = false; actions.unpair() }, kind = ButtonKind.TEXT) },
         dismissButton = { FamilyButton("Cancel", { asking = false }, kind = ButtonKind.TEXT) }) {
         Text("To control it again, pair from the PC's tray.")
+    }
+}
+
+/** Signing in from the phone (SPEC.md 1.13): the stored Windows password and signing in by itself after a restart. */
+@Composable
+private fun SignInGroup(logon: Logon, actions: Actions, password: () -> Unit) {
+    val rows = mutableListOf<@Composable (RowPlace) -> Unit>(
+        { place -> FamilyRow(place, "Windows password", logon.account?.let { "Stored for $it" } ?: "Not stored. Sign in and Unlock need it.",
+            leading = { EntryIcon(Glyph.VPN_KEY) }) { password() } },
+        { place -> SwitchRow(place, "Sign in after a restart or Wake", "Then locks at once, so apps and the tray run behind the lock screen",
+            checked = logon.afterRestart && logon.account != null, enabled = logon.account != null) { actions.logonAuto(it) } },
+    )
+    if (logon.account != null) rows += { place -> FamilyRow(place, "Remove the password", "The PC forgets it", danger = true,
+        leading = { EntryIcon(Glyph.DELETE) }) { actions.forgetLogon() } }
+    FamilyGroup("Sign in from the phone", rows)
+}
+
+/** Stores the Windows password on the PC, which checks it with Windows first. */
+@Composable
+private fun LogonPasswordPage(ui: Ui, actions: Actions, back: () -> Unit) {
+    var text by remember { mutableStateOf(TextFieldValue()) }
+    val saving = ui.logonSave
+    LaunchedEffect(saving) { if (saving is Fetch.Ready) { actions.logonSaveSeen(); back() } }
+    DisposableEffect(Unit) { onDispose { actions.logonSaveSeen() } }
+    val save = { if (text.text.isNotEmpty()) actions.storeLogon(text.text) }
+    PageScaffold("Windows password", back) {
+        Text("The password you sign in to Windows with. The PC keeps it encrypted, readable only by PC Agent, and uses it when this phone asks to sign in or unlock.",
+            style = MaterialTheme.typography.bodyLarge)
+        Text("A Windows Hello PIN does not work here: use the account's password.", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FamilyTextField(text, { text = it }, "Password", singleLine = true, imeAction = ImeAction.Done, onImeAction = { save() }, secret = true)
+        if (saving is Fetch.Failed) Text(saving.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        FamilyButton("Save", save, kind = ButtonKind.PRIMARY, glyph = Glyph.CHECK, enabled = text.text.isNotEmpty(), busy = saving == Fetch.Loading)
     }
 }
 

@@ -8,6 +8,7 @@ mod http;
 mod input;
 mod launch;
 mod link;
+mod logon;
 mod nightlight;
 mod pairing;
 mod proto;

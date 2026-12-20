@@ -191,16 +191,23 @@ jobs:
           if ((Get-Service PCAgent).Status -ne 'Running') { throw 'service is not running' }
           $code = curl.exe -sk -o NUL -w '%{http_code}' https://127.0.0.1:47600/v1/state
           if ($code -ne '401') { throw "status request answered $code, expected 401" }
+          $tile = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\{40B96FC4-A0D8-4F4E-967F-AEE2B7F6F26A}'
+          if (-not (Test-Path $tile)) { throw 'sign-in tile not registered' }
+          $dll = (Get-ItemProperty 'HKLM:\SOFTWARE\Classes\CLSID\{40B96FC4-A0D8-4F4E-967F-AEE2B7F6F26A}\InprocServer32').'(default)'
+          if (-not (Test-Path $dll)) { throw "sign-in tile DLL missing at $dll" }
           & "$env:ProgramFiles\PC Agent\pc-agent.exe" uninstall
           if ($LASTEXITCODE -ne 0) { throw "uninstall exit $LASTEXITCODE" }
           Start-Sleep 2
           if (Get-Service PCAgent -ErrorAction SilentlyContinue) { throw 'service left behind' }
           if (Test-Path "$env:ProgramData\PC Agent") { throw 'data left behind' }
           if (Get-NetFirewallRule -DisplayName 'PC Agent' -ErrorAction SilentlyContinue) { throw 'firewall rule left behind' }
+          if (Test-Path $tile) { throw 'sign-in tile left registered' }
       - uses: actions/upload-artifact@v4
         with:
           name: pc-agent
-          path: agent/target/release/pc-agent.exe
+          path: |
+            agent/target/release/pc-agent.exe
+            agent/target/release/pc_logon.dll
           if-no-files-found: error
 
   release:

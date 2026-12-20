@@ -45,6 +45,15 @@ impl System for WinSystem {
     fn sampler(&self) -> Box<dyn crate::agent::Sampler> {
         Box::new(WinSampler(super::sensors::Nvml::open()))
     }
+    fn logon_store(&self, password: &str) -> Result<String, crate::logon::VaultError> {
+        super::logon::store(password)
+    }
+    fn logon_clear(&self) {
+        super::logon::clear()
+    }
+    fn logon_account(&self) -> Option<String> {
+        super::logon::account()
+    }
     fn info(&self) -> crate::proto::Info {
         super::sensors::info()
     }
@@ -114,6 +123,11 @@ pub fn start(dir: PathBuf, supervise: bool) -> Result<Core, String> {
             crate::log("helper left");
         }
     });
+
+    if supervise {
+        let a = agent.clone();
+        std::thread::spawn(move || super::logon::serve(a));
+    }
 
     let dns = super::dnssd::announce(&super::computer_name(), &agent.fingerprint)
         .map_err(|e| crate::log(&format!("DNS-SD: {e}")))

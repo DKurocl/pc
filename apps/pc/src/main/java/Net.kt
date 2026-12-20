@@ -162,6 +162,11 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     fun info(): PcInfo = Json.info(String(call("GET", "/v1/info", readMs = 15_000)))
     fun relaySeen(name: String, seenUnix: Long) { call("PUT", "/v1/relay", Json.obj("name" to name, "seenUnix" to seenUnix)) }
     fun relayForgotten() { call("DELETE", "/v1/relay") }
+    fun storeLogon(password: String) { call("PUT", "/v1/logon", Json.obj("password" to password), readMs = 15_000) }
+    fun forgetLogon() { call("DELETE", "/v1/logon") }
+    fun logonAuto(on: Boolean) { call("PUT", "/v1/logon/auto", Json.obj("on" to on)) }
+    /** Waits for Windows' answer, which the agent waits up to 20 s for. */
+    fun signIn(lock: Boolean) { call("POST", "/v1/logon/go", Json.obj("lock" to lock), readMs = 25_000) }
     fun art(session: String): ByteArray = call("GET", "/v1/media/art?session=" + java.net.URLEncoder.encode(session, "UTF-8").replace("+", "%20"))
 
     /**

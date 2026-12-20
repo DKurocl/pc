@@ -153,6 +153,17 @@ class ProtocolTest {
         assertTrue(RelayCode.isOld(old))
     }
 
+    @Test fun logonMatchesFixtures() {
+        val s = Json.state(fixture("state.json"))
+        assertEquals(Logon("dkurocl", null, false), s.logon)
+        assertEquals(Logon(null, null, false), Json.state(fixture("state-asleep-helper.json")).logon)
+        val locked = Json.state(fixture("state.json").replace("\"screen\": null", "\"screen\": \"locked\""))
+        assertEquals(LogonScreen.LOCKED, locked.logon.screen)
+        assertEquals(JSONObject(fixture("logon-password.json")).toString(),
+            JSONObject(Json.obj("password" to "correct horse battery staple")).toString())
+        assertEquals(JSONObject(fixture("logon-go.json")).toString(), JSONObject(Json.obj("lock" to true)).toString())
+    }
+
     @Test fun relayUpMatchesFixture() {
         val f = JSONObject(fixture("relay-up.json"))
         val req = f.getJSONObject("request")

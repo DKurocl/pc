@@ -299,7 +299,7 @@ pub fn sample(nvml: Option<&Nvml>, with_batteries: bool) -> Sample {
     }
 }
 
-fn reg_string(key: &str, name: &str) -> String {
+pub(crate) fn reg_string(key: &str, name: &str) -> String {
     let (k, n) = (wide(key), wide(name));
     let mut buf = [0u16; 256];
     let mut len = (buf.len() * 2) as u32;

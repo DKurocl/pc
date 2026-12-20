@@ -76,6 +76,10 @@ data class Ui(
     val choices: Fetch<LaunchChoices> = Fetch.Off,
     /** The PC info page, read when it opens. */
     val info: Fetch<PcInfo> = Fetch.Off,
+    /** Storing the Windows password: Ready once the PC took it. */
+    val logonSave: Fetch<Unit> = Fetch.Off,
+    /** A sign-in or unlock the phone asked for is under way. */
+    val signingIn: Boolean = false,
 )
 
 /** Something a page asks the PC for once, when it opens. */
@@ -115,6 +119,11 @@ interface Actions {
     fun unpair()
     fun forgetRelay()
     fun relayPublic(endpoint: String?)
+    fun storeLogon(password: String)
+    fun logonSaveSeen()
+    fun forgetLogon()
+    fun logonAuto(on: Boolean)
+    fun signIn()
     fun openInput()
     fun closeInput()
     fun input(input: Input)
@@ -128,6 +137,11 @@ interface Actions {
         override fun wake() {}
         override fun forgetRelay() {}
         override fun relayPublic(endpoint: String?) {}
+        override fun storeLogon(password: String) {}
+        override fun logonSaveSeen() {}
+        override fun forgetLogon() {}
+        override fun logonAuto(on: Boolean) {}
+        override fun signIn() {}
         override fun power(action: PowerAction) {}
         override fun setTimer(action: TimerAction, dueUnix: Long) {}
         override fun cancelTimer() {}
@@ -289,6 +303,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
         }
         fetchArt(link)
         resumeInput()
+        signInAfterWake(link)
     }
 
     private val artWanted = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -414,6 +429,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
         if (!home && relay == null) { messages.show("Wake works only at home, or through a relay"); return }
         if (p.mac.isEmpty()) { messages.show("The PC has no wired network for Wake"); return }
         val g = generation
+        signInAfterWake = System.currentTimeMillis() + 5 * 60_000
         update { it.copy(waking = 0) }
         work.execute {
             if (home) {
@@ -443,6 +459,64 @@ class Remote(private val context: Context, val messages: Messages, private val o
     }
 
     override fun power(action: PowerAction) = control(action.name.lowercase()) { it.power(action) }
+
+    override fun storeLogon(password: String) {
+        val link = ui.link as? Link.Online
+        val p = store.paired()
+        if (link == null || p == null) { update { it.copy(logonSave = Fetch.Failed("The PC is not answering")) }; return }
+        update { it.copy(logonSave = Fetch.Loading) }
+        work.execute {
+            val f: Fetch<Unit> = try {
+                agent(p, link.address).storeLogon(password)
+                messages.show("Password stored on the PC")
+                Fetch.Ready(Unit)
+            } catch (e: AgentError) {
+                Fetch.Failed(e.message)
+            } catch (_: Exception) {
+                Fetch.Failed("The PC is not answering")
+            }
+            update { it.copy(logonSave = f) }
+        }
+    }
+
+    override fun logonSaveSeen() { update { it.copy(logonSave = Fetch.Off) } }
+    override fun forgetLogon() = control("forget the password") { it.forgetLogon(); messages.show("Password removed from the PC") }
+    override fun logonAuto(on: Boolean) = control("change the setting") { it.logonAuto(on) }
+
+    override fun signIn() {
+        val link = ui.link as? Link.Online ?: return
+        val locked = link.state.logon.screen == LogonScreen.LOCKED
+        if (ui.signingIn || store.paired() == null) return
+        update { it.copy(signingIn = true) }
+        control(if (locked) "unlock" else "sign in") {
+            try {
+                it.signIn(lock = false)
+                messages.show(if (locked) "Unlocked" else "Signed in")
+            } finally {
+                update { u -> u.copy(signingIn = false) }
+            }
+        }
+    }
+
+    /** Until when a sign-in screen after the phone's own Wake is signed in by itself (when the PC allows it). */
+    @Volatile private var signInAfterWake = 0L
+
+    private fun signInAfterWake(link: Link.Online) {
+        val s = link.state
+        if (System.currentTimeMillis() > signInAfterWake || s.signedIn) return
+        if (s.logon.account == null || !s.logon.afterRestart || s.logon.screen != LogonScreen.SIGN_IN) return
+        signInAfterWake = 0
+        val p = store.paired() ?: return
+        work.execute {
+            try {
+                agent(p, link.address).signIn(lock = true)
+                messages.show("Signed in and locked")
+            } catch (e: AgentError) {
+                messages.show(e.message)
+            } catch (_: Exception) {
+            }
+        }
+    }
     override fun setTimer(action: TimerAction, dueUnix: Long) = control("set the timer") { it.setTimer(action, dueUnix) }
     override fun cancelTimer() = control("cancel the timer") { it.cancelTimer() }
     override fun extendTimer() = control("add 15 minutes") { it.extendTimer(15) }

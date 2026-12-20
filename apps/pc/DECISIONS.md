@@ -160,3 +160,21 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - After Sleep, PC showed the PC up for 10 to 15 s: the live stream only ends when its connection times out. Agent
   1.6.0 hears Windows' suspend (PBT_APMSUSPEND), closes every stream at once and answers every request 503 `sleeping`
   until it wakes (or for 30 s at most), so the phone looks again, is refused, then finds the PC gone.
+
+## Sign-in and unlock from the phone (M9b, 2026-12-20)
+
+- The credential provider is a second crate (`agent/logon`, `pc_logon.dll`) in a Cargo workspace with the agent, so
+  one `cargo build --release` makes both and one `Cargo.lock` pins both. The agent links it too, for the stored
+  password's format and the pipe's lines. The release artifact carries the DLL beside `pc-agent.exe`.
+- The tile is invisible until the phone asks (no credentials, no default), not a "PC" tile always shown as SPEC.md
+  first said: a tile nobody can use at the PC would only confuse, and it cannot be picked by someone at the keyboard.
+- The tile reads the DPAPI-sealed password from the data folder itself (it runs as SYSTEM in LogonUI); the service
+  only says "go". The pipe is SYSTEM only and the tile checks that the pipe's server is the PCAgent service's
+  process, so a program in a locked user's session cannot unlock the PC through it.
+- The account is the one Windows signed in last (`LastLoggedOnSAMUser`); the password is checked with `LogonUserW`
+  (network logon) before it is stored, so a typo is caught on the phone, not at the next sign-in.
+- Signing in with lock: the agent locks the first session whose helper connects within 3 minutes of the go.
+- Not checked on the owner's PC yet (the owner was asleep, no UAC): LogonUI loading the tile, the sign-in, the unlock
+  and the lock after it. Unit tests cover the store, the pipe lines, the packed logon and the tile's COM object.
+- Kit: `FamilyTextField` gained `secret` (dots, password keyboard, no suggestions) for the password page; mirrored
+  in the skill's kit copy. The canonical skill (DKurocl/pixel-apk) needs the same change.

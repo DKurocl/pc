@@ -1,0 +1,30 @@
+[package]
+name = "pc-logon"
+version = "1.7.0"
+edition = "2024"
+rust-version = "1.99"
+description = "PC Agent's sign-in tile: signs in or unlocks Windows when the paired phone asks"
+publish = false
+
+[lib]
+# The DLL LogonUI loads, and the shared pieces (the stored password, the pipe's lines) the agent uses.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-core = "0.101"
+windows = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Security_Authentication_Identity",
+  "Win32_System_Com",
+  "Win32_System_Pipes",
+  "Win32_System_Services",
+  "Win32_Storage_FileSystem",
+  "Win32_Graphics_Gdi",
+  "Win32_UI_Shell",
+] }

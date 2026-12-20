@@ -18,6 +18,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -65,7 +68,8 @@ fun TouchpadSurface(hint: String, onTouch: (Touch) -> Unit, modifier: Modifier =
 
 /**
  * A text entry in the family's filled shape. [onValueChange] gets the whole new value with its cursor, so a caller
- * that forwards typing (a remote keyboard) can tell what was added or deleted.
+ * that forwards typing (a remote keyboard) can tell what was added or deleted. A [secret] field (a password) shows
+ * dots, asks for the password keyboard and never corrects or suggests.
  */
 @Composable
 fun FamilyTextField(
@@ -77,12 +81,15 @@ fun FamilyTextField(
     imeAction: ImeAction = ImeAction.Default,
     onImeAction: () -> Unit = {},
     autoCorrect: Boolean = true,
+    secret: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val style = MaterialTheme.typography.bodyLarge
     BasicTextField(value, onValueChange, modifier.fillMaxWidth().semantics { contentDescription = hint },
         singleLine = singleLine, textStyle = style.copy(color = colors.onSurface), cursorBrush = SolidColor(colors.primary),
-        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = autoCorrect, imeAction = imeAction),
+        keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false, imeAction = imeAction)
+            else KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = autoCorrect, imeAction = imeAction),
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardActions = KeyboardActions(onAny = { onImeAction() }),
         decorationBox = { inner ->
             Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(RoundedCornerShape(UiTokens.innerCorner))
