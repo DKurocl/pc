@@ -84,3 +84,13 @@ More (round 4):
 163 Self-test page: everything PC can do, each with a green/red result.
 164 Agent update from the phone (download signed build, install).
 165 Export and import of all settings, scenes and hotkeys.
+
+More (round 5, owner 2026-12-20):
+166 Sign in from the phone after a boot (credential provider; SPEC 1.13, PLAN M9b).
+167 Unlock and lock from the phone.
+168 Optional automatic sign-in and lock after a boot the phone started.
+169 "PC is ready" notification when the desktop and helper are up.
+170 One tap: wake, sign in, run a scene (for example open Steam and a game).
+171 Reopen the apps that were open before the PC slept or restarted.
+172 Warning when Windows wants to restart for an update, with "later" and "now" on the phone.
+173 Boot counter and boot time (how long from Wake to a usable desktop).
