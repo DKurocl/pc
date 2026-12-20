@@ -111,6 +111,16 @@ M8; each is its own release, tests first as above.
 - Phone: a Monitoring group on Home and a PC info page, from the kit.
 - Done when: sensor parsing tested against recorded values, the gallery shows both, checked on the owner's PC.
 
+## M9b. Sign-in and unlock from the phone (owner, 2026-12-20; before M10)
+
+- Agent: credential provider DLL (Rust, COM, ICredentialProvider and ICredentialProviderCredential), installed and
+  removed by `pc-agent install` and `uninstall`; password stored with DPAPI, set and cleared from the phone; the
+  service signals the provider over a pipe; optional sign in and lock after a phone-started boot.
+- Phone: "Sign in" on the Asleep and Locked states, Unlock and Lock buttons, a Settings group to store or clear the
+  password, with the Windows Hello note. Gallery screens for each.
+- Done when: unit tests for the store and the pipe messages; on the owner's PC a restart through the phone ends at
+  the desktop with the helper running, and an unlock from the lock screen works. Ask the owner before each UAC.
+
 ## M10-M21. The multitool (owner, 2026-12-20: build all of `docs/IDEAS.md`, strike in practice)
 
 Each milestone: agent, phone and fixtures together, tests on both sides, every screen in the gallery, checked on the

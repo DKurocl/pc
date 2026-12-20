@@ -129,6 +129,20 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 - The pipe protocol is shared: its fixtures live in `protocol/fixtures/omni-bridge/` here and are copied to
   DKurocl/library when Omni implements it.
 
+### 1.13 Signed in after every boot, unlocked from the phone
+
+- After Wake or a restart the PC sits at the sign-in screen, where the helper does not run, so input, media, sound
+  per app, launch and the tray cannot work. The owner wants the PC usable from the phone right after it boots.
+- Sign-in from the phone: a Windows credential provider (a COM DLL from the agent, registered by `pc-agent install`)
+  adds a "PC" tile to the sign-in and lock screens. The owner stores their Windows password once, from the phone,
+  encrypted with DPAPI for the machine and readable only by the PCAgent service. When the paired phone asks
+  ("Sign in" or "Unlock"), the service tells the provider over a local pipe and Windows signs in as usual.
+  Works for a Microsoft account password; Windows Hello PIN cannot be used this way, and the owner is told so.
+- Optional, off by default: sign in automatically after a boot that the phone or a schedule started, then lock at
+  once, so the session runs locked and the helper is up while the screen still asks for a password.
+- Lock is always one tap. Every sign-in and unlock is logged with which phone asked; a phone that is forgotten
+  loses the ability at once; nothing works unless the request comes over the pinned, paired channel.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on
