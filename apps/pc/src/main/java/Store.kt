@@ -56,6 +56,10 @@ class Store(context: Context) {
 
     fun forget() { prefs.edit { clear() } }
 
+    /** The touchpad's pointer speed, a multiplier of finger travel. */
+    fun speed(): Float = prefs.getFloat("speed", 1.5f)
+    fun speed(v: Float) { prefs.edit { putFloat("speed", v) } }
+
     fun relay(): RelayPaired? {
         val fp = prefs.getString("relay_fp", null) ?: return null
         val host = prefs.getString("relay_host", null) ?: return null

@@ -34,6 +34,14 @@ sealed interface Link {
     data object Refused : Link
 }
 
+/** Where the touchpad and keyboard stand with the PC's input stream. */
+sealed interface InputStatus {
+    data object Off : InputStatus
+    data object Connecting : InputStatus
+    data object Ready : InputStatus
+    data class Failed(val message: String) : InputStatus
+}
+
 /** Everything the screens show; built by [Remote] in the app and by hand in the gallery. */
 data class Ui(
     val paired: Paired?,
@@ -47,6 +55,9 @@ data class Ui(
     val art: Map<String, ImageBitmap> = emptyMap(),
     /** The spare phone at home that wakes the PC from away (SPEC.md 1.9), when one is paired. */
     val relay: RelayPaired? = null,
+    val input: InputStatus = InputStatus.Off,
+    /** The touchpad's pointer speed. */
+    val speed: Float = 1.5f,
 )
 
 /** What the screens can ask for. */
@@ -70,6 +81,10 @@ interface Actions {
     fun nightLight(on: Boolean)
     fun unpair()
     fun forgetRelay()
+    fun openInput()
+    fun closeInput()
+    fun input(input: Input)
+    fun speed(value: Float)
 
     object None : Actions {
         override fun scan() {}
@@ -91,6 +106,10 @@ interface Actions {
         override fun refresh(hz: Int) {}
         override fun nightLight(on: Boolean) {}
         override fun unpair() {}
+        override fun openInput() {}
+        override fun closeInput() {}
+        override fun input(input: Input) {}
+        override fun speed(value: Float) {}
     }
 }
 
@@ -116,13 +135,14 @@ class Remote(private val context: Context, val messages: Messages, private val o
         if (running) return
         running = true
         val g = ++generation
-        update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay()) }
+        update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed()) }
         if (store.paired() != null) work.execute { follow(g) }
     }
 
     fun stop() {
         running = false
         generation++
+        closeInput()
         stream.getAndSet(null)?.disconnect()
     }
 
@@ -367,6 +387,43 @@ class Remote(private val context: Context, val messages: Messages, private val o
                 try { a.volume(v) } finally { volumeWanted.compareAndSet(v, -1) }
             }
         }
+    }
+
+    private val inputLink = AtomicReference<InputLink?>()
+
+    override fun openInput() {
+        val link = ui.link as? Link.Online
+        val p = store.paired()
+        val token = store.token()
+        if (link == null || p == null || token == null) { update { it.copy(input = InputStatus.Failed("The PC is not answering")) }; return }
+        if (!link.state.signedIn) { update { it.copy(input = InputStatus.Failed("Sign in on the PC")) }; return }
+        val l = InputLink(link.address, p.port, p.fingerprint, token)
+        inputLink.getAndSet(l)?.close()
+        update { it.copy(input = InputStatus.Connecting) }
+        work.execute {
+            val why = try {
+                l.run(onOpen = { update { if (inputLink.get() === l) it.copy(input = InputStatus.Ready) else it } })
+                null
+            } catch (e: AgentError) {
+                if (e.status == 401) update { it.copy(link = Link.Refused) }
+                e.message
+            } catch (_: Exception) {
+                "The input stream to the PC dropped"
+            }
+            if (inputLink.compareAndSet(l, null)) update { it.copy(input = if (why == null) InputStatus.Off else InputStatus.Failed(why)) }
+        }
+    }
+
+    override fun closeInput() {
+        inputLink.getAndSet(null)?.close()
+        update { it.copy(input = InputStatus.Off) }
+    }
+
+    override fun input(input: Input) { inputLink.get()?.send(input) }
+
+    override fun speed(value: Float) {
+        store.speed(value)
+        update { it.copy(speed = value) }
     }
 
     override fun unpair() {

@@ -175,6 +175,9 @@ large primary on/off action. Readings reflow when rolling digits would exceed th
 For a number the user changes live from a group (a remote's volume) use `SliderRow`: the title and rolling value on one
 line, the slider under it, in the row's own shape. A number set once and left still gets its own page. For media
 transport use `MediaTransport`: Previous and Next plain, Play or Pause a big tonal button, each with the family haptic.
+For a remote touchpad use `TouchpadSurface`: a card that reports each finger raw (`Touch`), the hint in its middle
+while nothing touches it; the app turns touches into moves, clicks and scrolls. For typed text use `FamilyTextField`, the
+filled field that hands back the whole value with its cursor.
 
 FamilyReading uses a HeroCard. Pass good with a spoken status such as Level. ConnectedChoice stacks labels when equal-width segments would split them. PageScaffold reserves space for a stateful FAB at every font size so it cannot cover another control. The stacked choice uses the same radio rows as ChoicePage.
 

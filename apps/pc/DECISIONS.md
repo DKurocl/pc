@@ -46,3 +46,17 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   (`protocol/fixtures/nightlight-off.hex`, decoded in `agent/src/nightlight.rs`). Any other shape hides the switch.
 - The Refresh rate row uses the kit's SPEED symbol: the kit's symbol font has no monitor glyph, and a font change
   belongs upstream.
+
+## Mouse and keyboard (M7, 2026-12-20)
+
+- Input rides one TLS connection per open page: `GET /v1/input` upgraded to `pc-input` (101), then the binary frames
+  of `agent/src/input.rs`. The phone writes the request by hand on a pinned SSLSocket, since HttpsURLConnection cannot
+  hold a request open for writing. Queued moves and scrolls are joined on both sides, so a slow moment sends fewer,
+  larger moves rather than stale ones; a ping every 20 s keeps the agent's 60 s idle limit away.
+- Gestures: one finger moves (times the pointer speed, kept on the phone), a tap under 250 ms clicks, two fingers
+  scroll the way the content follows them, a two-finger tap is a right click, and a press held 350 ms before moving
+  drags with the left button down (a threshold haptic says so). Left and Right click buttons sit under the pad.
+- Typing is diffed against the text box: what was deleted goes as Backspace, what was added as Unicode text
+  (KEYEVENTF_UNICODE), so autocorrect and any language work without touching the PC's layout. Send presses Enter.
+- Kit additions: `TouchpadSurface` (raw touches on a card, the hint in its middle) and `FamilyTextField`, in `:family`
+  (`Touch.kt`), the skill's kit and FAMILY-STYLE. They go upstream to `DKurocl/pixel-apk` only with the owner's word.

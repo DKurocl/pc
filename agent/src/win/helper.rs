@@ -28,6 +28,11 @@ impl Handler for HelperHandler {
                 }
             }
             "timer.clear" => self.ui.post(Post::TimerClear),
+            "input" => {
+                if let Ok(events) = serde_json::from_value::<Vec<crate::input::Input>>(args) {
+                    super::input::apply(&events);
+                }
+            }
             "pair.done" => self.ui.post(Post::PairDone(
                 args["name"].as_str().unwrap_or("your phone").into(),
             )),

@@ -34,6 +34,8 @@ pub enum Reply {
     Http(Response),
     /// Serve the events stream to this phone.
     Events,
+    /// Switch to the input stream (SPEC.md 1.6): answer 101, then read frames.
+    Input,
 }
 
 struct Inner {
@@ -249,6 +251,22 @@ impl Agent {
         };
         let r = match route {
             ("GET", "/v1/events") => return Reply::Events,
+            ("GET", "/v1/input") => {
+                if !req
+                    .header("upgrade")
+                    .is_some_and(|u| u.eq_ignore_ascii_case(crate::input::UPGRADE))
+                {
+                    return Reply::Http(Response::error(
+                        426,
+                        "upgrade",
+                        "Ask for the pc-input stream",
+                    ));
+                }
+                if self.helper().is_none() {
+                    return Reply::Http(not_signed_in());
+                }
+                return Reply::Input;
+            }
             ("GET", "/v1/state") => Ok(Response::json(200, &self.state())),
             ("DELETE", "/v1/pair") => {
                 self.remove_phone(&phone);
@@ -484,6 +502,15 @@ impl Agent {
         })
     }
 
+    /// Hands input from the phone to the helper; false when nobody is signed in any more.
+    pub fn forward_input(&self, events: &[crate::input::Input]) -> bool {
+        let Some(h) = self.helper() else { return false };
+        if !events.is_empty() {
+            h.notify("input", json!(events));
+        }
+        true
+    }
+
     // ---- The tray helper's side ----
 
     /// A state change pushed by the helper.
@@ -612,6 +639,7 @@ impl Agent {
 const KNOWN: &[&str] = &[
     "/v1/pair",
     "/v1/events",
+    "/v1/input",
     "/v1/state",
     "/v1/power",
     "/v1/timer",
@@ -753,6 +781,7 @@ pub mod tests {
             match self.agent.handle(&req) {
                 Reply::Http(r) => r,
                 Reply::Events => Response::empty(299),
+                Reply::Input => Response::empty(101),
             }
         }
         pub fn ok(&self, method: &str, path: &str, body: &str) -> Response {
@@ -958,6 +987,47 @@ pub mod tests {
                 ("display.nightlight", json!({"on": false})),
             ]
         );
+    }
+
+    #[test]
+    fn input_stream_needs_the_upgrade_and_someone_signed_in() {
+        let r = rig();
+        let send = |upgrade: Option<&str>| {
+            let mut headers = vec![("Authorization".into(), format!("Bearer {}", r.token))];
+            if let Some(u) = upgrade {
+                headers.push(("Upgrade".into(), u.into()));
+            }
+            let req = Request {
+                method: "GET".into(),
+                path: "/v1/input".into(),
+                query: String::new(),
+                headers,
+                body: vec![],
+            };
+            match r.agent.handle(&req) {
+                Reply::Http(resp) => resp.status,
+                Reply::Input => 101,
+                Reply::Events => 0,
+            }
+        };
+        assert_eq!(send(None), 426);
+        assert_eq!(send(Some("pc-input")), 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        assert_eq!(send(Some("PC-Input")), 101);
+        assert!(r.agent.forward_input(&[crate::input::Input::Click {
+            button: crate::input::Button::Left
+        }]));
+        assert!(r.agent.forward_input(&[]));
+        assert_eq!(
+            h.notes.lock().unwrap().last().unwrap(),
+            &(
+                "input".to_string(),
+                json!([{"t": "click", "button": "left"}])
+            )
+        );
+        r.agent.set_helper(None);
+        assert!(!r.agent.forward_input(&[]));
     }
 
     #[test]

@@ -1,0 +1,12 @@
+[
+  { "t": "ping" },
+  { "t": "move", "dx": 3, "dy": -2 },
+  { "t": "button", "button": "left", "down": true },
+  { "t": "move", "dx": 16, "dy": 0 },
+  { "t": "button", "button": "left", "down": false },
+  { "t": "click", "button": "right" },
+  { "t": "scroll", "dx": 0, "dy": -240 },
+  { "t": "key", "mods": 1, "vk": 67 },
+  { "t": "key", "mods": 2, "vk": 9 },
+  { "t": "text", "text": "Привіт ✓\n" }
+]

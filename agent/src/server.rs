@@ -80,6 +80,32 @@ fn connection(agent: &Agent, tcp: TcpStream, config: Arc<ServerConfig>) -> io::R
                 }
             }
             Reply::Events => return events(agent, r.get_mut()),
+            Reply::Input => return input(agent, &mut r),
+        }
+    }
+}
+
+/// The input stream: frames until the phone closes it, or 60 s pass without a frame (the phone pings every
+/// 20 s), or nobody is signed in any more.
+fn input<S: io::Read + io::Write>(agent: &Agent, r: &mut BufReader<S>) -> io::Result<()> {
+    use std::io::Read;
+    r.get_mut().write_all(
+        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: pc-input\r\nConnection: Upgrade\r\n\r\n",
+    )?;
+    r.get_mut().flush()?;
+    let mut pending = Vec::with_capacity(256);
+    let mut chunk = [0u8; 4096];
+    loop {
+        let n = r.read(&mut chunk)?;
+        if n == 0 {
+            return Ok(());
+        }
+        pending.extend_from_slice(&chunk[..n]);
+        let Ok(frames) = crate::input::drain(&mut pending) else {
+            return Ok(());
+        };
+        if !agent.forward_input(&frames) {
+            return Ok(());
         }
     }
 }
@@ -283,6 +309,65 @@ mod tests {
         assert_eq!(response(&mut s).0, 204);
         assert_eq!(next_event(&mut ev).timer.unwrap().due_unix, 1_766_000_600);
         agent.stop();
+    }
+
+    #[test]
+    fn input_frames_reach_the_helper() {
+        use crate::agent::tests::FakeHelper;
+        let (agent, port, fp) = start();
+        let open = agent
+            .on_helper_request("pair.open", &serde_json::json!({}))
+            .unwrap();
+        let qr = QrPayload::parse(open["uri"].as_str().unwrap()).unwrap();
+        let mut s = BufReader::new(client(port, &fp));
+        request(
+            s.get_mut(),
+            "POST",
+            "/v1/pair",
+            None,
+            &format!(r#"{{"secret":"{}","name":"Pixel"}}"#, qr.secret),
+        );
+        let paired: PairResponse = serde_json::from_str(&response(&mut s).1).unwrap();
+        let h = Arc::new(FakeHelper::default());
+        agent.set_helper(Some(h.clone()));
+        let mut c = BufReader::new(client(port, &fp));
+        // The first frames follow the head at once, before the 101 is read.
+        let frames = crate::nightlight::unhex_fixture(include_str!(
+            "../../protocol/fixtures/input-frames.hex"
+        ));
+        write!(
+            c.get_mut(),
+            "GET /v1/input HTTP/1.1\r\nAuthorization: Bearer {}\r\nUpgrade: pc-input\r\nConnection: Upgrade\r\n\r\n",
+            paired.token
+        )
+        .unwrap();
+        c.get_mut().write_all(&frames).unwrap();
+        c.get_mut().flush().unwrap();
+        let mut status = String::new();
+        c.read_line(&mut status).unwrap();
+        assert_eq!(status, "HTTP/1.1 101 Switching Protocols\r\n");
+        let want: Vec<crate::input::Input> =
+            serde_json::from_str(include_str!("../../protocol/fixtures/input-frames.json"))
+                .unwrap();
+        for _ in 0..400 {
+            let got: Vec<crate::input::Input> = h
+                .notes
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(op, _)| op == "input")
+                .flat_map(|(_, a)| {
+                    serde_json::from_value::<Vec<crate::input::Input>>(a.clone()).unwrap()
+                })
+                .collect();
+            if got.len() >= 9 {
+                assert_eq!(got, want[1..]);
+                agent.stop();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the frames did not arrive");
     }
 
     #[test]

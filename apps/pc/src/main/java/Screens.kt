@@ -6,7 +6,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -32,12 +35,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import ua.olex.family.*
 
@@ -58,6 +64,8 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "timer" -> TimerPage(actions, now, back)
                 "output" -> OutputPage(ui, actions, back)
                 "refresh" -> RefreshPage(ui, actions, back)
+                "touchpad" -> TouchpadPage(ui, actions, back)
+                "keyboard" -> KeyboardPage(ui, actions, back)
                 "settings" -> SettingsPage(ui, actions, { page = "licences" }, back)
                 "licences" -> LicencesPage(back)
                 else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now) { page = it }
@@ -137,6 +145,10 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
             SoundGroup(state, actions, open)
             MediaGroup(state, ui, actions)
             DisplayGroup(state, actions, open)
+            if (state.signedIn) FamilyGroup("Mouse and keyboard", listOf(
+                { place -> FamilyRow(place, "Touchpad", "Move, click and scroll on the PC", leading = { EntryIcon(Glyph.MOUSE) }) { open("touchpad") } },
+                { place -> FamilyRow(place, "Keyboard", "Type in any language, plus the keys a phone lacks", leading = { EntryIcon(Glyph.KEYBOARD) }) { open("keyboard") } },
+            ))
         }
     }
 }
@@ -228,7 +240,7 @@ private fun SoundGroup(state: PcState, actions: Actions, open: (String) -> Unit)
     val sound = state.sound
     if (sound == null || !state.signedIn) {
         FamilyGroup("Sound, media and display", listOf(
-            { place -> FamilyRow(place, "Sign in on the PC", "Sound, media and the display belong to the signed-in user", leading = { EntryIcon(Glyph.PERSON) }) },
+            { place -> FamilyRow(place, "Sign in on the PC", "Sound, media, the display, mouse and keyboard belong to the signed-in user", leading = { EntryIcon(Glyph.PERSON) }) },
         ))
         return
     }
@@ -366,6 +378,79 @@ private fun OutputPage(ui: Ui, actions: Actions, back: () -> Unit) {
     }
     ChoicePage("Output", outputs.map { it.name }, outputs.indexOfFirst { it.isDefault }, back,
         footer = "The chosen output becomes the default for everything on the PC.") { actions.output(outputs[it].id) }
+}
+
+// ---- Mouse and keyboard ----
+
+/** Opens the input stream while an input page is on screen, and closes it when the page goes. */
+@Composable
+private fun InputStream(actions: Actions) {
+    DisposableEffect(Unit) { actions.openInput(); onDispose { actions.closeInput() } }
+}
+
+@Composable
+private fun InputStatusCard(ui: Ui, actions: Actions) {
+    when (val s = ui.input) {
+        InputStatus.Ready, InputStatus.Off -> {}
+        InputStatus.Connecting -> HeroCard(container = Surfaces.card) {
+            Text("Connecting", style = MaterialTheme.typography.titleMedium)
+            Text("Opening the input stream to the PC.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        is InputStatus.Failed -> {
+            val bad = Status.bad()
+            HeroCard(container = bad.paper) {
+                Text(s.message, color = bad.ink, style = MaterialTheme.typography.titleMedium)
+                Text(if (s.message == "Sign in on the PC") "Input goes to the signed-in user; at the sign-in screen it does not work."
+                    else "Check that the PC is up, then try again.", color = bad.ink, style = MaterialTheme.typography.bodyMedium)
+                FamilyButton("Try again", actions::openInput, Modifier.padding(top = 8.dp), kind = ButtonKind.TONAL, glyph = Glyph.REFRESH)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TouchpadPage(ui: Ui, actions: Actions, back: () -> Unit) {
+    InputStream(actions)
+    val haptics = rememberHaptics()
+    val slop = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
+    val pad = remember { Touchpad(ui.speed, slop, actions::input, onDragStart = { haptics.threshold() }) }
+    pad.speed = ui.speed
+    var speed by remember { mutableFloatStateOf(ui.speed) }
+    PageScaffold("Touchpad", back) {
+        InputStatusCard(ui, actions)
+        TouchpadSurface("One finger moves, a tap clicks. Two fingers scroll, a two-finger tap is a right click. Hold, then move, to drag.",
+            { t -> when (t.kind) { Touch.Kind.DOWN -> pad.down(t.id, t.x, t.y, t.time); Touch.Kind.MOVE -> pad.move(t.id, t.x, t.y, t.time); Touch.Kind.UP -> pad.up(t.id, t.time) } },
+            Modifier.height(360.dp), enabled = ui.input == InputStatus.Ready)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FamilyButton("Left click", { actions.input(Input.Click(Mouse.LEFT)) }, Modifier.weight(1f), kind = ButtonKind.TONAL, enabled = ui.input == InputStatus.Ready)
+            FamilyButton("Right click", { actions.input(Input.Click(Mouse.RIGHT)) }, Modifier.weight(1f), kind = ButtonKind.TONAL, enabled = ui.input == InputStatus.Ready)
+        }
+        FamilyGroup(null, listOf(
+            { place -> SliderRow(place, "Pointer speed", "%.1f x".format(speed), speed, { speed = (it * 10).roundToInt() / 10f },
+                range = 0.5f..4f, onChangeFinished = { actions.speed(speed) }) },
+        ))
+    }
+}
+
+@Composable
+private fun KeyboardPage(ui: Ui, actions: Actions, back: () -> Unit) {
+    InputStream(actions)
+    var text by remember { mutableStateOf(TextFieldValue("")) }
+    val ready = ui.input == InputStatus.Ready
+    PageScaffold("Keyboard", back) {
+        InputStatusCard(ui, actions)
+        FamilyTextField(text, { new ->
+            if (ready) typed(text.text, new.text).forEach(actions::input)
+            // A long line is let go locally; the PC keeps what was typed.
+            text = if (new.text.length > 400) TextFieldValue("") else new
+        }, "Type here; it goes to the PC as you type", singleLine = true, imeAction = ImeAction.Send, onImeAction = {
+            actions.input(Input.Key(0, PcKey.ENTER.vk)); text = TextFieldValue("")
+        })
+        GroupTitle("Keys")
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (k in PcKey.entries) FamilyButton(k.label, { actions.input(Input.Key(k.mods, k.vk)) }, kind = ButtonKind.TONAL, enabled = ready)
+        }
+    }
 }
 
 // ---- Refresh rate ----

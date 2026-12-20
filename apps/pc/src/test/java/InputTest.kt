@@ -1,0 +1,115 @@
+package ua.olex.pc
+
+import java.io.File
+import org.json.JSONArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/** Frames against protocol/fixtures (the agent's tests decode the same bytes), and the touchpad's gestures. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class InputTest {
+    private fun fixture(name: String) = File("../../protocol/fixtures/$name").readText()
+
+    private fun fromJson(): List<Input> {
+        val a = JSONArray(fixture("input-frames.json"))
+        return (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            fun button() = Mouse.valueOf(o.getString("button").uppercase())
+            when (o.getString("t")) {
+                "ping" -> Input.Ping
+                "move" -> Input.Move(o.getInt("dx"), o.getInt("dy"))
+                "button" -> Input.Button(button(), o.getBoolean("down"))
+                "click" -> Input.Click(button())
+                "scroll" -> Input.Scroll(o.getInt("dx"), o.getInt("dy"))
+                "key" -> Input.Key(o.getInt("mods"), o.getInt("vk"))
+                "text" -> Input.Text(o.getString("text"))
+                else -> error(o)
+            }
+        }
+    }
+
+    @Test fun framesMatchFixture() {
+        val hex = fixture("input-frames.hex").filter { !it.isWhitespace() }
+        assertEquals(hex, Frames.encode(fromJson()).joinToString("") { "%02x".format(it) })
+    }
+
+    @Test fun longTextIsCutBetweenCharacters() {
+        val text = "\u0436".repeat(3000)
+        val bytes = Frames.encode(listOf(Input.Text(text)))
+        assertEquals(6, bytes[0].toInt())
+        val first = (bytes[1].toInt() and 0xff shl 8) or (bytes[2].toInt() and 0xff)
+        assertTrue(first <= Input.MAX_TEXT && first % 2 == 0)
+        assertEquals(6, bytes[3 + first].toInt())
+        assertEquals(3000 * 2 + 6, bytes.size)
+    }
+
+    @Test fun movesAreClampedToTheFrame() {
+        val b = Frames.encode(listOf(Input.Move(40000, -40000)))
+        assertEquals(listOf(1, 0x7f, 0xff, 0x80, 0x00), b.map { it.toInt() and 0xff })
+    }
+
+    @Test fun queuedMotionIsJoined() {
+        assertEquals(listOf(Input.Move(3, 1), Input.Click(Mouse.LEFT), Input.Scroll(0, 240)),
+            InputLink.join(listOf(Input.Move(1, 0), Input.Move(2, 1), Input.Ping, Input.Click(Mouse.LEFT), Input.Scroll(0, 120), Input.Scroll(0, 120))))
+        assertEquals(listOf(Input.Ping), InputLink.join(listOf(Input.Ping)))
+    }
+
+    @Test fun typingSendsWhatChanged() {
+        assertEquals(listOf(Input.Text("lo")), typed("hel", "hello"))
+        assertEquals(listOf(Input.Key(0, VK_BACK), Input.Key(0, VK_BACK)), typed("hello", "hel"))
+        assertEquals(listOf(Input.Key(0, VK_BACK), Input.Text("p!")), typed("helo", "help!"))
+        // Autocorrect fixes a word: the letters after the first difference go, the right ones come.
+        assertEquals(listOf(Input.Key(0, VK_BACK), Input.Key(0, VK_BACK), Input.Text("he ")), typed("teh", "the "))
+        // An emoji is one backspace on the PC.
+        assertEquals(listOf(Input.Key(0, VK_BACK)), typed("ok\uD83D\uDC4D", "ok"))
+    }
+
+    private fun pad(speed: Float = 1f): Pair<Touchpad, MutableList<Input>> {
+        val sent = ArrayList<Input>()
+        return Touchpad(speed, 8f, { sent += it }) to sent
+    }
+
+    @Test fun tapClicks() {
+        val (p, sent) = pad()
+        p.down(1, 100f, 100f, 0); p.move(1, 103f, 102f, 50); p.up(1, 120)
+        assertEquals(listOf(Input.Click(Mouse.LEFT)), sent)
+    }
+
+    @Test fun slowTapIsNoClick() {
+        val (p, sent) = pad()
+        p.down(1, 100f, 100f, 0); p.up(1, 600)
+        assertEquals(emptyList<Input>(), sent)
+    }
+
+    @Test fun oneFingerMovesWithSpeed() {
+        val (p, sent) = pad(2f)
+        p.down(1, 0f, 0f, 0); p.move(1, 10f, 0f, 16); p.move(1, 10.25f, 5f, 32); p.move(1, 10.5f, 5f, 48); p.up(1, 64)
+        assertEquals(listOf(Input.Move(20, 0), Input.Move(0, 10), Input.Move(1, 0)), sent)
+    }
+
+    @Test fun twoFingersScrollAndTapRightClicks() {
+        val (p, sent) = pad()
+        p.down(1, 0f, 0f, 0); p.down(2, 50f, 0f, 10); p.up(1, 100); p.up(2, 110)
+        assertEquals(listOf(Input.Click(Mouse.RIGHT)), sent)
+        sent.clear()
+        p.down(1, 0f, 100f, 0); p.down(2, 50f, 100f, 5)
+        // Both fingers move 20 px down: content follows the fingers, so the wheel turns up.
+        p.move(1, 0f, 120f, 30); p.move(2, 50f, 120f, 30)
+        p.up(1, 200); p.up(2, 200)
+        assertEquals(listOf(Input.Scroll(0, 30), Input.Scroll(0, 30)), sent)
+    }
+
+    @Test fun holdThenMoveDrags() {
+        var started = 0
+        val sent = ArrayList<Input>()
+        val p = Touchpad(1f, 8f, { sent += it }, onDragStart = { started++ })
+        p.down(1, 0f, 0f, 0); p.move(1, 20f, 0f, 500); p.move(1, 30f, 0f, 520); p.up(1, 600)
+        assertEquals(listOf(Input.Button(Mouse.LEFT, true), Input.Move(20, 0), Input.Move(10, 0), Input.Button(Mouse.LEFT, false)), sent)
+        assertEquals(1, started)
+    }
+}

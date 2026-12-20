@@ -5,6 +5,7 @@
 
 mod agent;
 mod http;
+mod input;
 mod link;
 mod nightlight;
 mod pairing;
