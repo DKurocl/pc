@@ -141,6 +141,8 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     fun power(a: PowerAction) { call("POST", "/v1/power", Json.obj("action" to a.wire)) }
     fun awake(minutes: Int) { call("PUT", "/v1/power/awake", Json.obj("minutes" to minutes)) }
     fun plan(id: String) { call("PUT", "/v1/power/plan", Json.obj("id" to id)) }
+    fun foreground(): Foreground = Json.foreground(String(call("GET", "/v1/foreground")))
+    fun inputOnce(inputs: List<Input>) { call("POST", "/v1/input/once", Json.inputOnce(inputs)) }
     fun keyboard(): KeyboardState = Json.keyboard(String(call("GET", "/v1/keyboard")))
     fun layout(id: String) { call("PUT", "/v1/keyboard/layout", Json.obj("id" to id)) }
     fun history(): PowerHistory = Json.history(String(call("GET", "/v1/power/history", readMs = 15_000)))

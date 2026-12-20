@@ -1,5 +1,6 @@
 package ua.olex.pc
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,7 +15,30 @@ class ScenesTest {
         Step.Wake, Step.SignIn, Step.Power(PowerAction.SLEEP), Step.Power(PowerAction.LOCK), Step.Volume(40), Step.Mute(true),
         Step.Media(MediaAction.NEXT), Step.Screen(false), Step.NightLight(true), Step.Hdr(false), Step.Refresh(144),
         Step.Output("{0.0.0.00000000}.{a1}", "Speakers"), Step.Launch("a1b2c3d4e5f6", "Dota 2"), Step.Wait(30),
+        Step.Keys(Input.CTRL or Input.SHIFT, 0x54), Step.Type("привіт\n"),
     )
+
+    @Test fun keysAndTextReadAsTheyPress() {
+        assertEquals("press Ctrl+Shift+T", Step.Keys(Input.CTRL or Input.SHIFT, 0x54).label())
+        assertEquals("press Alt+F4", Step.Keys(Input.ALT, 0x73).label())
+        assertEquals("type \"github.com\"", Step.Type("github.com").label())
+        assertEquals(null, Step.of(org.json.JSONObject("{\"kind\":\"keys\",\"mods\":0,\"vk\":0}")))
+        val own = mapOf("chrome.exe" to listOf(Hotkey("Bookmarks", Input.CTRL, 0x4f)), Hotkeys.ANY to listOf(Hotkey("Snip", Input.WIN or Input.SHIFT, 0x53)))
+        assertEquals(own, Hotkeys.decode(Hotkeys.encode(own)))
+        assertEquals("Browser", Hotkeys.builtIn("msedge.exe")?.first)
+        assertEquals(null, Hotkeys.builtIn("notepad.exe"))
+        assertEquals(File("../../protocol/fixtures/input-once.json").readText().replace(Regex("\\s"), ""),
+            Json.inputOnce(listOf(Input.Key(Input.CTRL, 0x4c), Input.Text("github.com\n"))).replace("\\n", "\\n").replace(Regex("\\s"), ""))
+    }
+
+    @Test fun recordingTurnsInputIntoSteps() {
+        var r = emptyList<Step>()
+        for (i in listOf(Input.Key(Input.CTRL, 0x4c), Input.Text("gi"), Input.Text("x"), Input.Key(0, PcKey.BACKSPACE.vk), Input.Text("thub"),
+            Input.Move(3, 4), Input.Key(0, PcKey.ENTER.vk))) r = recordInto(r, i)
+        assertEquals(listOf(Step.Keys(Input.CTRL, 0x4c), Step.Type("github"), Step.Keys(0, PcKey.ENTER.vk)), r)
+        assertEquals(emptyList<Step>(), recordInto(listOf(Step.Type("a")), Input.Key(0, PcKey.BACKSPACE.vk)))
+        assertEquals(MAX_RECORDED, (1..MAX_RECORDED + 5).fold(emptyList<Step>()) { acc, _ -> recordInto(acc, Input.Key(0, 0x70)) }.size)
+    }
 
     @Test fun scenesRoundTrip() {
         val scenes = listOf(Scene("g1", "Game night", every, at = At(19, 30, setOf(5, 6))),

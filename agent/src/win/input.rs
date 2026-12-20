@@ -186,6 +186,27 @@ pub fn keyboard() -> crate::proto::KeyboardState {
     }
 }
 
+/// The app in front: its program and window title.
+pub fn foreground() -> Option<crate::proto::Foreground> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    };
+    let w = unsafe { GetForegroundWindow() };
+    if w.0.is_null() {
+        return None;
+    }
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(w, Some(&mut pid)) };
+    let (path, name) = super::audio::program(pid)?;
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetWindowTextW(w, &mut buf) }.max(0) as usize;
+    Some(crate::proto::Foreground {
+        exe: path.rsplit('\\').next().unwrap_or(&path).to_string(),
+        name,
+        title: String::from_utf16_lossy(&buf[..n]),
+    })
+}
+
 /// Asks the app in front to switch to a layout of this session.
 pub fn set_layout(id: &str) -> Result<(), String> {
     use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -259,7 +280,7 @@ mod tests {
     #[ignore]
     fn reads_the_keyboard() {
         let k = keyboard();
-        println!("{k:?}");
+        println!("{k:?} {:?}", foreground());
         assert!(!k.layouts.is_empty());
     }
 

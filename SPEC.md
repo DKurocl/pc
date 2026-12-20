@@ -229,6 +229,17 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   user's layouts (`GET /v1/keyboard`, `PUT /v1/keyboard/layout {id}`, fixtures `keyboard.json`,
   `keyboard-layout.json`), read every 3 s while the page is open.
 
+### 1.19 Shortcuts, deck and macros (M12b)
+
+- Shortcuts: a panel for the app in front on the PC (`GET /v1/foreground` gives its program file name, name and
+  window title; fixture `foreground.json`, read every 3 s while the page is open). Browsers, Explorer, Visual Studio
+  Code, players, PowerPoint, Word and Excel, Discord and Steam have panels built in; every app gets the common ones;
+  the owner adds their own for this app or any app (kept on the phone) and removes them again.
+- Deck: scenes and the owner's shortcuts as big buttons, two to a row.
+- Macros: scenes gain two steps, Press keys (a shortcut) and Type text (`POST /v1/input/once {inputs}`, fixture
+  `input-once.json`, at most 64 inputs; a key left held is let go). Recording on the Keyboard page turns what is
+  pressed there and on Shortcuts into a new scene (typing runs into one step; Backspace takes back a character).
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

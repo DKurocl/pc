@@ -51,6 +51,9 @@ fun agentAtLeast(version: String?, want: String): Boolean {
 /** The agent that reads the hold frame (07) for a pinch. */
 const val HOLD_AGENT = "1.11.0"
 
+/** GET /v1/foreground (M12b): the app in front, [exe] being its program file name in lower case. */
+data class Foreground(val exe: String, val name: String, val title: String)
+
 /** GET /v1/keyboard (M12a): the lock keys and keyboard layouts on the PC, [layout] being the app in front's. */
 data class KeyboardState(val caps: Boolean, val num: Boolean, val layout: String?, val layouts: List<KeyboardLayout>)
 data class KeyboardLayout(val id: String, val name: String)
@@ -294,6 +297,17 @@ object Json {
             else -> r.skipValue() } }
         return Monitor(cpu, memUsed, memTotal, gpu, disks, down, up, uptime, batteries)
     }
+
+    fun foreground(text: String): Foreground = org.json.JSONObject(text).let { Foreground(it.getString("exe"), it.getString("name"), it.optString("title")) }
+
+    /** The body of POST /v1/input/once (protocol/fixtures/input-once.json); keys and text only. */
+    fun inputOnce(inputs: List<Input>): String = org.json.JSONObject().put("inputs", org.json.JSONArray().apply {
+        for (i in inputs) put(when (i) {
+            is Input.Key -> org.json.JSONObject().put("t", "key").put("mods", i.mods).put("vk", i.vk)
+            is Input.Text -> org.json.JSONObject().put("t", "text").put("text", i.text)
+            else -> error("only keys and text go once")
+        })
+    }).toString()
 
     fun keyboard(text: String): KeyboardState = JsonReader(StringReader(text)).use { r ->
         var caps = false; var num = false; var layout: String? = null; var layouts = emptyList<KeyboardLayout>()

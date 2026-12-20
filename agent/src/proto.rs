@@ -48,6 +48,24 @@ pub struct PowerState {
     pub quiet: Option<Quiet>,
 }
 
+/// GET /v1/foreground (M12b): the app in front, for its panel of shortcuts.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Foreground {
+    /// The program's file name in lower case, "chrome.exe".
+    pub exe: String,
+    /// The name Windows shows for it, "Google Chrome".
+    pub name: String,
+    pub title: String,
+}
+
+/// POST /v1/input/once (M12b): a few inputs without the input stream, for a scene's keys and text.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputOnce {
+    pub inputs: Vec<crate::input::Input>,
+}
+
 /// GET /v1/keyboard (M12a): the lock keys and the keyboard layouts of the signed-in user, from the app in front.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]

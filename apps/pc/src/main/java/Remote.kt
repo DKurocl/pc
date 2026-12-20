@@ -85,6 +85,12 @@ data class Ui(
     /** A sign-in or unlock the phone asked for is under way. */
     val signingIn: Boolean = false,
     val scenes: List<Scene> = emptyList(),
+    /** The app in front on the PC, read every few seconds while the shortcuts page is open. */
+    val foreground: Foreground? = null,
+    /** The owner's own shortcuts: program file name (or [Hotkeys.ANY]) to shortcuts. */
+    val hotkeys: Map<String, List<Hotkey>> = emptyMap(),
+    /** A macro being recorded, or null. */
+    val recording: List<Step>? = null,
     /** The scene running now and its step. */
     val sceneRun: SceneRun? = null,
     val tag: TagWrite = TagWrite.Off,
@@ -152,6 +158,13 @@ interface Actions {
     /** Reads the keyboard every few seconds until [closeKeyboard]. */
     fun openKeyboard()
     fun closeKeyboard()
+    /** Reads the app in front every few seconds until [closeForeground]. */
+    fun openForeground()
+    fun closeForeground()
+    fun saveHotkeys(scope: String, list: List<Hotkey>)
+    /** Starts recording what the keyboard pages send; [stopRecording] with a name keeps it as a scene. */
+    fun record()
+    fun stopRecording(name: String?)
     fun setLayout(id: String)
     fun setWakeDevice(name: String, armed: Boolean)
 
@@ -207,6 +220,11 @@ interface Actions {
         override fun loadKeyboard() {}
         override fun openKeyboard() {}
         override fun closeKeyboard() {}
+        override fun openForeground() {}
+        override fun closeForeground() {}
+        override fun saveHotkeys(scope: String, list: List<Hotkey>) {}
+        override fun record() {}
+        override fun stopRecording(name: String?) {}
         override fun setLayout(id: String) {}
         override fun setWakeDevice(name: String, armed: Boolean) {}
     }
@@ -238,7 +256,7 @@ class Remote(
         if (running) return
         running = true
         val g = ++generation
-        update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes()) }
+        update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes(), hotkeys = store.hotkeys()) }
         if (store.paired() != null) work.execute { follow(g) }
         // After an update, or scenes restored: the launcher, the tiles and the widget show what the app has.
         work.execute { Outside.refresh(context, store.scenes()); HomeWatch.arm(context, store.scenes()) }
@@ -654,6 +672,8 @@ class Remote(
             is Step.Refresh -> asUser { it.refresh(step.hz) }
             is Step.Output -> asUser { it.output(step.id) }
             is Step.Launch -> asUser { it.runLaunch(step.id) }
+            is Step.Keys -> asUser { it.inputOnce(listOf(Input.Key(step.mods, step.vk))) }
+            is Step.Type -> asUser { it.inputOnce(listOf(Input.Text(step.text))) }
             is Step.Wait -> {
                 val end = System.currentTimeMillis() + step.seconds * 1000L
                 while (System.currentTimeMillis() < end) { if (sceneStop || !running) throw SceneFailed("Stopped"); Thread.sleep(250) }
@@ -749,6 +769,25 @@ class Remote(
     }
     override fun openKeyboard() { main.removeCallbacks(keyboardTick); keyboardTick.run() }
     override fun closeKeyboard() { main.removeCallbacks(keyboardTick) }
+
+    private val foregroundTick = object : Runnable {
+        override fun run() {
+            val link = ui.link as? Link.Online
+            val p = store.paired()
+            if (link != null && p != null) work.execute {
+                runCatching { agent(p, link.address).foreground() }.onSuccess { f -> update { it.copy(foreground = f) } }
+            }
+            main.postDelayed(this, 3000)
+        }
+    }
+    override fun openForeground() { main.removeCallbacks(foregroundTick); foregroundTick.run() }
+    override fun closeForeground() { main.removeCallbacks(foregroundTick) }
+
+    override fun saveHotkeys(scope: String, list: List<Hotkey>) {
+        val all = (ui.hotkeys + (scope to list)).filterValues { it.isNotEmpty() }
+        store.hotkeys(all)
+        update { it.copy(hotkeys = all) }
+    }
 
     override fun loadKeyboard() {
         val link = ui.link as? Link.Online ?: return
@@ -920,7 +959,18 @@ class Remote(
         update { it.copy(input = InputStatus.Off, inputRefused = false) }
     }
 
-    override fun input(input: Input) { inputLink.get()?.send(input) }
+    override fun input(input: Input) {
+        inputLink.get()?.send(input)
+        ui.recording?.let { r -> update { it.copy(recording = recordInto(r, input)) } }
+    }
+
+    override fun record() { update { it.copy(recording = emptyList()) } }
+
+    override fun stopRecording(name: String?) {
+        val steps = ui.recording.orEmpty()
+        update { it.copy(recording = null) }
+        if (name != null && steps.isNotEmpty()) saveScene(Scene(Scenes.newId(), name, steps, pinned = false))
+    }
 
     override fun speed(value: Float) {
         store.speed(value)

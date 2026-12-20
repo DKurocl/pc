@@ -75,6 +75,10 @@ impl Handler for HelperHandler {
             "keyboard" => {
                 return serde_json::to_value(super::input::keyboard()).map_err(|e| e.to_string());
             }
+            "foreground" => {
+                return serde_json::to_value(super::input::foreground().ok_or("No app in front")?)
+                    .map_err(|e| e.to_string());
+            }
             "keyboard.layout" => {
                 super::input::set_layout(args["id"].as_str().ok_or("Which layout?")?)
             }

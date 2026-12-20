@@ -367,7 +367,7 @@ impl Drop for Endpoint {
 
 /// A program's path in lower case (the key the phone sends back) and the name Windows shows for it: the file's
 /// description, or its name without `.exe`.
-fn program(pid: u32) -> Option<(String, String)> {
+pub fn program(pid: u32) -> Option<(String, String)> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Threading::{
         OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,

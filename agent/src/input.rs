@@ -151,6 +151,20 @@ pub fn decode(b: &[u8]) -> Result<Option<(Input, usize)>, BadFrame> {
     Ok(Some((input, need)))
 }
 
+/// The most inputs one `POST /v1/input/once` takes.
+pub const MAX_ONCE: usize = 64;
+
+/// Whether inputs that came as JSON are ones the stream would take (the frames' own limits).
+pub fn valid(inputs: &[Input]) -> bool {
+    inputs.len() <= MAX_ONCE
+        && inputs.iter().all(|i| match i {
+            Input::Key { mods, vk } => mods & !(CTRL | ALT | SHIFT | WIN) == 0 && *vk != 0,
+            Input::Hold { vk, .. } => *vk != 0,
+            Input::Text { text } => text.len() <= MAX_TEXT,
+            _ => true,
+        })
+}
+
 /// Keeps `held` in step with the holds in `frames`, so the keys still down can be let go when the stream ends.
 pub fn track_held(frames: &[Input], held: &mut Vec<u8>) {
     for f in frames {

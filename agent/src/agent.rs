@@ -607,6 +607,10 @@ impl Agent {
             ("DELETE", "/v1/power/quiet") => self.set_quiet(None),
             ("GET", "/v1/power/history") => Ok(Response::json(200, &self.history())),
             ("GET", "/v1/keyboard") => self.keyboard(),
+            ("GET", "/v1/foreground") => self.foreground(),
+            ("POST", "/v1/input/once") => {
+                parse::<InputOnce>(req).and_then(|r| self.input_once(&r.inputs))
+            }
             ("PUT", "/v1/keyboard/layout") => parse::<LayoutRequest>(req).and_then(|r| {
                 let h = self.helper().ok_or_else(not_signed_in)?;
                 h.call("keyboard.layout", json!({ "id": r.id }))
@@ -925,6 +929,40 @@ impl Agent {
             .map_err(|e| Response::error(500, "plan_failed", &e))?;
         self.power_tick();
         Ok(Response::empty(204))
+    }
+
+    fn foreground(&self) -> Result<Response, Response> {
+        let h = self.helper().ok_or_else(not_signed_in)?;
+        let v = h
+            .call("foreground", json!({}))
+            .map_err(|m| Response::error(404, "no_window", &m))?;
+        let f: Foreground = serde_json::from_value(v)
+            .map_err(|_| Response::error(404, "no_window", "No app in front"))?;
+        Ok(Response::json(200, &f))
+    }
+
+    /// Keys and text from a scene; a key left held is let go at the end, as when the stream ends.
+    fn input_once(&self, inputs: &[crate::input::Input]) -> Result<Response, Response> {
+        if !crate::input::valid(inputs) {
+            return Err(Response::error(
+                400,
+                "bad_request",
+                "The input is not valid",
+            ));
+        }
+        let mut held = Vec::new();
+        crate::input::track_held(inputs, &mut held);
+        let mut all = inputs.to_vec();
+        all.extend(crate::input::let_go(&held));
+        match self.forward_input(&all) {
+            None => Err(not_signed_in()),
+            Some(crate::input::Ack::Refused) => Err(Response::error(
+                409,
+                "refused",
+                "Windows did not take it: an app running as administrator, or the lock screen, is in front",
+            )),
+            Some(crate::input::Ack::Taken) => Ok(Response::empty(204)),
+        }
     }
 
     fn keyboard(&self) -> Result<Response, Response> {
@@ -1418,6 +1456,8 @@ const KNOWN: &[&str] = &[
     "/v1/power/quiet",
     "/v1/power/history",
     "/v1/keyboard",
+    "/v1/foreground",
+    "/v1/input/once",
     "/v1/keyboard/layout",
     "/v1/power/wake-device",
     "/v1/timer",
@@ -1630,6 +1670,10 @@ pub mod tests {
                 ))
                 .unwrap()),
                 "keyboard.layout" if args["id"] == "nope" => Err("No such layout".into()),
+                "foreground" => Ok(serde_json::from_str(include_str!(
+                    "../../protocol/fixtures/foreground.json"
+                ))
+                .unwrap()),
                 "sound.output" if args["id"] == "missing" => Err("No such output".into()),
                 "input" => match *self.input_taken.lock().unwrap() {
                     Some(taken) => Ok(json!({ "taken": taken })),
@@ -1929,6 +1973,63 @@ pub mod tests {
         );
         assert_eq!(r.agent.history().wake_devices.len(), 2);
         assert!(r.agent.history().wake_devices.iter().all(|d| d.armed));
+    }
+
+    #[test]
+    fn foreground_and_input_once() {
+        let r = rig();
+        let once = include_str!("../../protocol/fixtures/input-once.json");
+        assert_eq!(r.ok("GET", "/v1/foreground", "").status, 503);
+        assert_eq!(r.ok("POST", "/v1/input/once", once).status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let res = r.ok("GET", "/v1/foreground", "");
+        let got: Foreground = serde_json::from_slice(&res.body).unwrap();
+        assert_eq!(
+            (got.exe.as_str(), got.name.as_str()),
+            ("chrome.exe", "Google Chrome")
+        );
+        assert_eq!(r.ok("POST", "/v1/input/once", once).status, 204);
+        let sent: Vec<crate::input::Input> = {
+            let calls = h.calls.lock().unwrap();
+            serde_json::from_value(
+                calls
+                    .iter()
+                    .rfind(|(op, _)| op == "input")
+                    .unwrap()
+                    .1
+                    .clone(),
+            )
+            .unwrap()
+        };
+        let want: Value = serde_json::from_str(once).unwrap();
+        let want: Vec<crate::input::Input> =
+            serde_json::from_value(want["inputs"].clone()).unwrap();
+        assert_eq!(sent, want);
+        // A key held and not let go is let go.
+        let held = r#"{"inputs":[{"t":"hold","vk":162,"down":true}]}"#;
+        assert_eq!(r.ok("POST", "/v1/input/once", held).status, 204);
+        let last: Value = h
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .rfind(|(op, _)| op == "input")
+            .unwrap()
+            .1
+            .clone();
+        assert_eq!(last[1], json!({"t": "hold", "vk": 162, "down": false}));
+        assert_eq!(
+            r.ok(
+                "POST",
+                "/v1/input/once",
+                r#"{"inputs":[{"t":"key","mods":16,"vk":65}]}"#
+            )
+            .status,
+            400
+        );
+        *h.input_taken.lock().unwrap() = Some(false);
+        assert_eq!(r.ok("POST", "/v1/input/once", once).status, 409);
     }
 
     #[test]

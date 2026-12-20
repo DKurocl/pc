@@ -24,6 +24,8 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -178,7 +180,27 @@ class GalleryTest {
         compose.onNodeWithText("Ctrl").performClick()
         compose.onNodeWithText("Layout of the app in front").scrolled()
         capture("keyboard-more", variant)
+        ui = ui.copy(recording = listOf(Step.Keys(Input.CTRL, 0x4c), Step.Type("github.com"), Step.Keys(0, 0x0d)))
+        compose.onNodeWithText("Save as a scene").scrolled()
+        capture("keyboard-recording", variant)
+        ui = ui.copy(recording = null)
         ui = ui.copy(keyboard = null)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Shortcuts").scrolled().performClick()
+        capture("hotkeys-looking", variant)
+        ui = ui.copy(foreground = Json.foreground(File("../../protocol/fixtures/foreground.json").readText()),
+            hotkeys = mapOf("chrome.exe" to listOf(Hotkey("Bookmarks", Input.CTRL or Input.SHIFT, 0x4f)), Hotkeys.ANY to listOf(Hotkey("Task Manager", Input.CTRL or Input.SHIFT, 0x1b))))
+        capture("hotkeys", variant)
+        compose.onNodeWithText("Add a shortcut").scrolled().performClick()
+        capture("hotkey-add", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Remove shortcuts").scrolled().performClick()
+        compose.onNodeWithText("Remove Bookmarks").scrolled()
+        capture("hotkeys-removing", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Deck").scrolled().performClick()
+        capture("deck", variant)
+        ui = ui.copy(foreground = null, hotkeys = emptyMap())
         compose.onNodeWithContentDescription("Back").performClick()
         ui = ui.copy(input = InputStatus.Off)
         compose.onNodeWithText("Output").scrolled().performClick()
@@ -275,6 +297,12 @@ class GalleryTest {
         compose.onNodeWithText("Volume").scrolled().performClick()
         capture("scene-step-volume", variant)
         compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Press keys").scrolled().performClick()
+        compose.onNodeWithText("Shift").performClick()
+        compose.onNodeWithContentDescription("A letter or digit").performTextInput("t")
+        capture("scene-step-keys", variant)
+        // The step list's scaffold stays in the tree under the keys page for a moment; the newest Back is the keys page's.
+        compose.onAllNodesWithContentDescription("Back").onLast().performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("3. Volume 40 %").scrolled().performClick()
         capture("scene-step-menu", variant)

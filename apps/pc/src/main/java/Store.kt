@@ -66,6 +66,10 @@ class Store(context: Context) {
     fun scenes(): List<Scene> = Scenes.decode(prefs.getString("scenes", null))
     fun scenes(list: List<Scene>) { prefs.edit { putString("scenes", Scenes.encode(list)) } }
 
+    /** The owner's own shortcuts per app (docs/IDEAS.md 12). */
+    fun hotkeys(): Map<String, List<Hotkey>> = Hotkeys.decode(prefs.getString("hotkeys", null))
+    fun hotkeys(all: Map<String, List<Hotkey>>) { prefs.edit { putString("hotkeys", Hotkeys.encode(all)) } }
+
     /** The timer the phone set its warning for, as "action:due", so the same timer is not set again on every event. */
     fun warned(): String? = prefs.getString("timer_warned", null)
     fun warned(v: String?) { prefs.edit { putString("timer_warned", v) } }

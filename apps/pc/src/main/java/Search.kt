@@ -33,6 +33,8 @@ object Search {
         out += Found("Power schedule", "Sleep or shut down at set times", Glyph.SCHEDULE, Go.Open("power-schedule"), "weekly weekday timer bedtime")
         out += Found("When it goes quiet", "After downloads, work or when nobody uses it", Glyph.BEDTIME, Go.Open("power-quiet"),
             "smart off download finished render asleep idle fall asleep")
+        out += Found("Shortcuts", "For the app in front", Glyph.ADS_CLICK, Go.Open("hotkeys"), "hotkeys keys panel app macro deck")
+        out += Found("Deck", "Scenes and shortcuts as big buttons", Glyph.APPS, Go.Open("deck"), "deck stream grid buttons macro")
         out += Found("Power history", "What woke it, what keeps it awake", Glyph.HISTORY, Go.Open("power-history"),
             "wake reason woke sleep blockers requests event log uptime")
         out += Found("Power plan", state?.power?.let { p -> p.plans.firstOrNull { it.id == p.plan }?.name }, Glyph.SPEED, Go.Open("plan"),

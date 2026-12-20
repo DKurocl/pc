@@ -285,3 +285,16 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - Layouts are switched with `WM_INPUTLANGCHANGEREQUEST` to the window in front, which is how the language bar does
   it; the names come from `GetLocaleInfoEx` in English. Lock keys are read with `GetKeyState` in the helper. Checked
   on the owner's PC: two layouts read with their names.
+
+## Shortcuts, deck and macros (M12b, 2026-12-20)
+
+- The panel follows the app in front by its program file name, read every 3 s only while the page is open, so
+  nothing polls in the background. Built-in panels cover the owner's apps; anything else gets the common shortcuts
+  and whatever the owner adds, rather than a big shipped catalogue nobody checks.
+- A macro is a scene. Scenes already run steps in order with waits, show progress and can be stopped, scheduled and
+  pinned, so a second "macro" engine would only repeat them. Recording happens on the phone (what the phone sends),
+  never by watching the PC's own keyboard: that would be a key logger in the agent.
+- Scene keys and text go through `POST /v1/input/once`, not the input stream, as a scene runs without any page
+  open; it goes through the same helper call and limits as the stream.
+- The deck is a page of large tiles, not a separate grid editor: its buttons are the scenes and shortcuts the owner
+  already made, in the order they were made.

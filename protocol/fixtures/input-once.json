@@ -1,0 +1,6 @@
+{
+  "inputs": [
+    { "t": "key", "mods": 1, "vk": 76 },
+    { "t": "text", "text": "github.com\n" }
+  ]
+}

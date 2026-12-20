@@ -65,11 +65,11 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
     val parent = { k: String? -> when (k) {
         "licences" -> if (ui.paired != null) "settings" else null
         "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "plan", "power-schedule", "power-quiet", "power-history" -> "power"; "power-rule" -> "power-schedule"
-        "power-wake" -> "power-history"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
+        "power-wake" -> "power-history"; "hotkey-add" -> "hotkeys"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
         else -> null
     } }
     val depth = { k: String? -> when (k) {
-        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet", "power-history" -> 2
+        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet", "power-history", "hotkey-add" -> 2
         "scene-step", "scene-time", "scene-nfc", "scene-when", "power-rule", "power-wake" -> 3
         else -> 1
     } }
@@ -98,6 +98,9 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "refresh" -> RefreshPage(ui, actions, back)
                 "touchpad" -> TouchpadPage(ui, actions, back)
                 "keyboard" -> KeyboardPage(ui, actions, back)
+                "hotkeys" -> HotkeysPage(ui, actions, { page = it }, back)
+                "hotkey-add" -> HotkeyAddPage(ui, actions, back)
+                "deck" -> DeckPage(ui, actions, { page = it }, back)
                 "apps" -> AppsPage(ui, actions, back)
                 "launch" -> LaunchPage(ui, actions, { page = "launch-add" }, back)
                 "launch-add" -> LaunchAddPage(ui, actions, back)
@@ -203,6 +206,8 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
                     FamilyGroup("Mouse and keyboard", listOf(
                         { place -> FamilyRow(place, "Touchpad", "Move, click and scroll on the PC", leading = { EntryIcon(Glyph.MOUSE) }) { open("touchpad") } },
                         { place -> FamilyRow(place, "Keyboard", "Type in any language, plus the keys a phone lacks", leading = { EntryIcon(Glyph.KEYBOARD) }) { open("keyboard") } },
+                        { place -> FamilyRow(place, "Shortcuts", "For the app in front, and your own", leading = { EntryIcon(Glyph.ADS_CLICK) }) { open("hotkeys") } },
+                        { place -> FamilyRow(place, "Deck", "Scenes and your shortcuts as big buttons", leading = { EntryIcon(Glyph.APPS) }) { open("deck") } },
                     ))
                 }
                 Tab.SCREEN -> DisplayGroup(state, actions, open)
@@ -783,7 +788,7 @@ private fun InputStream(actions: Actions) {
 }
 
 @Composable
-private fun InputStatusCard(ui: Ui, actions: Actions) {
+internal fun InputStatusCard(ui: Ui, actions: Actions) {
     when (val s = ui.input) {
         InputStatus.Ready -> if (ui.inputRefused) {
             val warn = Status.warn()
@@ -877,6 +882,7 @@ private fun KeyboardPage(ui: Ui, actions: Actions, back: () -> Unit) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((label, bit) in modifierKeys) FamilyChip(label, mods and bit != 0, { mods = mods xor bit })
         }
+        RecordGroup(ui, actions)
         GroupTitle("Keys")
         keyRow(PcKey.editing.map { k -> k.label to { press(k.mods, k.vk) } })
         keyRow(PcKey.arrows.map { k -> k.label to { press(k.mods, k.vk) } })

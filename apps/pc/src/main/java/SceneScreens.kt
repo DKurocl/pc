@@ -38,6 +38,8 @@ internal fun Step.glyph(): Glyph = when (this) {
     is Step.Output -> Glyph.SPEAKER
     is Step.Launch -> Glyph.APPS
     is Step.Wait -> Glyph.SCHEDULE
+    is Step.Keys -> Glyph.KEYBOARD
+    is Step.Type -> Glyph.TEXT_FIELDS
 }
 
 private fun Step.title(): String = label().replaceFirstChar(Char::uppercase)
@@ -179,10 +181,24 @@ internal fun StepPage(ui: Ui, add: (Step) -> Unit, back: () -> Unit) {
             row(Step.Hdr(true)), row(Step.Hdr(false)))
         state?.display?.let { d -> for (hz in d.rates) display += row(Step.Refresh(hz), "At ${d.width} x ${d.height}") }
         FamilyGroup("Display", display)
+        FamilyGroup("Keyboard", listOf(
+            { place -> FamilyRow(place, "Press keys", "A shortcut, such as Ctrl+T", leading = { EntryIcon(Glyph.KEYBOARD) }) { asking = "keys" } },
+            { place -> FamilyRow(place, "Type text", "Into the app in front, in any language", leading = { EntryIcon(Glyph.TEXT_FIELDS) }) { asking = "type" } },
+        ))
         val launch = state?.launch.orEmpty()
         if (launch.isNotEmpty()) FamilyGroup("Launch", launch.map { row(Step.Launch(it.id, it.name), it.kind.label) })
         if (state == null) Text("Outputs, refresh rates and Launch buttons show here while the PC is up.", Modifier.padding(horizontal = 16.dp),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (asking == "keys") { KeysStepPage({ add(it) }, { asking = null }); return }
+    if (asking == "type") {
+        var text by remember { mutableStateOf(TextFieldValue("")) }
+        FamilyDialog("Type text", { asking = null },
+            confirmButton = { FamilyButton("Add", { asking = null; add(Step.Type(text.text)) }, kind = ButtonKind.TEXT, enabled = text.text.isNotEmpty()) },
+            dismissButton = { FamilyButton("Cancel", { asking = null }, kind = ButtonKind.TEXT) }) {
+            FamilyTextField(text, { text = it }, "What to type; a new line is Enter")
+        }
+        return
     }
     asking?.let { what ->
         val volume = what == "volume"
@@ -197,6 +213,19 @@ internal fun StepPage(ui: Ui, add: (Step) -> Unit, back: () -> Unit) {
                     { value = it }, range = if (volume) 0f..100f else 1f..120f) },
             ))
         }
+    }
+}
+
+/** A shortcut for a scene's step, picked on its own page, as the keys need the room. */
+@Composable
+private fun KeysStepPage(add: (Step) -> Unit, back: () -> Unit) {
+    var mods by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(Input.CTRL) }
+    var vk by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
+    androidx.activity.compose.BackHandler(onBack = back)
+    PageScaffold("Press keys", back) {
+        KeyPicker(mods, vk) { m, k -> mods = m; vk = k }
+        Text(if (vk == 0) "Pick the key." else keyLabel(mods, vk), Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+        FamilyButton("Add", { add(Step.Keys(mods, vk)) }, Modifier.padding(horizontal = 16.dp), kind = ButtonKind.PRIMARY, glyph = Glyph.ADD, enabled = vk != 0)
     }
 }
 
