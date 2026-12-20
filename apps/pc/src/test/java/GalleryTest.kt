@@ -89,7 +89,9 @@ class GalleryTest {
         capture("asleep-away", variant)
         ui = ui.copy(relay = relay)
         capture("asleep-away-relay", variant)
-        ui = ui.copy(relay = null)
+        ui = ui.copy(link = Link.AwayUp)
+        capture("awake-away", variant)
+        ui = ui.copy(link = Link.Asleep, relay = null)
         ui = ui.copy(link = Link.Refused)
         capture("not-paired-any-more", variant)
         // Online: Wake not set up, a timer running, two media sessions with artwork.

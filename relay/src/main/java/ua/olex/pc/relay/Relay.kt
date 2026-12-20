@@ -219,22 +219,24 @@ object Http {
 
 /**
  * The relay's API, in the agent's shape so PC's client serves both:
- * POST /v1/pair {secret, name} -> {token}; POST /v1/wake {mac, broadcast?} -> 204; GET /v1/relay -> {name, version}.
- * Only /v1/wake answers a connection from outside the home network; [handle] is told where the connection came
- * from and which client certificate it showed.
+ * POST /v1/pair {secret, name} -> {token}; POST /v1/wake {mac, broadcast?} -> 204; GET /v1/relay -> {name, version};
+ * POST /v1/up {host, port} -> {up} (protocol/fixtures/relay-up.json): whether the PC answers at home, so PC away from
+ * home, which cannot reach the PC itself, can tell that a Wake worked. Only Wake and up answer a connection from
+ * outside the home network; [handle] is told where the connection came from and which client certificate it showed.
  */
 class Api(
     private val pairing: Pairing,
     private val name: () -> String,
     private val version: String,
     private val wake: (mac: String, broadcast: String?) -> Unit,
+    private val answers: (host: String, port: Int) -> Boolean = ::answers,
 ) {
     fun handle(r: Http.Request, local: Boolean, client: String?): Pair<Int, String?> = runCatching { route(r, local, client) }
         .getOrElse { error(400, "bad_request", "The relay could not read that request") }
 
     private fun route(r: Http.Request, local: Boolean, client: String?): Pair<Int, String?> {
         val token = r.headers["authorization"]?.removePrefix("Bearer ")
-        if (!local && (r.method to r.path) != ("POST" to "/v1/wake")) return error(403, "home_only", "Only Wake is reachable from outside")
+        if (!local && (r.method to r.path) !in OUTSIDE) return error(403, "home_only", "Only Wake is reachable from outside")
         val paired = pairing.allowed(token) && client != null && client == pairing.client()
         return when (r.method to r.path) {
             "POST" to "/v1/pair" -> {
@@ -254,6 +256,15 @@ class Api(
                 wake(mac, b)
                 204 to null
             }
+            "POST" to "/v1/up" -> {
+                if (!paired) return error(401, "not_paired", "This phone is not paired with the relay")
+                val j = JSONObject(r.body)
+                val host = j.getString("host")
+                val port = j.getInt("port")
+                // Only an address on the home network: the relay is no door to anywhere else.
+                if (!Networks.isPrivate(host) || port !in 1..65535) return error(400, "bad_address", "That is not a home address")
+                200 to JSONObject().put("up", answers(host, port)).toString()
+            }
             "GET" to "/v1/relay" -> {
                 if (!paired) return error(401, "not_paired", "This phone is not paired with the relay")
                 200 to JSONObject().put("name", name()).put("version", version).toString()
@@ -266,6 +277,14 @@ class Api(
         status to JSONObject().put("error", code).put("message", message).toString()
 
     companion object {
+        private val OUTSIDE = setOf("POST" to "/v1/wake", "POST" to "/v1/up")
+
+        /** Whether something takes a TCP connection at host:port within 1.5 s. */
+        fun answers(host: String, port: Int): Boolean = runCatching {
+            java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, port), 1500) }
+            true
+        }.getOrDefault(false)
+
         fun isIpv4(s: String) = s.split('.').let { p -> p.size == 4 && p.all { it.isNotEmpty() && it.length <= 3 && it.toIntOrNull() in 0..255 } }
     }
 }

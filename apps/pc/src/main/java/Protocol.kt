@@ -221,6 +221,13 @@ object Json {
         return token?.takeIf { it.length == 64 && it.all(Char::isHexDigitLower) } ?: error("no token")
     }
 
+    /** The relay's answer to `POST /v1/up` (protocol/fixtures/relay-up.json). */
+    fun relayUp(text: String): Boolean {
+        var up = false
+        JsonReader(StringReader(text)).use { r -> r.obj { if (it == "up") up = r.nextBoolean() else r.skipValue() } }
+        return up
+    }
+
     fun error(status: Int, text: String): AgentError {
         var code = "http_$status"; var message = "The PC answered $status"
         runCatching {

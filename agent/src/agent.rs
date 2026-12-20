@@ -75,7 +75,12 @@ struct Inner {
     sampling: bool,
     relay: Option<RelaySeen>,
     stopping: bool,
+    /// When Windows said it is going to sleep; cleared when it wakes (or after [`NAP_MAX`], should no wake come).
+    napping: Option<std::time::Instant>,
 }
+
+/// How long the agent counts the PC as going to sleep without hearing that it woke.
+pub const NAP_MAX: Duration = Duration::from_secs(30);
 
 pub struct Agent {
     sys: Box<dyn System>,
@@ -132,6 +137,7 @@ impl Agent {
                 sampling: false,
                 relay,
                 stopping: false,
+                napping: None,
             }),
             changed: Condvar::new(),
             timer_cv: Condvar::new(),
@@ -325,10 +331,23 @@ impl Agent {
         self.timer_cv.notify_all();
     }
 
-    /// Something in the PC changed outside the agent's own state (an address, the Wake settings).
-    pub fn touch(&self) {
+    /// Windows is going to sleep: the live streams end and requests are refused from now on, so phones stop showing
+    /// the PC as up at once instead of when their connection times out.
+    pub fn suspending(&self) {
         let mut g = self.lock();
+        g.napping = Some(std::time::Instant::now());
         self.bump(&mut g);
+    }
+
+    /// Windows woke up (or never went to sleep after all).
+    pub fn resumed(&self) {
+        let mut g = self.lock();
+        g.napping = None;
+        self.bump(&mut g);
+    }
+
+    pub fn napping(&self) -> bool {
+        self.lock().napping.is_some_and(|t| t.elapsed() < NAP_MAX)
     }
 
     // ---- The phone's API ----

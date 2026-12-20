@@ -71,6 +71,10 @@ fn connection(agent: &Agent, tcp: TcpStream, config: Arc<ServerConfig>) -> io::R
                 return Response::error(400, "bad_request", why).write_to(r.get_mut(), false);
             }
         };
+        if agent.napping() {
+            return Response::error(503, "sleeping", "The PC is going to sleep")
+                .write_to(r.get_mut(), false);
+        }
         match agent.handle(&req) {
             Reply::Http(resp) => {
                 let keep = req.keep_alive();
@@ -137,7 +141,12 @@ fn events<W: io::Write>(agent: &Agent, w: &mut W) -> io::Result<()> {
     let mut seen = agent.version();
     http::write_event(w, &serde_json::to_string(&agent.state())?)?;
     loop {
-        match agent.wait_change(seen, KEEPALIVE) {
+        let changed = agent.wait_change(seen, KEEPALIVE);
+        if agent.napping() {
+            // Closing tells the phone now; it then finds the PC refusing, then gone.
+            return Ok(());
+        }
+        match changed {
             Some(_) => {
                 // Changes often come in bursts (a volume drag): send the state once they settle.
                 std::thread::sleep(Duration::from_millis(40));
@@ -328,6 +337,59 @@ mod tests {
         );
         assert_eq!(response(&mut s).0, 204);
         assert_eq!(next_event(&mut ev).timer.unwrap().due_unix, 1_766_000_600);
+        agent.stop();
+    }
+
+    #[test]
+    fn going_to_sleep_ends_streams_and_refuses_requests() {
+        let (agent, port, fp) = start();
+        let open = agent
+            .on_helper_request("pair.open", &serde_json::json!({}))
+            .unwrap();
+        let qr = QrPayload::parse(open["uri"].as_str().unwrap()).unwrap();
+        let mut s = BufReader::new(client(port, &fp));
+        request(
+            s.get_mut(),
+            "POST",
+            "/v1/pair",
+            None,
+            &format!(r#"{{"secret":"{}","name":"Pixel"}}"#, qr.secret),
+        );
+        let (code, body) = response(&mut s);
+        assert_eq!(code, 200, "{body}");
+        let token = serde_json::from_str::<PairResponse>(&body).unwrap().token;
+
+        let mut ev = BufReader::new(client(port, &fp));
+        request(ev.get_mut(), "GET", "/v1/events", Some(&token), "");
+        let mut first = String::new();
+        while !first.starts_with("data: ") {
+            first.clear();
+            ev.read_line(&mut first).unwrap();
+        }
+        let asleep = std::time::Instant::now();
+        agent.suspending();
+        // The stream closes at once rather than after the phone's 60 s read timeout.
+        let mut rest = Vec::new();
+        let _ = ev.read_to_end(&mut rest);
+        assert!(
+            asleep.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            asleep.elapsed()
+        );
+
+        let mut s = BufReader::new(client(port, &fp));
+        request(s.get_mut(), "GET", "/v1/state", Some(&token), "");
+        assert_eq!(
+            response(&mut s),
+            (
+                503,
+                r#"{"error":"sleeping","message":"The PC is going to sleep"}"#.into()
+            )
+        );
+        agent.resumed();
+        let mut s = BufReader::new(client(port, &fp));
+        request(s.get_mut(), "GET", "/v1/state", Some(&token), "");
+        assert_eq!(response(&mut s).0, 200);
         agent.stop();
     }
 

@@ -153,6 +153,14 @@ class ProtocolTest {
         assertTrue(RelayCode.isOld(old))
     }
 
+    @Test fun relayUpMatchesFixture() {
+        val f = JSONObject(fixture("relay-up.json"))
+        val req = f.getJSONObject("request")
+        assertEquals(req.toString(), JSONObject(Json.obj("host" to req.getString("host"), "port" to req.getInt("port"))).toString())
+        assertTrue(Json.relayUp(f.getJSONObject("answer").toString()))
+        assertFalse(Json.relayUp("""{"up":false}"""))
+    }
+
     @Test fun relayIsReachedFromAwayByItsPublicEndpointThenTailscale() {
         val r = RelayPaired("R", "192.168.31.69", 47601, "home.example.net:51234", "100.64.0.9", "ab".repeat(32))
         assertEquals(listOf("home.example.net" to 51234, "100.64.0.9" to 47601), r.away())

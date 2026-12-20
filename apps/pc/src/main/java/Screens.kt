@@ -193,6 +193,14 @@ private fun StatusCard(ui: Ui, actions: Actions) {
                     glyph = Glyph.POWER_SETTINGS_NEW, enabled = canWake, busy = waking != null)
             }
         }
+        Link.AwayUp -> {
+            val good = Status.good()
+            HeroCard(container = good.paper) {
+                Text("Awake at home", color = good.ink, style = MaterialTheme.typography.titleLarge)
+                Text("${ui.relay?.name ?: "The relay"} sees it. Control it when you are home.", color = good.ink,
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+        }
         Link.Refused -> {
             val bad = Status.bad()
             HeroCard(container = bad.paper) {

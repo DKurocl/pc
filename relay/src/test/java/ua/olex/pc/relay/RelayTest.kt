@@ -34,7 +34,8 @@ class RelayTest {
     private val woken = mutableListOf<Pair<String, String?>>()
     private val keep = MapKeep()
     private val pairing = Pairing(keep)
-    private val api = Api(pairing, { "Xiaomi Mi A3" }, "7") { mac, b -> woken += mac to b }
+    private val asked = mutableListOf<Pair<String, Int>>()
+    private val api = Api(pairing, { "Xiaomi Mi A3" }, "7", { mac, b -> woken += mac to b }) { h, p -> asked += h to p; h == "192.168.31.166" }
 
     private fun req(method: String, path: String, body: String = "", token: String? = null) =
         Http.Request(method, path, if (token != null) mapOf("authorization" to "Bearer $token") else emptyMap(), body)
@@ -111,6 +112,31 @@ class RelayTest {
         assertEquals(400, home(req("POST", "/v1/wake", "not json", token)).first)
         pairing.forget()
         assertEquals(401, home(req("POST", "/v1/wake", body, token)).first)
+    }
+
+    @Test fun upTellsWhetherThePcAnswersAtHome() {
+        val fixture = JSONObject(File("../protocol/fixtures/relay-up.json").readText())
+        val token = pairNow()
+        // From outside, as PC away from home asks after a Wake.
+        val (status, body) = api.handle(req("POST", "/v1/up", fixture.getJSONObject("request").toString(), token), false, phone)
+        assertEquals(200, status)
+        assertEquals(fixture.getJSONObject("answer").toString(), body)
+        assertEquals(listOf("192.168.31.166" to 47600), asked)
+        assertEquals("""{"up":false}""", home(req("POST", "/v1/up", """{"host":"192.168.31.7","port":47600}""", token)).second)
+        // Never anywhere but the home network, and never for anyone but the paired phone.
+        assertEquals(400, home(req("POST", "/v1/up", """{"host":"8.8.8.8","port":53}""", token)).first)
+        assertEquals(400, home(req("POST", "/v1/up", """{"host":"192.168.31.166","port":0}""", token)).first)
+        assertEquals(401, home(req("POST", "/v1/up", """{"host":"192.168.31.166","port":47600}""")).first)
+        assertEquals(401, api.handle(req("POST", "/v1/up", """{"host":"192.168.31.166","port":47600}""", token), false, "0".repeat(64)).first)
+        assertEquals(2, asked.size)
+    }
+
+    @Test fun answersIsARealConnect() {
+        java.net.ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { s ->
+            assertTrue(Api.answers("127.0.0.1", s.localPort))
+        }
+        val closed = java.net.ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { it.localPort }
+        assertFalse(Api.answers("127.0.0.1", closed))
     }
 
     @Test fun infoAndUnknownPaths() {
@@ -196,7 +222,7 @@ class RelayTest {
             init(KeyManagerFactory.getInstance("SunX509").apply { init(keys("server"), PASS) }.keyManagers, arrayOf(ClientTrust(pairing)), null)
         }
         val server = serverContext.serverSocketFactory.createServerSocket(0, 5, InetAddress.getLoopbackAddress()) as SSLServerSocket
-        val api = Api(pairing, { "Relay" }, "7") { mac, b -> woken += mac to b }
+        val api = Api(pairing, { "Relay" }, "7", wake = { mac, b -> woken += mac to b })
         Thread { Listener(server, api, guard).run() }.start()
         try {
             val trustAll = object : X509TrustManager {

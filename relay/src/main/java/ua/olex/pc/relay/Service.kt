@@ -120,10 +120,10 @@ class RelayService : Service() {
         @Suppress("DEPRECATION")
         wifi = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "pcrelay:serve")
             .apply { setReferenceCounted(false); acquire() }
-        val api = Api(Relay.pairing(this), Relay::name, versionName()) { mac, broadcast ->
+        val api = Api(Relay.pairing(this), Relay::name, versionName(), wake = { mac, broadcast ->
             Magic.send(mac, listOfNotNull(broadcast) + Networks.broadcasts())
             Log.i(TAG, "woke $mac")
-        }
+        })
         val pairing = Relay.pairing(this)
         val s = runCatching {
             Tls.context(ClientTrust(pairing)).serverSocketFactory.createServerSocket(PORT) as SSLServerSocket

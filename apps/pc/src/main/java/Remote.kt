@@ -30,6 +30,8 @@ sealed interface Link {
     data object Checking : Link
     data class Online(val state: PcState, val via: Via, val address: String) : Link
     data object Asleep : Link
+    /** Away from home with no way to the PC, but the relay at home says the PC answers there. */
+    data object AwayUp : Link
     /** The agent refused the token: the PC forgot this phone. */
     data object Refused : Link
 }
@@ -246,11 +248,33 @@ class Remote(private val context: Context, val messages: Messages, private val o
                 // The stream ended: look again at once (the PC may be going to sleep, or the address changed).
                 continue
             }
-            update { u -> u.copy(link = link, waking = u.waking) }
+            val shown = if (link == Link.Asleep && !atHome(p)) awayLink() else link
+            if (!live(g)) return
+            update { u ->
+                if (shown == Link.AwayUp && u.waking != null) messages.show("The PC is up")
+                u.copy(link = shown, waking = if (shown == Link.AwayUp) null else u.waking)
+            }
             if (link == Link.Refused) return
             // Asleep: look again now and then while the app is open, so a PC woken some other way shows up.
             sleep(g, 5000)
         }
+    }
+
+    /** Away from home and out of reach: asks the relay whether the PC answers at home. */
+    private fun awayLink(): Link {
+        val relay = store.relay() ?: return Link.Asleep
+        val p = store.paired() ?: return Link.Asleep
+        val host = (p.home ?: p.last)?.takeIf(PairCode::ipv4) ?: return Link.Asleep
+        val key = runCatching { ClientKey.keystore() }.getOrNull() ?: return Link.Asleep
+        for ((h, port) in relay.away()) {
+            try {
+                val text = Agent(h, port, relay.fingerprint, store.relayToken(), key)
+                    .call("POST", "/v1/up", Json.obj("host" to host, "port" to p.port), connectMs = 5000)
+                return if (Json.relayUp(String(text))) Link.AwayUp else Link.Asleep
+            } catch (_: Exception) {
+            }
+        }
+        return Link.Asleep
     }
 
     private fun sleep(g: Int, ms: Long) {

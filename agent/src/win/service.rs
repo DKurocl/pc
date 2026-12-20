@@ -22,6 +22,7 @@ use windows::Win32::System::Threading::{CreateEventW, INFINITE, SetEvent, WaitFo
 use windows::core::PWSTR;
 
 const PBT_APMRESUMEAUTOMATIC: u32 = 0x12;
+const PBT_APMSUSPEND: u32 = 0x4;
 
 pub struct WinSystem;
 
@@ -199,10 +200,15 @@ unsafe extern "system" fn control(
                 s.poke();
             }
         }
+        SERVICE_CONTROL_POWEREVENT if event == PBT_APMSUSPEND => {
+            if let Some(core) = ctx.core.get() {
+                core.agent.suspending();
+            }
+        }
         SERVICE_CONTROL_POWEREVENT if event == PBT_APMRESUMEAUTOMATIC => {
             if let Some(core) = ctx.core.get() {
+                core.agent.resumed();
                 core.agent.poke_timers();
-                core.agent.touch();
             }
         }
         SERVICE_CONTROL_POWEREVENT | SERVICE_CONTROL_INTERROGATE => {}

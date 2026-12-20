@@ -148,3 +148,15 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - Kit performance no longer holds a release back (the owner, 2026-12-20): its page journey swings between 0.73 and
   1.45 on the same code, and a release waited 40 minutes for a rerun. release.yml still takes the profile that run
   measured for the commit, and warns when the comparison failed.
+
+## Sleep shown at once, and Wake confirmed from away (2026-12-20)
+
+- The owner's first Wake from mobile data woke the PC, but PC said after a minute that it had not: with no Tailscale
+  on the PC, PC away from home has no way to the PC at all. The relay, which is at home, now answers
+  `POST /v1/up {host, port}` with whether something takes a TCP connection there (1.5 s;
+  `protocol/fixtures/relay-up.json`). Like Wake it answers from outside, only for the paired phone's certificate and
+  token, and only for an address on the home network, so it opens no door anywhere else. PC asks it on every look
+  while away and out of reach, and shows "Awake at home" (`Link.AwayUp`), which also ends a Wake as done.
+- After Sleep, PC showed the PC up for 10 to 15 s: the live stream only ends when its connection times out. Agent
+  1.6.0 hears Windows' suspend (PBT_APMSUSPEND), closes every stream at once and answers every request 503 `sleeping`
+  until it wakes (or for 30 s at most), so the phone looks again, is refused, then finds the PC gone.
