@@ -326,6 +326,27 @@ fun FamilyTopBar(title: String, onBack: (() -> Unit)?, modifier: Modifier = Modi
     }
 }
 
+/**
+ * A page's scroll that stays where the user left it. Compose clamps a scroll to the content's height, so a page that is short for a
+ * moment (data reloading after the app was away, the PC reconnecting) would land at the top for good. This keeps the position the
+ * user scrolled to (saved with the page) and goes back to it once the content is tall enough again.
+ */
+@Composable
+fun rememberKeptScroll(): androidx.compose.foundation.ScrollState {
+    val state = rememberScrollState()
+    var wanted by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(state.value) }
+    LaunchedEffect(state) {
+        // The flow reads the state when it is collected, so the move back below has finished (not moving) by the next reading.
+        androidx.compose.runtime.snapshotFlow { Triple(state.value, state.maxValue, state.isScrollInProgress) }.collect { (value, max, moving) ->
+            when {
+                moving -> wanted = value
+                value < wanted && max > value -> state.scrollTo(minOf(wanted, max))
+            }
+        }
+    }
+    return state
+}
+
 /** A page: the top bar, then content on the page tone; pass [bottomBar] for the navigation bar and [floatingActionButton] only if the page has one main action. */
 @Composable
 fun PageScaffold(
@@ -368,8 +389,9 @@ fun PageScaffold(
             if (enter == PageEnter.FORWARD) translationX = (1f - p) * shift * (if (rtl) -1f else 1f)
         }) {
             FamilyTopBar(title, onBack, Modifier.statusBarsPadding(), actions, overflow, subtitle)
+            val scrolled = if (scroll) rememberKeptScroll() else null
             val page: @Composable (Modifier) -> Unit = { m ->
-                Column(m.let { if (fab != null) it.fabScroll(fab) else it }.let { if (scroll) it.verticalScroll(rememberScrollState()) else it }
+                Column(m.let { if (fab != null) it.fabScroll(fab) else it }.let { if (scrolled != null) it.verticalScroll(scrolled) else it }
                     .padding(horizontal = UiTokens.pageGutter, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
             }
             if (onRefresh == null) page(Modifier.weight(1f))

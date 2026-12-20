@@ -28,11 +28,6 @@ impl Handler for HelperHandler {
                 }
             }
             "timer.clear" => self.ui.post(Post::TimerClear),
-            "input" => {
-                if let Ok(events) = serde_json::from_value::<Vec<crate::input::Input>>(args) {
-                    super::input::apply(&events);
-                }
-            }
             "pair.done" => self.ui.post(Post::PairDone(
                 args["name"].as_str().unwrap_or("your phone").into(),
             )),
@@ -69,6 +64,11 @@ impl Handler for HelperHandler {
                 let (mime, data) =
                     media()?.art(args["session"].as_str().ok_or("Which session?")?)?;
                 return Ok(json!({"mime": mime, "data": base64(&data)}));
+            }
+            "input" => {
+                let events: Vec<crate::input::Input> =
+                    serde_json::from_value(args).map_err(|e| e.to_string())?;
+                return Ok(json!({ "taken": super::input::apply(&events) }));
             }
             "lock" => super::power::lock(),
             op if op.starts_with("display.") => super::display::request(op, &args),

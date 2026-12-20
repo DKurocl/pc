@@ -55,8 +55,10 @@ pub enum Reply {
     Http(Response),
     /// Serve the events stream to this phone.
     Events,
-    /// Switch to the input stream (SPEC.md 1.6): answer 101, then read frames.
-    Input,
+    /// Switch to the input stream (SPEC.md 1.6): answer 101, then read frames; `acks` when the phone asked for them.
+    Input {
+        acks: bool,
+    },
 }
 
 struct Inner {
@@ -364,7 +366,9 @@ impl Agent {
                 if self.helper().is_none() {
                     return Reply::Http(not_signed_in());
                 }
-                return Reply::Input;
+                return Reply::Input {
+                    acks: req.header(crate::input::ACKS_HEADER) == Some("1"),
+                };
             }
             ("GET", "/v1/state") => Ok(Response::json(200, &self.state())),
             ("DELETE", "/v1/pair") => {
@@ -675,13 +679,22 @@ impl Agent {
         })
     }
 
-    /// Hands input from the phone to the helper; false when nobody is signed in any more.
-    pub fn forward_input(&self, events: &[crate::input::Input]) -> bool {
-        let Some(h) = self.helper() else { return false };
-        if !events.is_empty() {
-            h.notify("input", json!(events));
+    /// Hands input from the phone to the helper and says what Windows did with it; `None` when nobody is signed in
+    /// any more. Pings alone are taken without asking the helper.
+    pub fn forward_input(&self, events: &[crate::input::Input]) -> Option<crate::input::Ack> {
+        use crate::input::{Ack, Input};
+        let h = self.helper()?;
+        if events.iter().all(|e| *e == Input::Ping) {
+            return Some(Ack::Taken);
         }
-        true
+        Some(match h.call("input", json!(events)) {
+            Ok(v) if v["taken"] == false => Ack::Refused,
+            Ok(_) => Ack::Taken,
+            Err(e) => {
+                crate::log(&format!("input: {e}"));
+                Ack::Refused
+            }
+        })
     }
 
     // ---- The tray helper's side ----
@@ -914,10 +927,21 @@ pub mod tests {
         }
     }
 
-    #[derive(Default)]
     pub struct FakeHelper {
         pub calls: Mutex<Vec<(String, Value)>>,
         pub notes: Mutex<Vec<(String, Value)>>,
+        /// What the helper says Windows did with input; `None` is no answer.
+        pub input_taken: Mutex<Option<bool>>,
+    }
+
+    impl Default for FakeHelper {
+        fn default() -> Self {
+            FakeHelper {
+                calls: Mutex::default(),
+                notes: Mutex::default(),
+                input_taken: Mutex::new(Some(true)),
+            }
+        }
     }
 
     impl HelperLink for FakeHelper {
@@ -929,6 +953,10 @@ pub mod tests {
                 }
                 "media.art" => Err("No artwork".into()),
                 "sound.output" if args["id"] == "missing" => Err("No such output".into()),
+                "input" => match *self.input_taken.lock().unwrap() {
+                    Some(taken) => Ok(json!({ "taken": taken })),
+                    None => Err("no answer to input".into()),
+                },
                 "launch.choices" => Ok(serde_json::from_str(include_str!(
                     "../../protocol/fixtures/launch-choices.json"
                 ))
@@ -1006,7 +1034,7 @@ pub mod tests {
             match self.agent.handle(&req) {
                 Reply::Http(r) => r,
                 Reply::Events => Response::empty(299),
-                Reply::Input => Response::empty(101),
+                Reply::Input { .. } => Response::empty(101),
             }
         }
         pub fn ok(&self, method: &str, path: &str, body: &str) -> Response {
@@ -1237,6 +1265,7 @@ pub mod tests {
             let mut headers = vec![("Authorization".into(), format!("Bearer {}", r.token))];
             if let Some(u) = upgrade {
                 headers.push(("Upgrade".into(), u.into()));
+                headers.push(("Pc-Input-Acks".into(), "1".into()));
             }
             let req = Request {
                 method: "GET".into(),
@@ -1247,7 +1276,8 @@ pub mod tests {
             };
             match r.agent.handle(&req) {
                 Reply::Http(resp) => resp.status,
-                Reply::Input => 101,
+                Reply::Input { acks: true } => 101,
+                Reply::Input { acks: false } => 100,
                 Reply::Events => 0,
             }
         };
@@ -1256,19 +1286,29 @@ pub mod tests {
         let h = Arc::new(FakeHelper::default());
         r.agent.set_helper(Some(h.clone()));
         assert_eq!(send(Some("PC-Input")), 101);
-        assert!(r.agent.forward_input(&[crate::input::Input::Click {
-            button: crate::input::Button::Left
-        }]));
-        assert!(r.agent.forward_input(&[]));
+        use crate::input::{Ack, Button, Input};
+        let click = [Input::Click {
+            button: Button::Left,
+        }];
+        assert_eq!(r.agent.forward_input(&click), Some(Ack::Taken));
         assert_eq!(
-            h.notes.lock().unwrap().last().unwrap(),
+            h.calls.lock().unwrap().last().unwrap(),
             &(
                 "input".to_string(),
                 json!([{"t": "click", "button": "left"}])
             )
         );
+        // Pings are answered without the helper.
+        let asked = h.calls.lock().unwrap().len();
+        assert_eq!(r.agent.forward_input(&[Input::Ping]), Some(Ack::Taken));
+        assert_eq!(h.calls.lock().unwrap().len(), asked);
+        // Windows refused (the helper says so), or the helper did not answer.
+        *h.input_taken.lock().unwrap() = Some(false);
+        assert_eq!(r.agent.forward_input(&click), Some(Ack::Refused));
+        *h.input_taken.lock().unwrap() = None;
+        assert_eq!(r.agent.forward_input(&click), Some(Ack::Refused));
         r.agent.set_helper(None);
-        assert!(!r.agent.forward_input(&[]));
+        assert_eq!(r.agent.forward_input(&[]), None);
     }
 
     #[test]

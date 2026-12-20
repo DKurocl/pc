@@ -162,7 +162,9 @@ container transform for cards (Clock grows an alarm card in place in about 300 m
 
 Use `HeroCard` for the current state and `StatTile` for a labelled reading. Use `Status.good()`,
 `Status.warn()` and `Status.bad()` for semantic status colours, with a visible description and the matching ink.
-Use `PageHost` for a hierarchy with predictive Back and saved state. Route keys must have stable, unique string forms.
+Use `PageHost` for a hierarchy with predictive Back and saved state. Route keys must have stable, unique string forms. A `PageScaffold` page keeps the place the user scrolled to
+(`rememberKeptScroll`): when its content is short for a moment, as while data reloads, it goes back there once the content is tall
+enough again, instead of staying at the top. A page that scrolls by itself uses `rememberKeptScroll` for its own scroll too.
 Use `StatGrid` for several labelled readings on one page: `StatTile`s two to a row, 2 dp apart, 28 dp corners outside the grid and 4 dp between tiles,
 a lone last tile spanning the width. Never build a row of tiles by hand.
 

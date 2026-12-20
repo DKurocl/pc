@@ -112,4 +112,44 @@ class InputTest {
         assertEquals(listOf(Input.Button(Mouse.LEFT, true), Input.Move(20, 0), Input.Move(10, 0), Input.Button(Mouse.LEFT, false)), sent)
         assertEquals(1, started)
     }
+
+    @Test fun answersMatchFixture() {
+        val f = org.json.JSONObject(java.io.File("../../protocol/fixtures/input-acks.json").readText())
+        assertEquals(f.getString("header"), InputLink.ACKS_HEADER)
+        assertEquals(f.getInt("taken"), InputLink.TAKEN)
+        assertEquals(f.getInt("refused"), InputLink.REFUSED)
+    }
+
+    @Test fun theHeadSaysWhetherTheAgentAnswers() {
+        val head = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: pc-input\r\nConnection: Upgrade\r\nPc-Input-Acks: 1\r\n\r\n\u0000"
+        val input = head.toByteArray().inputStream()
+        val (status, headers) = InputLink.head(input)
+        assertEquals(101, status)
+        assertEquals("1", headers[InputLink.ACKS_HEADER.lowercase()])
+        // The stream's own bytes are left for the reader.
+        assertEquals(0, input.read())
+        val old = InputLink.head("HTTP/1.1 101 Switching Protocols\r\nUpgrade: pc-input\r\n\r\n".toByteArray().inputStream())
+        assertEquals(null, old.second[InputLink.ACKS_HEADER.lowercase()])
+    }
+
+    @Test fun anUnansweredWriteMeansTheStreamIsGone() {
+        val w = AckWatch(5000)
+        assertEquals(3000L, w.wait(1000, 3000))
+        assertEquals(false, w.dead(100_000))
+        w.wrote(1000)
+        w.wrote(3000) // the oldest unanswered write counts
+        assertEquals(true, w.waiting())
+        assertEquals(5001L, w.wait(1000, 3000))
+        assertEquals(1L, w.wait(9000, 3000))
+        assertEquals(false, w.dead(6000))
+        assertEquals(true, w.dead(6001))
+        w.answered()
+        assertEquals(false, w.dead(6001))
+        assertEquals(false, w.waiting())
+    }
+
+    @Test fun aDroppedStreamIsTriedAgainThenGivenUp() {
+        assertEquals(listOf(250L, 500L, 1000L, 2000L, 4000L), (1..InputRetry.TRIES).map { InputRetry.delayMs(it) })
+        assertEquals(null, InputRetry.delayMs(InputRetry.TRIES + 1))
+    }
 }

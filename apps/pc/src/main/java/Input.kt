@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
+import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -151,14 +152,37 @@ enum class PcKey(val label: String, val mods: Int, val vk: Int) {
 }
 
 /**
+ * Notices a stream that stopped answering. The agent answers every batch it reads with one byte, so a write left
+ * unanswered for [timeoutMs] means the connection is gone even though writes still go into the phone's buffer.
+ */
+class AckWatch(private val timeoutMs: Long) {
+    /** When the oldest unanswered write went; null when everything written was answered. */
+    private var since: Long? = null
+
+    @Synchronized fun wrote(now: Long) { if (since == null) since = now }
+    @Synchronized fun answered() { since = null }
+    @Synchronized fun dead(now: Long) = since.let { it != null && now - it > timeoutMs }
+
+    /** How long the writer may wait for input: until a ping is due, or until an answer is overdue. */
+    @Synchronized fun wait(now: Long, pingMs: Long): Long = since?.let { (it + timeoutMs - now + 1).coerceAtLeast(1) } ?: pingMs
+
+    /** Whether a write is waiting for its answer (then the writer does not ping, it waits for the answer). */
+    @Synchronized fun waiting() = since != null
+}
+
+/**
  * The kept-open input stream to the agent: one TLS connection, `GET /v1/input` upgraded to `pc-input`, then frames.
  * Moves waiting in the queue are joined before they are written, so a slow network sends fewer, larger moves rather
- * than stale ones. A ping every 20 s keeps the agent from closing it.
+ * than stale ones. An agent that answers each batch (`Pc-Input-Acks`, agent/src/input.rs) is pinged every 3 s and the
+ * stream is given up when an answer is 5 s late; an older one gets a ping every 20 s so it keeps the stream open.
  */
 class InputLink(private val host: String, private val port: Int, private val fingerprint: String, private val token: String) {
     private val queue = LinkedBlockingQueue<Input>()
     @Volatile private var socket: SSLSocket? = null
     @Volatile private var closed = false
+    @Volatile private var gone = false
+    /** Told whether Windows refused the last batch (an app running as administrator, or the secure desktop, in front). */
+    @Volatile var onRefused: (Boolean) -> Unit = {}
 
     fun send(input: Input) { if (!closed) queue.offer(input) }
 
@@ -174,19 +198,44 @@ class InputLink(private val host: String, private val port: Int, private val fin
             if (PinnedTrust.sha256(s.session.peerCertificates[0].encoded) != fingerprint) throw IOException("This is not the paired PC")
             val out = s.outputStream
             out.write(("GET /v1/input HTTP/1.1\r\nHost: $host\r\nAuthorization: Bearer $token\r\n" +
-                "Upgrade: pc-input\r\nConnection: Upgrade\r\nContent-Length: 0\r\n\r\n").toByteArray())
+                "Upgrade: pc-input\r\nConnection: Upgrade\r\n$ACKS_HEADER: 1\r\nContent-Length: 0\r\n\r\n").toByteArray())
             out.flush()
-            val status = head(s.inputStream)
+            val (status, headers) = head(s.inputStream)
             if (status != 101) throw AgentError(status, if (status == 503) "not_signed_in" else "http_$status",
                 if (status == 503) "Sign in on the PC" else if (status == 401) "Not paired any more" else "The PC refused input ($status)")
+            val acks = headers[ACKS_HEADER.lowercase()] == "1"
             s.soTimeout = 0
+            val watch = AckWatch(ACK_TIMEOUT_MS)
+            if (acks) thread(isDaemon = true, name = "pc-input-answers") {
+                try {
+                    val input = s.inputStream
+                    while (true) {
+                        val b = input.read()
+                        if (b < 0) break
+                        watch.answered()
+                        onRefused(b == REFUSED)
+                    }
+                } catch (_: IOException) {
+                }
+                gone = true
+                queue.offer(Input.Ping)
+            }
+            // Whatever was queued before the stream opened is stale now (a reconnect): pointer travel is dropped.
+            queue.removeIf { it is Input.Move || it is Input.Scroll }
             onOpen()
+            val pingMs = if (acks) ACK_PING_MS else PING_MS
             while (!closed) {
-                val first = queue.poll(PING_MS, TimeUnit.MILLISECONDS) ?: Input.Ping
-                val batch = ArrayList<Input>().apply { add(first) }
+                if (gone) throw IOException("The PC closed the input stream")
+                val now = now()
+                if (watch.dead(now)) throw IOException("The PC stopped answering")
+                val first = queue.poll(watch.wait(now, pingMs), TimeUnit.MILLISECONDS)
+                if (first == null && watch.waiting()) continue
+                val batch = ArrayList<Input>().apply { add(first ?: Input.Ping) }
                 queue.drainTo(batch)
+                if (closed || gone) continue
                 out.write(Frames.encode(join(batch)))
                 out.flush()
+                if (acks) watch.wrote(now())
             }
         } finally {
             runCatching { s.close() }
@@ -195,24 +244,33 @@ class InputLink(private val host: String, private val port: Int, private val fin
 
     fun close() { closed = true; queue.offer(Input.Ping); runCatching { socket?.close() } }
 
-    /** Reads the answer's head and returns its status. */
-    private fun head(input: InputStream): Int {
-        val line = StringBuilder()
-        var status = -1
-        while (true) {
-            val b = input.read()
-            if (b < 0) throw IOException("The PC closed the input stream")
-            if (b == '\n'.code) {
-                val l = line.toString().trimEnd('\r')
-                if (status < 0) status = l.split(' ').getOrNull(1)?.toIntOrNull() ?: throw IOException("Not an HTTP answer")
-                else if (l.isEmpty()) return status
-                line.clear()
-            } else if (line.length < 1024) line.append(b.toChar())
-        }
-    }
-
     companion object {
         const val PING_MS = 20_000L
+        const val ACK_PING_MS = 3_000L
+        const val ACK_TIMEOUT_MS = 5_000L
+        const val ACKS_HEADER = "Pc-Input-Acks"
+        const val TAKEN = 0
+        const val REFUSED = 1
+
+        private fun now() = System.nanoTime() / 1_000_000
+
+        /** Reads the answer's head: its status and its headers, names in lower case. */
+        fun head(input: InputStream): Pair<Int, Map<String, String>> {
+            val line = StringBuilder()
+            var status = -1
+            val headers = HashMap<String, String>()
+            while (true) {
+                val b = input.read()
+                if (b < 0) throw IOException("The PC closed the input stream")
+                if (b == '\n'.code) {
+                    val l = line.toString().trimEnd('\r')
+                    if (status < 0) status = l.split(' ').getOrNull(1)?.toIntOrNull() ?: throw IOException("Not an HTTP answer")
+                    else if (l.isEmpty()) return status to headers
+                    else l.indexOf(':').takeIf { it > 0 }?.let { headers[l.substring(0, it).trim().lowercase()] = l.substring(it + 1).trim() }
+                    line.clear()
+                } else if (line.length < 1024) line.append(b.toChar())
+            }
+        }
 
         /** Joins runs of moves and of scrolls; everything else keeps its place. */
         fun join(batch: List<Input>): List<Input> {

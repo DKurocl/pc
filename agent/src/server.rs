@@ -80,17 +80,27 @@ fn connection(agent: &Agent, tcp: TcpStream, config: Arc<ServerConfig>) -> io::R
                 }
             }
             Reply::Events => return events(agent, r.get_mut()),
-            Reply::Input => return input(agent, &mut r),
+            Reply::Input { acks } => return input(agent, &mut r, acks),
         }
     }
 }
 
-/// The input stream: frames until the phone closes it, or 60 s pass without a frame (the phone pings every
-/// 20 s), or nobody is signed in any more.
-fn input<S: io::Read + io::Write>(agent: &Agent, r: &mut BufReader<S>) -> io::Result<()> {
+/// The input stream: frames until the phone closes it, or 60 s pass without a frame (the phone pings every few
+/// seconds), or nobody is signed in any more. With `acks`, every batch read is answered with what Windows did with it.
+fn input<S: io::Read + io::Write>(
+    agent: &Agent,
+    r: &mut BufReader<S>,
+    acks: bool,
+) -> io::Result<()> {
     use std::io::Read;
-    r.get_mut().write_all(
-        b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: pc-input\r\nConnection: Upgrade\r\n\r\n",
+    let extra = if acks {
+        format!("{}: 1\r\n", crate::input::ACKS_HEADER)
+    } else {
+        String::new()
+    };
+    write!(
+        r.get_mut(),
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: pc-input\r\nConnection: Upgrade\r\n{extra}\r\n"
     )?;
     r.get_mut().flush()?;
     let mut pending = Vec::with_capacity(256);
@@ -101,11 +111,20 @@ fn input<S: io::Read + io::Write>(agent: &Agent, r: &mut BufReader<S>) -> io::Re
             return Ok(());
         }
         pending.extend_from_slice(&chunk[..n]);
+        let before = pending.len();
         let Ok(frames) = crate::input::drain(&mut pending) else {
             return Ok(());
         };
-        if !agent.forward_input(&frames) {
+        if pending.len() == before {
+            // Only part of a frame so far.
+            continue;
+        }
+        let Some(ack) = agent.forward_input(&frames) else {
             return Ok(());
+        };
+        if acks {
+            r.get_mut().write_all(&[ack as u8])?;
+            r.get_mut().flush()?;
         }
     }
 }
@@ -338,21 +357,23 @@ mod tests {
         ));
         write!(
             c.get_mut(),
-            "GET /v1/input HTTP/1.1\r\nAuthorization: Bearer {}\r\nUpgrade: pc-input\r\nConnection: Upgrade\r\n\r\n",
+            "GET /v1/input HTTP/1.1\r\nAuthorization: Bearer {}\r\nUpgrade: pc-input\r\nConnection: Upgrade\r\nPc-Input-Acks: 1\r\n\r\n",
             paired.token
         )
         .unwrap();
         c.get_mut().write_all(&frames).unwrap();
         c.get_mut().flush().unwrap();
-        let mut status = String::new();
-        c.read_line(&mut status).unwrap();
-        assert_eq!(status, "HTTP/1.1 101 Switching Protocols\r\n");
+        let mut head = String::new();
+        while !head.ends_with("\r\n\r\n") {
+            c.read_line(&mut head).unwrap();
+        }
+        assert!(head.starts_with("HTTP/1.1 101 Switching Protocols\r\n"));
+        assert!(head.contains("Pc-Input-Acks: 1\r\n"));
         let want: Vec<crate::input::Input> =
             serde_json::from_str(include_str!("../../protocol/fixtures/input-frames.json"))
                 .unwrap();
-        for _ in 0..400 {
-            let got: Vec<crate::input::Input> = h
-                .notes
+        let inputs = || -> Vec<crate::input::Input> {
+            h.calls
                 .lock()
                 .unwrap()
                 .iter()
@@ -360,15 +381,48 @@ mod tests {
                 .flat_map(|(_, a)| {
                     serde_json::from_value::<Vec<crate::input::Input>>(a.clone()).unwrap()
                 })
-                .collect();
-            if got.len() >= 9 {
-                assert_eq!(got, want[1..]);
-                agent.stop();
-                return;
-            }
+                .collect()
+        };
+        let mut waited = 0;
+        while inputs().len() < want.len() - 1 {
+            waited += 1;
+            assert!(waited < 400, "the frames did not arrive");
             std::thread::sleep(Duration::from_millis(5));
         }
-        panic!("the frames did not arrive");
+        assert_eq!(inputs(), want[1..]);
+        // Every batch read was answered: Windows took them all.
+        let acks: serde_json::Value =
+            serde_json::from_str(include_str!("../../protocol/fixtures/input-acks.json")).unwrap();
+        let (taken, refused) = (
+            acks["taken"].as_u64().unwrap() as u8,
+            acks["refused"].as_u64().unwrap() as u8,
+        );
+        c.get_ref()
+            .sock
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        let mut answered = Vec::new();
+        let mut b = [0u8; 1];
+        while c.read_exact(&mut b).is_ok() {
+            answered.push(b[0]);
+        }
+        assert!(!answered.is_empty() && answered.iter().all(|&a| a == taken));
+        c.get_ref()
+            .sock
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        // A ping alone is answered too, so the phone can tell the stream is alive.
+        c.get_mut().write_all(&[0]).unwrap();
+        c.get_mut().flush().unwrap();
+        c.read_exact(&mut b).unwrap();
+        assert_eq!(b[0], taken);
+        // Windows refusing a click comes back as the refused byte.
+        *h.input_taken.lock().unwrap() = Some(false);
+        c.get_mut().write_all(&[3, 1]).unwrap();
+        c.get_mut().flush().unwrap();
+        c.read_exact(&mut b).unwrap();
+        assert_eq!(b[0], refused);
+        agent.stop();
     }
 
     #[test]

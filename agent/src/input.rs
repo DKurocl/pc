@@ -12,10 +12,23 @@
 //! 05 mods:u8 vk:u8      a key with modifiers held: 1 Ctrl, 2 Alt, 4 Shift, 8 Win
 //! 06 len:u16 utf8       text, typed as Unicode whatever the PC's layout
 //! ```
+//!
+//! A phone that sends `Pc-Input-Acks: 1` gets the header back with the 101, then one byte for every batch the agent read
+//! (`protocol/fixtures/input-acks.json`): 00 Windows took it, 01 Windows refused it (an app running as administrator, or
+//! the sign-in, lock or UAC screen, is in front). Pings are answered too, so a phone notices a dead stream within seconds
+//! instead of writing into it.
 
 use serde::{Deserialize, Serialize};
 
 pub const UPGRADE: &str = "pc-input";
+pub const ACKS_HEADER: &str = "Pc-Input-Acks";
+
+/// What Windows did with a batch of input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ack {
+    Taken = 0,
+    Refused = 1,
+}
 pub const MAX_TEXT: usize = 4096;
 
 pub const CTRL: u8 = 1;

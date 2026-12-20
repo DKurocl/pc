@@ -103,3 +103,19 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   pairing or a Wake, once per change, and `DELETE /v1/relay` when the relay is forgotten.
 - The tray icon is the launcher's monochrome glyph drawn from its vector by signed distances at the exact tray size:
   the filled monitor with the power symbol cut out of its screen.
+
+## Touchpad that keeps working, and pages that keep their place (2026-12-20)
+
+- The owner saw the touchpad stop mid-session. The helper's log showed no input refused by Windows, so the stream was
+  the cause: the app closed it whenever it went to the background (screen off, another app) and did not open it again
+  on return, and a stream that died quietly (Wi-Fi asleep, a new address) went unnoticed because the phone only wrote.
+  Now the phone asks for answers (`Pc-Input-Acks: 1`): agent 1.5.0 answers every batch it reads with one byte, 00 when
+  Windows took it and 01 when Windows refused it (`protocol/fixtures/input-acks.json`). The phone pings every 3 s and
+  drops a stream whose answer is 5 s late; a dropped stream is opened again by itself (at once after one that worked,
+  then after 0.25 to 4 s, five tries), the stream comes back with the app, and only then does the page show why it
+  failed, with Try again. A refusal shows a warning while input still flows. An older agent sends no answers; the
+  phone then pings every 20 s as before.
+- Coming back to a page could land at its top: Compose clamps a scroll to the content's height, and Home is short for
+  a moment while the PC reconnects. The kit's `PageScaffold` now keeps the place the user scrolled to
+  (`rememberKeptScroll`, saved with the page) and returns there once the content is tall enough, so every page of every
+  app gets it. `NavigationTest` covers Back, the Back gesture, a page that is short for a moment and a scroll by hand.

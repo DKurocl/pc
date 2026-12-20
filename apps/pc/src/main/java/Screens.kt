@@ -629,10 +629,21 @@ private fun InputStream(actions: Actions) {
 @Composable
 private fun InputStatusCard(ui: Ui, actions: Actions) {
     when (val s = ui.input) {
-        InputStatus.Ready, InputStatus.Off -> {}
-        InputStatus.Connecting -> HeroCard(container = Surfaces.card) {
+        InputStatus.Ready -> if (ui.inputRefused) {
+            val warn = Status.warn()
+            HeroCard(container = warn.paper) {
+                Text("Windows is not taking input", color = warn.ink, style = MaterialTheme.typography.titleMedium)
+                Text("An app running as administrator, or the sign-in, lock or UAC screen, is in front on the PC. Input works again once it is not.",
+                    color = warn.ink, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        InputStatus.Off, InputStatus.Connecting -> HeroCard(container = Surfaces.card) {
             Text("Connecting", style = MaterialTheme.typography.titleMedium)
             Text("Opening the input stream to the PC.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        InputStatus.Reconnecting -> HeroCard(container = Surfaces.card) {
+            Text("Reconnecting", style = MaterialTheme.typography.titleMedium)
+            Text("The input stream to the PC dropped; opening it again.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         is InputStatus.Failed -> {
             val bad = Status.bad()

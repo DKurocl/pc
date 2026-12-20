@@ -125,16 +125,18 @@ fn records(events: &[Input]) -> Vec<INPUT> {
     out
 }
 
-pub fn apply(events: &[Input]) {
+/// Sends the input; false when Windows refused some of it.
+pub fn apply(events: &[Input]) -> bool {
     let r = records(events);
     if r.is_empty() {
-        return;
+        return true;
     }
     let sent = unsafe { SendInput(&r, size_of::<INPUT>() as i32) } as usize;
     if sent != r.len() {
         // A window of an app running as administrator, or the secure desktop, refuses input from a normal one.
         crate::log(&format!("input: Windows took {sent} of {}", r.len()));
     }
+    sent == r.len()
 }
 
 #[cfg(test)]

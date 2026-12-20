@@ -38,8 +38,18 @@ sealed interface Link {
 sealed interface InputStatus {
     data object Off : InputStatus
     data object Connecting : InputStatus
+    /** The stream dropped and the phone is opening it again by itself. */
+    data object Reconnecting : InputStatus
     data object Ready : InputStatus
     data class Failed(val message: String) : InputStatus
+}
+
+/** When a dropped input stream is opened again: at once after a stream that worked, then after longer waits, then not. */
+object InputRetry {
+    const val TRIES = 5
+
+    /** The wait before try [attempt] (1 is the first retry), or null to give up and show why. */
+    fun delayMs(attempt: Int): Long? = if (attempt > TRIES) null else minOf(4000L, 250L shl (attempt - 1))
 }
 
 /** Everything the screens show; built by [Remote] in the app and by hand in the gallery. */
@@ -56,6 +66,8 @@ data class Ui(
     /** The spare phone at home that wakes the PC from away (SPEC.md 1.9), when one is paired. */
     val relay: RelayPaired? = null,
     val input: InputStatus = InputStatus.Off,
+    /** Windows refused the last input: an app running as administrator, or the sign-in, lock or UAC screen, is in front. */
+    val inputRefused: Boolean = false,
     /** The touchpad's pointer speed. */
     val speed: Float = 1.5f,
     /** What the Launch picker offers, read from the PC when the picker opens. */
@@ -168,7 +180,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
     fun stop() {
         running = false
         generation++
-        closeInput()
+        pauseInput()
         stream.getAndSet(null)?.disconnect()
     }
 
@@ -250,6 +262,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
             u.copy(link = link, waking = null, paired = store.paired())
         }
         fetchArt(link)
+        resumeInput()
     }
 
     private val artWanted = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -487,33 +500,68 @@ class Remote(private val context: Context, val messages: Messages, private val o
     }
 
     private val inputLink = AtomicReference<InputLink?>()
+    /** A touchpad or keyboard page is open: the stream is kept open, and opened again when it drops or the app comes back. */
+    @Volatile private var inputWanted = false
+    /** Bumped whenever the stream is opened or closed on purpose, so an older retry stops. */
+    private val inputSession = java.util.concurrent.atomic.AtomicInteger()
 
     override fun openInput() {
+        inputWanted = true
+        connectInput(inputSession.incrementAndGet(), 0)
+    }
+
+    private fun connectInput(session: Int, attempt: Int) {
         val link = ui.link as? Link.Online
         val p = store.paired()
         val token = store.token()
         if (link == null || p == null || token == null) { update { it.copy(input = InputStatus.Failed("The PC is not answering")) }; return }
         if (!link.state.signedIn) { update { it.copy(input = InputStatus.Failed("Sign in on the PC")) }; return }
         val l = InputLink(link.address, p.port, p.fingerprint, token)
+        l.onRefused = { refused -> update { if (inputLink.get() === l && it.inputRefused != refused) it.copy(inputRefused = refused) else it } }
         inputLink.getAndSet(l)?.close()
-        update { it.copy(input = InputStatus.Connecting) }
+        update { it.copy(input = if (attempt == 0) InputStatus.Connecting else InputStatus.Reconnecting, inputRefused = false) }
         work.execute {
+            var opened = false
+            var final = false
             val why = try {
-                l.run(onOpen = { update { if (inputLink.get() === l) it.copy(input = InputStatus.Ready) else it } })
+                l.run(onOpen = { opened = true; update { if (inputLink.get() === l) it.copy(input = InputStatus.Ready) else it } })
                 null
             } catch (e: AgentError) {
                 if (e.status == 401) update { it.copy(link = Link.Refused) }
+                final = true
                 e.message
-            } catch (_: Exception) {
-                "The input stream to the PC dropped"
+            } catch (e: Exception) {
+                e.message ?: "The input stream to the PC dropped"
             }
-            if (inputLink.compareAndSet(l, null)) update { it.copy(input = if (why == null) InputStatus.Off else InputStatus.Failed(why)) }
+            // Closed on purpose, or replaced by a newer stream: nothing to do.
+            if (!inputLink.compareAndSet(l, null)) return@execute
+            if (why == null) { update { it.copy(input = InputStatus.Off) }; return@execute }
+            val next = if (opened) 1 else attempt + 1
+            val wait = if (final) null else InputRetry.delayMs(next)
+            if (wait == null) { update { it.copy(input = InputStatus.Failed(why), inputRefused = false) }; return@execute }
+            update { it.copy(input = InputStatus.Reconnecting, inputRefused = false) }
+            Thread.sleep(wait)
+            if (inputWanted && inputSession.get() == session && inputLink.get() == null) connectInput(session, next)
         }
     }
 
-    override fun closeInput() {
+    /** The app went away: the stream closes, but comes back with the app if a touchpad or keyboard page is still open. */
+    private fun pauseInput() {
+        inputSession.incrementAndGet()
         inputLink.getAndSet(null)?.close()
-        update { it.copy(input = InputStatus.Off) }
+        update { it.copy(input = InputStatus.Off, inputRefused = false) }
+    }
+
+    /** The PC answers again: a wanted stream that is not open (dropped, given up, or paused with the app) is opened. */
+    private fun resumeInput() {
+        if (inputWanted && inputLink.get() == null && ui.input != InputStatus.Reconnecting) connectInput(inputSession.incrementAndGet(), 0)
+    }
+
+    override fun closeInput() {
+        inputWanted = false
+        inputSession.incrementAndGet()
+        inputLink.getAndSet(null)?.close()
+        update { it.copy(input = InputStatus.Off, inputRefused = false) }
     }
 
     override fun input(input: Input) { inputLink.get()?.send(input) }
