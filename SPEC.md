@@ -117,6 +117,18 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   to a coding agent. The icon is PC's own: a monitor with a power symbol on its screen, the same as the phone's
   launcher and tile.
 
+### 1.12 Omni bridge: lighting, fans, peripheral battery
+
+- Lighting (RGB), fan curves and the battery of wireless peripherals live in Omni, the owner's Windows multitool in
+  DKurocl/library, because they need vendor protocols and a desktop interface. PC never talks to that hardware.
+- PC Agent asks Omni over a local named pipe (`\\.\pipe\omni-bridge`, JSON lines, same-user only) what it offers:
+  a list of capabilities, each with its current state and the changes it accepts (for example a lighting profile
+  list, a fan preset list, devices with a battery percent). PC shows and changes exactly what Omni reports.
+- With Omni not installed or not running, the phone shows one honest card per group, "Needs Omni on the PC",
+  and no controls: nothing fake. The day Omni ships a capability, it appears on the phone without a PC release.
+- The pipe protocol is shared: its fixtures live in `protocol/fixtures/omni-bridge/` here and are copied to
+  DKurocl/library when Omni implements it.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

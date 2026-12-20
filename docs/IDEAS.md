@@ -1,6 +1,6 @@
 # PC multitool idea list (2026-12-20)
 
-Not approved yet: the owner reads it and strikes items by number; build only what they approve, in PLAN.md order.
+Approved on 2026-12-20: the owner said build all of it and strike in practice what turns out useless. Order is PLAN.md M10-M21. Lighting, fans and peripheral battery come through Omni (SPEC 1.12).
 
 Concept (owner): PC connects the PC TO THE PHONE: the phone sees and controls the PC. Phone-to-PC things (phone
 screen on PC, phone as mic, photo sync to PC, PC ringing the phone) belong to Library, not here. Desktop UI tools

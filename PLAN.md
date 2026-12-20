@@ -111,3 +111,38 @@ M8; each is its own release, tests first as above.
 - Phone: a Monitoring group on Home and a PC info page, from the kit.
 - Done when: sensor parsing tested against recorded values, the gallery shows both, checked on the owner's PC.
 
+## M10-M21. The multitool (owner, 2026-12-20: build all of `docs/IDEAS.md`, strike in practice)
+
+Each milestone: agent, phone and fixtures together, tests on both sides, every screen in the gallery, checked on the
+owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS.md`'s.
+
+- M10 Navigation and scenes: bottom bar Home, Control, Screen, Apps, System, each keeping its scroll; pinned
+  actions, search (75, 77), scenes, triggers and schedules (69-72), QS tiles, widgets, launcher shortcuts (73, 74, 76).
+- M11 Power plus: schedule, smart off, off when asleep, reboot to BIOS or safe mode, sign out, keep awake, power
+  plan, warning with cancel, history, wake reasons, sleep blockers (1-8, 131-133).
+- M12 Input plus: gestures, gyro mouse, full keyboard, hotkey panels, voice typing, paste, presenter, lock screen
+  media, volume keys, layout and lock keys, Stream Deck grid, macros (9-17, 94, 95, 144, 145).
+- M13 Sound plus: output and mic, profiles, PC audio on the phone, night limit, media now playing, sleep timer,
+  alarm, speak and message on the PC, reminders and countdowns (19-24, 96-101, 152, 153).
+- M14 Screen plus: mirror demo with tap control, one window, DDC/CI brightness, contrast and input, HDR, refresh,
+  resolution, scale, rotation, projection, per-monitor sleep, colour profile, screenshot and recording, wallpaper,
+  OCR (26, 28-36, 124, 125, 146, 147). The virtual monitor (27) after the demo, at the owner's word.
+- M15 Apps and processes: launch everywhere, windows and snapping, processes, startup, services, game mode, open
+  links, custom commands, close all but the game, free memory, Task Scheduler (37-45, 139, 140, 151).
+- M16 Files and clipboard: clipboard both ways with history, Share to PC, browse drives, last download, open PC
+  files, recent files, cleanup, biggest folders, downloads, screenshots, movies, backup (46-48, 50-52, 126,
+  141-143, 158, 162).
+- M17 Monitoring plus: graphs, GPU, SMART, network, uptime and errors, updates, hardware, alerts, power draw and
+  cost, throttling, mic and camera in use (53-62, 117-119, 138).
+- M18 Notifications and games: Windows toasts, while away, downloads, hung app, crash reason, in-game stats screen,
+  Steam library and playtime, screen time, GPU reset, launch profiles, ping, speed test (81-91, 135-137).
+- M19 Streaming and devices: Discord, OBS, Bluetooth, UPS, power back on, printer, webcam, devices in use,
+  torrent client (92, 93, 102-107, 127).
+- M20 Fix, Windows and safety: Explorer, audio, network reset, restore point, updates, NVIDIA driver, disks,
+  terminal, event log, focus, theme, game silence, panic, input lock, jiggler, find cursor, network state,
+  adapter, lock when away, unlock when near (research), audit log, home devices, wake others through the relay,
+  selected text, translate (63-67, 108-116, 120-123, 148-150, 154-156, 159, 160).
+- M21 Omni bridge and the rest: the bridge (SPEC 1.12) with honest "Needs Omni" cards for lighting, fans and
+  peripheral battery; Pixel Watch, Android Auto, second phone, dashboard, couch and away modes, self-test, agent
+  update, settings export (78-80, 128-130, 163-165).
+
