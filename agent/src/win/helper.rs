@@ -72,6 +72,12 @@ impl Handler for HelperHandler {
             }
             "lock" => super::power::lock(),
             "idle" => return Ok(json!({ "seconds": super::power::idle_seconds()? })),
+            "keyboard" => {
+                return serde_json::to_value(super::input::keyboard()).map_err(|e| e.to_string());
+            }
+            "keyboard.layout" => {
+                super::input::set_layout(args["id"].as_str().ok_or("Which layout?")?)
+            }
             op if op.starts_with("display.") => super::display::request(op, &args),
             op if op.starts_with("launch.") => return super::launch::request(op, &args),
             _ => Err(format!("unknown request {op}")),

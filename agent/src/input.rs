@@ -11,6 +11,8 @@
 //! 04 dx:i16 dy:i16      scroll, in 1/120 of a wheel notch, positive up and right
 //! 05 mods:u8 vk:u8      a key with modifiers held: 1 Ctrl, 2 Alt, 4 Shift, 8 Win
 //! 06 len:u16 utf8       text, typed as Unicode whatever the PC's layout
+//! 07 vk:u8 down:u8      hold (1) or let go (0) of a key: Ctrl held for a pinch to zoom; when the stream ends,
+//!                       the agent lets go of every key still held
 //! ```
 //!
 //! A phone that sends `Pc-Input-Acks: 1` gets the header back with the 101, then one byte for every batch the agent read
@@ -65,6 +67,7 @@ pub enum Input {
     Scroll { dx: i16, dy: i16 },
     Key { mods: u8, vk: u8 },
     Text { text: String },
+    Hold { vk: u8, down: bool },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -82,7 +85,7 @@ pub fn decode(b: &[u8]) -> Result<Option<(Input, usize)>, BadFrame> {
     let need = match kind {
         0 => 1,
         1 | 4 => 5,
-        2 | 5 => 3,
+        2 | 5 | 7 => 3,
         3 => 2,
         6 => {
             if b.len() < 3 {
@@ -129,11 +132,42 @@ pub fn decode(b: &[u8]) -> Result<Option<(Input, usize)>, BadFrame> {
                 vk: b[2],
             }
         }
+        7 => Input::Hold {
+            vk: if b[1] == 0 {
+                return Err(BadFrame);
+            } else {
+                b[1]
+            },
+            down: match b[2] {
+                0 => false,
+                1 => true,
+                _ => return Err(BadFrame),
+            },
+        },
         _ => Input::Text {
             text: String::from_utf8(b[3..need].to_vec()).map_err(|_| BadFrame)?,
         },
     };
     Ok(Some((input, need)))
+}
+
+/// Keeps `held` in step with the holds in `frames`, so the keys still down can be let go when the stream ends.
+pub fn track_held(frames: &[Input], held: &mut Vec<u8>) {
+    for f in frames {
+        if let Input::Hold { vk, down } = *f {
+            held.retain(|&k| k != vk);
+            if down {
+                held.push(vk);
+            }
+        }
+    }
+}
+
+/// Lets go of every key in `held`.
+pub fn let_go(held: &[u8]) -> Vec<Input> {
+    held.iter()
+        .map(|&vk| Input::Hold { vk, down: false })
+        .collect()
 }
 
 /// Takes every whole frame off the front of `buf`, joining runs of moves and scrolls into one: the helper
@@ -191,6 +225,34 @@ mod tests {
     }
 
     #[test]
+    fn held_keys_are_let_go() {
+        let mut held = vec![];
+        let ctrl = |down| Input::Hold { vk: 0xa2, down };
+        track_held(
+            &[
+                ctrl(true),
+                Input::Ping,
+                Input::Hold {
+                    vk: 0x10,
+                    down: true,
+                },
+            ],
+            &mut held,
+        );
+        track_held(
+            &[Input::Hold {
+                vk: 0x10,
+                down: false,
+            }],
+            &mut held,
+        );
+        assert_eq!(held, [0xa2]);
+        assert_eq!(let_go(&held), [ctrl(false)]);
+        assert_eq!(decode(&[7, 0, 1]), Err(BadFrame));
+        assert_eq!(decode(&[7, 0xa2, 2]), Err(BadFrame));
+    }
+
+    #[test]
     fn waits_for_whole_frames_byte_by_byte() {
         let b = frames();
         let mut buf = vec![];
@@ -201,7 +263,7 @@ mod tests {
         }
         assert!(buf.is_empty());
         // The ping is dropped; nothing else here is next to its own kind, so nothing is joined.
-        assert_eq!(got.len(), 9);
+        assert_eq!(got.len(), 11);
     }
 
     #[test]

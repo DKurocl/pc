@@ -36,6 +36,10 @@ data class PowerRule(val at: At, val action: TimerAction) {
     fun title() = "${action.label} at ${"%02d:%02d".format(at.hour, at.minute)}"
 }
 
+/** GET /v1/keyboard (M12a): the lock keys and keyboard layouts on the PC, [layout] being the app in front's. */
+data class KeyboardState(val caps: Boolean, val num: Boolean, val layout: String?, val layouts: List<KeyboardLayout>)
+data class KeyboardLayout(val id: String, val name: String)
+
 /** GET /v1/power/history (M11c): the last week, newest first; what keeps the PC awake; the devices that may wake it. */
 data class PowerHistory(val events: List<PowerEvent>, val holders: List<AwakeHolder>, val wakeDevices: List<WakeDevice>)
 
@@ -274,6 +278,19 @@ object Json {
             }
             else -> r.skipValue() } }
         return Monitor(cpu, memUsed, memTotal, gpu, disks, down, up, uptime, batteries)
+    }
+
+    fun keyboard(text: String): KeyboardState = JsonReader(StringReader(text)).use { r ->
+        var caps = false; var num = false; var layout: String? = null; var layouts = emptyList<KeyboardLayout>()
+        r.obj { when (it) {
+            "caps" -> caps = r.nextBoolean(); "num" -> num = r.nextBoolean(); "layout" -> layout = r.stringOrNull()
+            "layouts" -> layouts = r.list {
+                var id = ""; var name = ""
+                r.obj { k -> when (k) { "id" -> id = r.nextString(); "name" -> name = r.nextString(); else -> r.skipValue() } }
+                KeyboardLayout(id, name)
+            }
+            else -> r.skipValue() } }
+        KeyboardState(caps, num, layout, layouts)
     }
 
     fun history(text: String): PowerHistory = JsonReader(StringReader(text)).use { r ->

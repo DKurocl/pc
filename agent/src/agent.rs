@@ -606,6 +606,13 @@ impl Agent {
             ("PUT", "/v1/power/quiet") => parse::<Quiet>(req).and_then(|q| self.set_quiet(Some(q))),
             ("DELETE", "/v1/power/quiet") => self.set_quiet(None),
             ("GET", "/v1/power/history") => Ok(Response::json(200, &self.history())),
+            ("GET", "/v1/keyboard") => self.keyboard(),
+            ("PUT", "/v1/keyboard/layout") => parse::<LayoutRequest>(req).and_then(|r| {
+                let h = self.helper().ok_or_else(not_signed_in)?;
+                h.call("keyboard.layout", json!({ "id": r.id }))
+                    .map_err(|m| Response::error(404, "no_layout", &m))?;
+                Ok(Response::empty(204))
+            }),
             ("PUT", "/v1/power/wake-device") => {
                 parse::<WakeDeviceRequest>(req).and_then(|r| self.wake_device(&r.name, r.armed))
             }
@@ -918,6 +925,16 @@ impl Agent {
             .map_err(|e| Response::error(500, "plan_failed", &e))?;
         self.power_tick();
         Ok(Response::empty(204))
+    }
+
+    fn keyboard(&self) -> Result<Response, Response> {
+        let h = self.helper().ok_or_else(not_signed_in)?;
+        let v = h
+            .call("keyboard", json!({}))
+            .map_err(|m| Response::error(500, "keyboard_failed", &m))?;
+        let k: KeyboardState = serde_json::from_value(v)
+            .map_err(|_| Response::error(500, "keyboard_failed", "The PC sent no keyboard"))?;
+        Ok(Response::json(200, &k))
     }
 
     fn history(&self) -> PowerHistory {
@@ -1400,6 +1417,8 @@ const KNOWN: &[&str] = &[
     "/v1/power/schedule",
     "/v1/power/quiet",
     "/v1/power/history",
+    "/v1/keyboard",
+    "/v1/keyboard/layout",
     "/v1/power/wake-device",
     "/v1/timer",
     "/v1/timer/extend",
@@ -1606,6 +1625,11 @@ pub mod tests {
                     Ok(json!({"mime": "image/png", "data": base64(b"\x89PNG")}))
                 }
                 "media.art" => Err("No artwork".into()),
+                "keyboard" => Ok(serde_json::from_str(include_str!(
+                    "../../protocol/fixtures/keyboard.json"
+                ))
+                .unwrap()),
+                "keyboard.layout" if args["id"] == "nope" => Err("No such layout".into()),
                 "sound.output" if args["id"] == "missing" => Err("No such output".into()),
                 "input" => match *self.input_taken.lock().unwrap() {
                     Some(taken) => Ok(json!({ "taken": taken })),
@@ -1905,6 +1929,34 @@ pub mod tests {
         );
         assert_eq!(r.agent.history().wake_devices.len(), 2);
         assert!(r.agent.history().wake_devices.iter().all(|d| d.armed));
+    }
+
+    #[test]
+    fn keyboard_comes_from_the_helper() {
+        let r = rig();
+        assert_eq!(r.ok("GET", "/v1/keyboard", "").status, 503);
+        let layout = include_str!("../../protocol/fixtures/keyboard-layout.json");
+        assert_eq!(r.ok("PUT", "/v1/keyboard/layout", layout).status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        let res = r.ok("GET", "/v1/keyboard", "");
+        assert_eq!(res.status, 200);
+        let got: KeyboardState = serde_json::from_slice(&res.body).unwrap();
+        let want: KeyboardState =
+            serde_json::from_str(include_str!("../../protocol/fixtures/keyboard.json")).unwrap();
+        assert_eq!(got, want);
+        assert_eq!(r.ok("PUT", "/v1/keyboard/layout", layout).status, 204);
+        assert_eq!(
+            r.ok("PUT", "/v1/keyboard/layout", r#"{"id":"nope"}"#)
+                .status,
+            404
+        );
+        let calls = h.calls.lock().unwrap();
+        let last_layout = calls
+            .iter()
+            .find(|(op, _)| op == "keyboard.layout")
+            .unwrap();
+        assert_eq!(last_layout.1["id"], "fffffffff0c00422");
     }
 
     #[test]

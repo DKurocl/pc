@@ -823,7 +823,7 @@ private fun TouchpadPage(ui: Ui, actions: Actions, back: () -> Unit) {
     var speed by remember { mutableFloatStateOf(ui.speed) }
     PageScaffold("Touchpad", back) {
         InputStatusCard(ui, actions)
-        TouchpadSurface("One finger moves, a tap clicks. Two fingers scroll, a two-finger tap is a right click. Hold, then move, to drag.",
+        TouchpadSurface("One finger moves, a tap clicks, hold then move drags. Two fingers scroll or pinch to zoom; a two-finger tap is a right click. Three fingers: up for Task view, down for the desktop, sideways to switch apps.",
             { t -> when (t.kind) { Touch.Kind.DOWN -> pad.down(t.id, t.x, t.y, t.time); Touch.Kind.MOVE -> pad.move(t.id, t.x, t.y, t.time); Touch.Kind.UP -> pad.up(t.id, t.time) } },
             Modifier.height(360.dp), enabled = ui.input == InputStatus.Ready)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -841,19 +841,58 @@ private fun TouchpadPage(ui: Ui, actions: Actions, back: () -> Unit) {
 private fun KeyboardPage(ui: Ui, actions: Actions, back: () -> Unit) {
     InputStream(actions)
     var text by remember { mutableStateOf(TextFieldValue("")) }
+    // Modifiers held for the next key, then let go (one-shot, like sticky keys).
+    var mods by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val ready = ui.input == InputStatus.Ready
+    val context = LocalContext.current
+    DisposableEffect(Unit) { actions.openKeyboard(); onDispose { actions.closeKeyboard() } }
+    val press = { m: Int, vk: Int -> actions.input(Input.Key(m or mods, vk)); mods = 0 }
+    val keyRow = @Composable { keys: List<Pair<String, () -> Unit>> ->
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, go) in keys) FamilyButton(label, go, kind = ButtonKind.TONAL, enabled = ready)
+        }
+    }
     PageScaffold("Keyboard", back) {
         InputStatusCard(ui, actions)
         FamilyTextField(text, { new ->
+            val chord = chord(mods, new.text.removePrefix(text.text))
+            if (chord != null && new.text.startsWith(text.text)) {
+                if (ready) actions.input(chord)
+                mods = 0
+                return@FamilyTextField
+            }
             if (ready) typed(text.text, new.text).forEach(actions::input)
             // A long line is let go locally; the PC keeps what was typed.
             text = if (new.text.length > 400) TextFieldValue("") else new
         }, "Type here; it goes to the PC as you type", singleLine = true, imeAction = ImeAction.Send, onImeAction = {
-            actions.input(Input.Key(0, PcKey.ENTER.vk)); text = TextFieldValue("")
+            press(0, PcKey.ENTER.vk); text = TextFieldValue("")
         })
+        FamilyButton("Paste the phone's clipboard", {
+            val clip = context.getSystemService(android.content.ClipboardManager::class.java)?.primaryClip
+            val t = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+            if (t.isNotEmpty()) actions.input(Input.Text(t))
+        }, Modifier.fillMaxWidth(), kind = ButtonKind.TONAL, glyph = Glyph.CONTENT_PASTE, enabled = ready)
+        GroupTitle("Hold for the next key")
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((label, bit) in modifierKeys) FamilyChip(label, mods and bit != 0, { mods = mods xor bit })
+        }
         GroupTitle("Keys")
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (k in PcKey.entries) FamilyButton(k.label, { actions.input(Input.Key(k.mods, k.vk)) }, kind = ButtonKind.TONAL, enabled = ready)
+        keyRow(PcKey.editing.map { k -> k.label to { press(k.mods, k.vk) } })
+        keyRow(PcKey.arrows.map { k -> k.label to { press(k.mods, k.vk) } })
+        GroupTitle("Function keys")
+        keyRow(PcKey.function.map { (label, vk) -> label to { press(0, vk) } })
+        GroupTitle("Shortcuts")
+        keyRow(PcKey.shortcuts.map { k -> k.label to { press(k.mods, k.vk) } })
+        ui.keyboard?.let { k ->
+            GroupTitle("On the PC")
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FamilyChip("Caps Lock", k.caps, { actions.input(Input.Key(0, 0x14)); actions.loadKeyboard() }, glyph = Glyph.KEYBOARD)
+                FamilyChip("Num Lock", k.num, { actions.input(Input.Key(0, 0x90)); actions.loadKeyboard() }, glyph = Glyph.KEYBOARD)
+            }
+            if (k.layouts.size > 1) FamilyGroup("Layout of the app in front", k.layouts.map { l ->
+                { place: RowPlace -> FamilyRow(place, l.name, null, selected = l.id == k.layout, leading = { EntryIcon(Glyph.LANGUAGE) }) {
+                    actions.setLayout(l.id) } }
+            })
         }
     }
 }

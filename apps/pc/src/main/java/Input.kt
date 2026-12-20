@@ -20,6 +20,8 @@ sealed interface Input {
     data class Scroll(val dx: Int, val dy: Int) : Input
     data class Key(val mods: Int, val vk: Int) : Input
     data class Text(val text: String) : Input
+    /** Holds or lets go of a key: Ctrl held for a pinch to zoom. */
+    data class Hold(val vk: Int, val down: Boolean) : Input
 
     companion object {
         const val CTRL = 1; const val ALT = 2; const val SHIFT = 4; const val WIN = 8
@@ -40,6 +42,7 @@ object Frames {
             is Input.Click -> { out.write(3); out.write(input.button.wire) }
             is Input.Scroll -> { out.write(4); out.i16(input.dx); out.i16(input.dy) }
             is Input.Key -> { out.write(5); out.write(input.mods); out.write(input.vk) }
+            is Input.Hold -> { out.write(7); out.write(input.vk); out.write(if (input.down) 1 else 0) }
             is Input.Text -> {
                 // Long text goes as several frames, each cut between whole characters.
                 var rest = input.text
@@ -60,28 +63,41 @@ object Frames {
 
 /**
  * Turns fingers on the touchpad into input: one finger moves the pointer, a tap clicks, two fingers scroll, a
- * two-finger tap is a right click, and a press held still for a moment, then moved, drags with the left button down.
+ * two-finger tap is a right click, two fingers pinching zoom (Ctrl and the wheel), and a press held still for a
+ * moment, then moved, drags with the left button down. Three fingers do what they do on a Windows touchpad: a swipe
+ * up shows Task view, down shows the desktop, left and right switch apps; a three-finger tap is a middle click.
  * Pure logic on touch coordinates (pixels) and times (ms), so the tests drive it without a screen.
  */
 class Touchpad(var speed: Float, private val slop: Float, private val send: (Input) -> Unit, private val onDragStart: () -> Unit = {}) {
     private data class Finger(val startX: Float, val startY: Float, var x: Float, var y: Float)
+    private enum class Two { UNDECIDED, SCROLL, PINCH }
     private val fingers = LinkedHashMap<Long, Finger>()
     private var start = 0L
     private var most = 0
     private var moved = false
     private var dragging = false
+    private var two = Two.UNDECIDED
+    private var spread = 0f
+    private var zoom = 0f
     private var restX = 0f; private var restY = 0f
     private var scrollX = 0f; private var scrollY = 0f
+    private var swipeX = 0f; private var swipeY = 0f
+
+    private fun distance(): Float {
+        val (a, b) = fingers.values.take(2)
+        return kotlin.math.hypot(a.x - b.x, a.y - b.y)
+    }
 
     fun down(id: Long, x: Float, y: Float, t: Long) {
         if (fingers.isEmpty()) {
-            start = t; most = 0; moved = false; dragging = false
-            restX = 0f; restY = 0f; scrollX = 0f; scrollY = 0f
+            start = t; most = 0; moved = false; dragging = false; two = Two.UNDECIDED
+            restX = 0f; restY = 0f; scrollX = 0f; scrollY = 0f; swipeX = 0f; swipeY = 0f; zoom = 0f
         }
         fingers[id] = Finger(x, y, x, y)
         most = maxOf(most, fingers.size)
-        // A second finger ends one-finger moving: whatever follows is a scroll.
+        // A second finger ends one-finger moving: whatever follows is a scroll or a pinch.
         if (fingers.size > 1) { restX = 0f; restY = 0f }
+        if (fingers.size == 2) spread = distance()
     }
 
     fun move(id: Long, x: Float, y: Float, t: Long) {
@@ -97,15 +113,35 @@ class Touchpad(var speed: Float, private val slop: Float, private val send: (Inp
                 send(Input.Button(Mouse.LEFT, true))
             }
         }
+        if (most >= 3) {
+            // Each finger's share, so three fingers moving together count once.
+            swipeX += dx / fingers.size; swipeY += dy / fingers.size
+            return
+        }
         if (fingers.size == 1 && most == 1) {
             restX += dx * speed; restY += dy * speed
             val mx = restX.toInt(); val my = restY.toInt()
             if (mx != 0 || my != 0) { restX -= mx; restY -= my; send(Input.Move(mx, my)) }
-        } else if (fingers.size >= 2) {
+        } else if (fingers.size == 2) {
+            val d = distance()
+            if (two == Two.UNDECIDED && abs(d - spread) >= slop * PINCH_SLOPS) {
+                two = Two.PINCH; zoom = 0f; spread = d
+                send(Input.Hold(VK_CONTROL, true))
+            }
+            if (two == Two.PINCH) {
+                zoom += d - spread; spread = d
+                while (abs(zoom) >= ZOOM_STEP) {
+                    val out = zoom > 0
+                    send(Input.Scroll(0, if (out) 120 else -120))
+                    zoom -= if (out) ZOOM_STEP else -ZOOM_STEP
+                }
+                return
+            }
             // Each finger's share of the motion, so two fingers moving together scroll once.
             scrollX -= dx * SCROLL / fingers.size; scrollY += dy * SCROLL / fingers.size
             val sx = scrollX.roundToInt(); val sy = scrollY.roundToInt()
             if (abs(sy) >= SCROLL_STEP || abs(sx) >= SCROLL_STEP) {
+                two = Two.SCROLL
                 send(Input.Scroll(if (abs(sx) >= SCROLL_STEP) sx else 0, if (abs(sy) >= SCROLL_STEP) sy else 0))
                 if (abs(sx) >= SCROLL_STEP) scrollX -= sx
                 if (abs(sy) >= SCROLL_STEP) scrollY -= sy
@@ -114,12 +150,22 @@ class Touchpad(var speed: Float, private val slop: Float, private val send: (Inp
     }
 
     fun up(id: Long, t: Long) {
-        if (fingers.remove(id) == null || fingers.isNotEmpty()) return
+        if (fingers.remove(id) == null) return
+        // The pinch ends as soon as a finger lifts, so Ctrl is never left down.
+        if (two == Two.PINCH && fingers.size < 2) { two = Two.SCROLL; send(Input.Hold(VK_CONTROL, false)) }
+        if (fingers.isNotEmpty()) return
         when {
             dragging -> send(Input.Button(Mouse.LEFT, false))
-            !moved && t - start < TAP_MS -> send(Input.Click(if (most >= 2) Mouse.RIGHT else Mouse.LEFT))
+            most >= 3 && maxOf(abs(swipeX), abs(swipeY)) >= slop * SWIPE_SLOPS -> send(swipe())
+            !moved && t - start < TAP_MS -> send(Input.Click(when { most >= 3 -> Mouse.MIDDLE; most == 2 -> Mouse.RIGHT; else -> Mouse.LEFT }))
         }
         dragging = false
+    }
+
+    private fun swipe(): Input = if (abs(swipeY) >= abs(swipeX)) {
+        if (swipeY < 0) Input.Key(Input.WIN, 0x09) else Input.Key(Input.WIN, 0x44)
+    } else {
+        if (swipeX > 0) Input.Key(Input.ALT, 0x09) else Input.Key(Input.ALT or Input.SHIFT, 0x09)
     }
 
     companion object {
@@ -128,6 +174,11 @@ class Touchpad(var speed: Float, private val slop: Float, private val send: (Inp
         /** Wheel units per pixel of finger travel. */
         const val SCROLL = 3f
         const val SCROLL_STEP = 12
+        /** Fingers this many slops closer or apart pinch; a zoom step every [ZOOM_STEP] pixels. */
+        const val PINCH_SLOPS = 3f
+        const val ZOOM_STEP = 40f
+        const val SWIPE_SLOPS = 6f
+        const val VK_CONTROL = 0xa2
     }
 }
 
@@ -143,12 +194,35 @@ fun typed(old: String, new: String): List<Input> {
 
 const val VK_BACK = 0x08
 
-/** The keys the phone's keyboard lacks (SPEC.md 1.6), with their Windows key codes. */
+/** The keys the phone's keyboard lacks (SPEC.md 1.6, 1.18), with their Windows key codes. */
 enum class PcKey(val label: String, val mods: Int, val vk: Int) {
-    ESC("Esc", 0, 0x1b), TAB("Tab", 0, 0x09), WIN("Win", 0, 0x5b), ALT_TAB("Alt+Tab", Input.ALT, 0x09),
+    ESC("Esc", 0, 0x1b), TAB("Tab", 0, 0x09), ENTER("Enter", 0, 0x0d), BACKSPACE("Backspace", 0, 0x08), DELETE("Delete", 0, 0x2e),
+    INSERT("Insert", 0, 0x2d), HOME("Home", 0, 0x24), END("End", 0, 0x23), PAGE_UP("Page Up", 0, 0x21), PAGE_DOWN("Page Down", 0, 0x22),
+    PRINT("Print Screen", 0, 0x2c), MENU("Menu", 0, 0x5d),
     LEFT("Left", 0, 0x25), UP("Up", 0, 0x26), DOWN("Down", 0, 0x28), RIGHT("Right", 0, 0x27),
-    COPY("Ctrl+C", Input.CTRL, 0x43), PASTE("Ctrl+V", Input.CTRL, 0x56), UNDO("Ctrl+Z", Input.CTRL, 0x5a),
-    DELETE("Delete", 0, 0x2e), ENTER("Enter", 0, 0x0d),
+    WIN("Win", 0, 0x5b), ALT_TAB("Alt+Tab", Input.ALT, 0x09), COPY("Ctrl+C", Input.CTRL, 0x43), PASTE("Ctrl+V", Input.CTRL, 0x56),
+    UNDO("Ctrl+Z", Input.CTRL, 0x5a), TASKS("Ctrl+Shift+Esc", Input.CTRL or Input.SHIFT, 0x1b);
+
+    companion object {
+        val editing = listOf(ESC, TAB, ENTER, BACKSPACE, DELETE, INSERT, HOME, END, PAGE_UP, PAGE_DOWN, PRINT, MENU)
+        val arrows = listOf(LEFT, UP, DOWN, RIGHT)
+        val shortcuts = listOf(WIN, ALT_TAB, COPY, PASTE, UNDO, TASKS)
+        /** F1 to F12. */
+        val function = (1..12).map { "F$it" to 0x6f + it }
+    }
+}
+
+/** The modifiers the keyboard page holds for the next key, as [Input] bits with their labels. */
+val modifierKeys = listOf("Ctrl" to Input.CTRL, "Alt" to Input.ALT, "Shift" to Input.SHIFT, "Win" to Input.WIN)
+
+/**
+ * A key typed in the text box while modifiers are held becomes that key with them (Ctrl and A selects all), when it
+ * has a key of its own: a Latin letter or a digit. Otherwise null, and the text is typed as it is.
+ */
+fun chord(mods: Int, typed: String): Input.Key? {
+    if (mods == 0 || typed.length != 1) return null
+    val c = typed[0].uppercaseChar()
+    return if (c in 'A'..'Z' || c in '0'..'9') Input.Key(mods, c.code) else null
 }
 
 /**

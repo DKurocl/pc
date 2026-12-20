@@ -272,3 +272,16 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   `[`, so the parser does not read the localized "None". Tested with Ukrainian text.
 - "Block the culprit" is a switch per wake device (`powercfg /devicedisablewake`). Wake timers are not listed:
   `powercfg /waketimers` is free text in Windows' language, and the history already shows when and by what it woke.
+
+## Touchpad and keyboard (M12a, 2026-12-20)
+
+- Pinch is Ctrl plus the wheel, which zooms in browsers, editors and Explorer. Holding Ctrl needed a new frame
+  (`07`); a stuck Ctrl after a dropped stream would be worse than no pinch, so the phone lets go as soon as a finger
+  lifts and the agent lets go of what is still held when the stream ends.
+- Three-finger gestures copy Windows' own touchpad defaults, so nothing new to learn; the tap is a middle click
+  rather than Windows' search, as opening links in a new tab is the common use.
+- Modifiers are one-shot (held for the next key only), as on Android's sticky keys: a modifier left on by mistake
+  would turn later typing into shortcuts.
+- Layouts are switched with `WM_INPUTLANGCHANGEREQUEST` to the window in front, which is how the language bar does
+  it; the names come from `GetLocaleInfoEx` in English. Lock keys are read with `GetKeyState` in the helper. Checked
+  on the owner's PC: two layouts read with their names.

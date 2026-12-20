@@ -133,8 +133,9 @@ owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS
 - M11 Power plus, in three releases: M11a keep awake, power plan, sign out, switch user, restart into UEFI, the
   timer's warning with Cancel on the phone (4-8), pc-v45; M11b weekly power schedule and "when it goes quiet" (1-3), pc-v47;
   M11c history, wake reasons, sleep blockers (131-133).
-- M12 Input plus: gestures, gyro mouse, full keyboard, hotkey panels, voice typing, paste, presenter, lock screen
-  media, volume keys, layout and lock keys, Stream Deck grid, macros (9-17, 94, 95, 144, 145).
+- M12 Input plus, in three releases: M12a gestures, full keyboard, paste, layout and lock keys (9, 11, 14, 144,
+  145); M12b hotkey panels per app, Stream Deck grid, macros (12, 94, 95); M12c gyro mouse, voice typing,
+  presenter, lock screen media, volume keys (10, 13, 15-17).
 - M13 Sound plus: output and mic, profiles, PC audio on the phone, night limit, media now playing, sleep timer,
   alarm, speak and message on the PC, reminders and countdowns (19-24, 96-101, 152, 153).
 - M14 Screen plus: mirror demo with tap control, one window, DDC/CI brightness, contrast and input, HDR, refresh,

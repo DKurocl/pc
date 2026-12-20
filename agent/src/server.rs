@@ -96,7 +96,6 @@ fn input<S: io::Read + io::Write>(
     r: &mut BufReader<S>,
     acks: bool,
 ) -> io::Result<()> {
-    use std::io::Read;
     let extra = if acks {
         format!("{}: 1\r\n", crate::input::ACKS_HEADER)
     } else {
@@ -107,6 +106,21 @@ fn input<S: io::Read + io::Write>(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: pc-input\r\nConnection: Upgrade\r\n{extra}\r\n"
     )?;
     r.get_mut().flush()?;
+    let mut held = Vec::new();
+    let result = input_frames(agent, r, acks, &mut held);
+    if !held.is_empty() {
+        agent.forward_input(&crate::input::let_go(&held));
+    }
+    result
+}
+
+fn input_frames<S: io::Read + io::Write>(
+    agent: &Agent,
+    r: &mut BufReader<S>,
+    acks: bool,
+    held: &mut Vec<u8>,
+) -> io::Result<()> {
+    use std::io::Read;
     let mut pending = Vec::with_capacity(256);
     let mut chunk = [0u8; 4096];
     loop {
@@ -123,6 +137,7 @@ fn input<S: io::Read + io::Write>(
             // Only part of a frame so far.
             continue;
         }
+        crate::input::track_held(&frames, held);
         let Some(ack) = agent.forward_input(&frames) else {
             return Ok(());
         };

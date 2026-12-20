@@ -8,5 +8,7 @@
   { "t": "scroll", "dx": 0, "dy": -240 },
   { "t": "key", "mods": 1, "vk": 67 },
   { "t": "key", "mods": 2, "vk": 9 },
-  { "t": "text", "text": "Привіт ✓\n" }
+  { "t": "text", "text": "Привіт ✓\n" },
+  { "t": "hold", "vk": 162, "down": true },
+  { "t": "hold", "vk": 162, "down": false }
 ]

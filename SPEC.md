@@ -217,6 +217,18 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   (`PUT /v1/power/wake-device {name, armed}`); the wired adapter Wake from the phone uses cannot be turned off (409).
   A device turned off from the phone stays listed (`wake-off.json`) so it can be turned on again.
 
+### 1.18 More of the touchpad and keyboard (M12a)
+
+- Touchpad: two fingers pinching zoom (Ctrl held with the wheel, input frame `07` hold and let go of a key; the agent
+  lets go of every key still held when the stream ends). Three fingers as on a Windows touchpad: up shows Task
+  view, down shows the desktop, sideways switches apps; a three-finger tap is a middle click.
+- Keyboard: Ctrl, Alt, Shift and Win held for the next key (a letter or digit typed then is that shortcut), the
+  editing keys, arrows, F1 to F12 and shortcuts (Win, Alt+Tab, Ctrl+C, Ctrl+V, Ctrl+Z, Ctrl+Shift+Esc); paste the
+  phone's clipboard as typing.
+- On the PC: Caps Lock and Num Lock shown and switched, and the keyboard layout of the app in front picked from the
+  user's layouts (`GET /v1/keyboard`, `PUT /v1/keyboard/layout {id}`, fixtures `keyboard.json`,
+  `keyboard-layout.json`), read every 3 s while the page is open.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

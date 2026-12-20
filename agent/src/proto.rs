@@ -48,6 +48,32 @@ pub struct PowerState {
     pub quiet: Option<Quiet>,
 }
 
+/// GET /v1/keyboard (M12a): the lock keys and the keyboard layouts of the signed-in user, from the app in front.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyboardState {
+    pub caps: bool,
+    pub num: bool,
+    /// The layout of the app in front, as an id from `layouts`.
+    pub layout: Option<String>,
+    pub layouts: Vec<KeyboardLayout>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyboardLayout {
+    /// Windows' layout handle, in hex.
+    pub id: String,
+    /// "Ukrainian (Ukraine)".
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutRequest {
+    pub id: String,
+}
+
 /// GET /v1/power/history (M11c): the last week's power events, newest first, what keeps the PC awake now, and the
 /// devices that may wake it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

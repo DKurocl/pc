@@ -106,6 +106,19 @@ fn records(events: &[Input]) -> Vec<INPUT> {
                     out.push(key(m as u16, 0, ext | KEYEVENTF_KEYUP));
                 }
             }
+            Input::Hold { vk, down } => {
+                let ext = if extended(*vk) || *vk == 0x5b {
+                    KEYEVENTF_EXTENDEDKEY
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                };
+                let up = if *down {
+                    KEYBD_EVENT_FLAGS(0)
+                } else {
+                    KEYEVENTF_KEYUP
+                };
+                out.push(key(*vk as u16, 0, ext | up));
+            }
             Input::Text { text } => {
                 for c in text.encode_utf16() {
                     match c {
@@ -126,6 +139,77 @@ fn records(events: &[Input]) -> Vec<INPUT> {
 }
 
 /// Sends the input; false when Windows refused some of it.
+fn hkl_id(h: HKL) -> String {
+    format!("{:016x}", h.0 as usize as u64)
+}
+
+fn layout_name(h: HKL) -> String {
+    use windows::Win32::Globalization::{
+        GetLocaleInfoEx, LCIDToLocaleName, LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_SENGLISHDISPLAYNAME,
+    };
+    let lang = (h.0 as usize & 0xffff) as u32;
+    let mut name = [0u16; 85];
+    let n = unsafe { LCIDToLocaleName(lang, Some(&mut name), LOCALE_ALLOW_NEUTRAL_NAMES) };
+    if n <= 1 {
+        return format!("Layout {lang:04x}");
+    }
+    let tag = windows::core::PCWSTR(name.as_ptr());
+    let mut shown = [0u16; 128];
+    let m = unsafe { GetLocaleInfoEx(tag, LOCALE_SENGLISHDISPLAYNAME, Some(&mut shown)) };
+    if m <= 1 {
+        return String::from_utf16_lossy(&name[..n as usize - 1]);
+    }
+    String::from_utf16_lossy(&shown[..m as usize - 1])
+}
+
+/// The lock keys and keyboard layouts of this session, with the layout of the app in front.
+pub fn keyboard() -> crate::proto::KeyboardState {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut list = [HKL::default(); 32];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut list)) }.max(0) as usize;
+    let layouts = list[..n.min(32)]
+        .iter()
+        .map(|&h| crate::proto::KeyboardLayout {
+            id: hkl_id(h),
+            name: layout_name(h),
+        })
+        .collect();
+    let front = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) };
+    let layout = (front != 0).then(|| hkl_id(unsafe { GetKeyboardLayout(front) }));
+    // The low bit is the toggle; Windows keeps it for the whole session.
+    let on = |vk: VIRTUAL_KEY| unsafe { GetKeyState(vk.0 as i32) } & 1 != 0;
+    crate::proto::KeyboardState {
+        caps: on(VK_CAPITAL),
+        num: on(VK_NUMLOCK),
+        layout,
+        layouts,
+    }
+}
+
+/// Asks the app in front to switch to a layout of this session.
+pub fn set_layout(id: &str) -> Result<(), String> {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, PostMessageW, WM_INPUTLANGCHANGEREQUEST,
+    };
+    let mut list = [HKL::default(); 32];
+    let n = unsafe { GetKeyboardLayoutList(Some(&mut list)) }.max(0) as usize;
+    let h = list[..n.min(32)]
+        .iter()
+        .copied()
+        .find(|&h| hkl_id(h) == id)
+        .ok_or("No such layout")?;
+    unsafe {
+        PostMessageW(
+            Some(GetForegroundWindow()),
+            WM_INPUTLANGCHANGEREQUEST,
+            WPARAM(0),
+            LPARAM(h.0 as isize),
+        )
+    }
+    .map_err(|e| e.to_string())
+}
+
 pub fn apply(events: &[Input]) -> bool {
     let r = records(events);
     if r.is_empty() {
@@ -150,8 +234,8 @@ mod tests {
                 .unwrap();
         let r = records(&events);
         // move, down, move, up, right click (2), wheel, Ctrl+C (4), Alt+Tab (4), text: 8 characters as
-        // down and up, then Enter as a key.
-        assert_eq!(r.len(), 1 + 1 + 1 + 1 + 2 + 1 + 4 + 4 + 8 * 2 + 2);
+        // down and up, then Enter as a key; Ctrl held and let go.
+        assert_eq!(r.len(), 1 + 1 + 1 + 1 + 2 + 1 + 4 + 4 + 8 * 2 + 2 + 2);
         let ki = |i: usize| unsafe { r[i].Anonymous.ki };
         let mi = |i: usize| unsafe { r[i].Anonymous.mi };
         assert_eq!((mi(0).dx, mi(0).dy), (3, -2));
@@ -161,7 +245,22 @@ mod tests {
         assert_eq!(ki(10).dwFlags, KEYEVENTF_KEYUP);
         assert_eq!(ki(15).wScan, 'П' as u16);
         assert_eq!(ki(15).dwFlags, KEYEVENTF_UNICODE);
-        assert_eq!(ki(r.len() - 2).wVk.0, 0x0d);
+        assert_eq!(ki(r.len() - 4).wVk.0, 0x0d);
+        assert_eq!(
+            (ki(r.len() - 2).wVk.0, ki(r.len() - 2).dwFlags),
+            (0xa2, KEYBD_EVENT_FLAGS(0))
+        );
+        assert_eq!(ki(r.len() - 1).dwFlags, KEYEVENTF_KEYUP);
+    }
+
+    /// On a real Windows: the layouts and lock keys of this session.
+    /// Run by hand: `cargo test --bin pc-agent win::input -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn reads_the_keyboard() {
+        let k = keyboard();
+        println!("{k:?}");
+        assert!(!k.layouts.is_empty());
     }
 
     #[test]

@@ -76,6 +76,8 @@ data class Ui(
     val choices: Fetch<LaunchChoices> = Fetch.Off,
     /** The PC info page, read when it opens. */
     val info: Fetch<PcInfo> = Fetch.Off,
+    /** The PC's lock keys and layouts, read every few seconds while the keyboard page is open. */
+    val keyboard: KeyboardState? = null,
     /** The power history page, read when it opens. */
     val history: Fetch<PowerHistory> = Fetch.Off,
     /** Storing the Windows password: Ready once the PC took it. */
@@ -146,6 +148,11 @@ interface Actions {
     fun setSchedule(rules: List<PowerRule>)
     fun watchQuiet(quiet: Quiet?)
     fun loadHistory()
+    fun loadKeyboard()
+    /** Reads the keyboard every few seconds until [closeKeyboard]. */
+    fun openKeyboard()
+    fun closeKeyboard()
+    fun setLayout(id: String)
     fun setWakeDevice(name: String, armed: Boolean)
 
     object None : Actions {
@@ -197,6 +204,10 @@ interface Actions {
         override fun setSchedule(rules: List<PowerRule>) {}
         override fun watchQuiet(quiet: Quiet?) {}
         override fun loadHistory() {}
+        override fun loadKeyboard() {}
+        override fun openKeyboard() {}
+        override fun closeKeyboard() {}
+        override fun setLayout(id: String) {}
         override fun setWakeDevice(name: String, armed: Boolean) {}
     }
 }
@@ -732,6 +743,23 @@ class Remote(
     override fun loadChoices() = fetch({ u, f -> u.copy(choices = f) }) { it.launchChoices() }
     override fun loadInfo() = fetch({ u, f -> u.copy(info = f) }) { it.info() }
     override fun loadHistory() = fetch({ u, f -> u.copy(history = f) }) { it.history() }
+    // Quiet: a failed read keeps the last one, the page reads again in a moment.
+    private val keyboardTick = object : Runnable {
+        override fun run() { loadKeyboard(); main.postDelayed(this, 3000) }
+    }
+    override fun openKeyboard() { main.removeCallbacks(keyboardTick); keyboardTick.run() }
+    override fun closeKeyboard() { main.removeCallbacks(keyboardTick) }
+
+    override fun loadKeyboard() {
+        val link = ui.link as? Link.Online ?: return
+        val p = store.paired() ?: return
+        work.execute { runCatching { agent(p, link.address).keyboard() }.onSuccess { k -> update { it.copy(keyboard = k) } } }
+    }
+    override fun setLayout(id: String) = control("switch the layout") { a ->
+        a.layout(id)
+        Thread.sleep(300)
+        val k = a.keyboard(); update { it.copy(keyboard = k) }
+    }
     // Reads the history again after the change, so the list shows what Windows now says.
     override fun setWakeDevice(name: String, armed: Boolean) = control("change the device") {
         it.wakeDevice(name, armed)

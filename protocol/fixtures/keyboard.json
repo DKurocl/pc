@@ -1,0 +1,9 @@
+{
+  "caps": false,
+  "num": true,
+  "layout": "0000000004090409",
+  "layouts": [
+    { "id": "0000000004090409", "name": "English (United States)" },
+    { "id": "fffffffff0c00422", "name": "Ukrainian (Ukraine)" }
+  ]
+}

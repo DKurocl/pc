@@ -19,6 +19,13 @@ import org.robolectric.annotation.Config
 class ProtocolTest {
     private fun fixture(name: String) = File("../../protocol/fixtures/$name").readText()
 
+    @Test fun keyboardMatchesFixture() {
+        val k = Json.keyboard(fixture("keyboard.json"))
+        assertEquals(KeyboardState(false, true, "0000000004090409", listOf(KeyboardLayout("0000000004090409", "English (United States)"),
+            KeyboardLayout("fffffffff0c00422", "Ukrainian (Ukraine)"))), k)
+        assertEquals(JSONObject(fixture("keyboard-layout.json")).toString(), JSONObject(Json.obj("id" to "fffffffff0c00422")).toString())
+    }
+
     @Test fun historyMatchesFixture() {
         val h = Json.history(fixture("power-history.json"))
         assertEquals(listOf(EventKind.WAKE, EventKind.SLEEP, EventKind.BOOT), h.events.map { it.kind })

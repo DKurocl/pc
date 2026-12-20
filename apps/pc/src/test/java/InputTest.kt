@@ -28,6 +28,7 @@ class InputTest {
                 "scroll" -> Input.Scroll(o.getInt("dx"), o.getInt("dy"))
                 "key" -> Input.Key(o.getInt("mods"), o.getInt("vk"))
                 "text" -> Input.Text(o.getString("text"))
+                "hold" -> Input.Hold(o.getInt("vk"), o.getBoolean("down"))
                 else -> error(o)
             }
         }
@@ -111,6 +112,44 @@ class InputTest {
         p.down(1, 0f, 0f, 0); p.move(1, 20f, 0f, 500); p.move(1, 30f, 0f, 520); p.up(1, 600)
         assertEquals(listOf(Input.Button(Mouse.LEFT, true), Input.Move(20, 0), Input.Move(10, 0), Input.Button(Mouse.LEFT, false)), sent)
         assertEquals(1, started)
+    }
+
+    @Test fun pinchHoldsCtrlAndZooms() {
+        val (p, sent) = pad()
+        p.down(1, 100f, 100f, 0); p.down(2, 200f, 100f, 5)
+        // Apart by 30 px decides the pinch, then 80 px more is two zoom steps in.
+        p.move(2, 230f, 100f, 20); p.move(2, 310f, 100f, 40)
+        p.up(2, 60)
+        assertEquals(Input.Hold(Touchpad.VK_CONTROL, true), sent.first())
+        assertEquals(listOf(Input.Scroll(0, 120), Input.Scroll(0, 120)), sent.filterIsInstance<Input.Scroll>())
+        assertEquals(Input.Hold(Touchpad.VK_CONTROL, false), sent.last())
+        sent.clear(); p.up(1, 80)
+        assertEquals(emptyList<Input>(), sent)
+    }
+
+    @Test fun threeFingersSwipeAndTap() {
+        fun swipe(dx: Float, dy: Float): List<Input> {
+            val (p, sent) = pad()
+            for (i in 1L..3L) p.down(i, i * 40f, 300f, 0)
+            for (step in 1..4) for (i in 1L..3L) p.move(i, i * 40f + dx * step / 4, 300f + dy * step / 4, step * 16L)
+            for (i in 1L..3L) p.up(i, 100)
+            return sent
+        }
+        assertEquals(listOf(Input.Key(Input.WIN, 0x09)), swipe(0f, -120f))
+        assertEquals(listOf(Input.Key(Input.WIN, 0x44)), swipe(0f, 120f))
+        assertEquals(listOf(Input.Key(Input.ALT, 0x09)), swipe(120f, 0f))
+        assertEquals(listOf(Input.Key(Input.ALT or Input.SHIFT, 0x09)), swipe(-120f, 0f))
+        val (p, sent) = pad()
+        for (i in 1L..3L) p.down(i, i * 40f, 300f, i)
+        for (i in 1L..3L) p.up(i, 100)
+        assertEquals(listOf(Input.Click(Mouse.MIDDLE)), sent)
+    }
+
+    @Test fun heldModifiersTurnALetterIntoAShortcut() {
+        assertEquals(Input.Key(Input.CTRL, 'A'.code), chord(Input.CTRL, "a"))
+        assertEquals(null, chord(Input.CTRL, "ф"))
+        assertEquals(null, chord(0, "a"))
+        assertEquals(0x7b, PcKey.function.last().second)
     }
 
     @Test fun answersMatchFixture() {
