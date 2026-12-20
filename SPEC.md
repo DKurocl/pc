@@ -249,6 +249,13 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   this slide (Shift+F5), End, black and white screen, and a clock from the start; the volume keys turn slides and the
   phone's screen stays on while the page is open.
 
+### 1.21 The PC's media on the lock screen (M12d)
+
+- Settings, Phone: PC media on the lock screen (off by default). When PC goes to the background while the PC plays,
+  a media card shows what plays on the PC (title, artist, app, cover) with previous, play or pause and next, on the
+  lock screen and in the shade. It follows the PC's live state and goes away when the app opens, when the card is
+  swiped away, after 10 minutes with nothing playing, or after 2 minutes without reaching the PC.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

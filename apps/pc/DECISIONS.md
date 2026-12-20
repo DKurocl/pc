@@ -311,3 +311,13 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   they stay the phone's.
 - Lock-screen media (16) moved to M12d: it needs a media session that lives outside the app's pages, which is its
   own piece of work.
+
+## Lock-screen media (M12d, 2026-12-20)
+
+- Android shows lock-screen media controls only for a media session with a media notification, which has to live in
+  a foreground service of the media playback type; the service follows the PC with the same events stream the app
+  uses, so the card is live without polling.
+- It starts only when the app leaves while the PC is playing and the owner turned it on, and it ends by itself
+  (10 minutes quiet, 2 minutes out of reach), so it never sits in the shade all day. Media notifications need no
+  notification permission.
+- The icons come from the kit's Material Symbols font (filled), like the scene shortcut icon.

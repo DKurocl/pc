@@ -960,6 +960,10 @@ private fun SettingsPage(ui: Ui, actions: Actions, open: (String) -> Unit, back:
                 leading = { EntryIcon(Glyph.DELETE) }) { actions.forgetRelay() } },
         ))
         (ui.link as? Link.Online)?.state?.logon?.let { logon -> SignInGroup(logon, actions) { open("logon-password") } }
+        FamilyGroup("Phone", listOf(
+            { place -> SwitchRow(place, "PC media on the lock screen", "While the PC plays and PC is closed: what plays, with pause and skip",
+                ui.lockMedia) { actions.lockMedia(it) } },
+        ))
         FamilyGroup("About", listOf(
             { place -> FamilyRow(place, "Licences", "Fonts, symbols and the QR reader", leading = { EntryIcon(Glyph.DESCRIPTION) }) { open("licences") } },
             { place -> FamilyRow(place, "PC", "Version ${BuildConfigVersion.name(LocalContext.current)}") },

@@ -89,6 +89,7 @@ data class Ui(
     val foreground: Foreground? = null,
     /** The owner's own shortcuts: program file name (or [Hotkeys.ANY]) to shortcuts. */
     val hotkeys: Map<String, List<Hotkey>> = emptyMap(),
+    val lockMedia: Boolean = false,
     /** A macro being recorded, or null. */
     val recording: List<Step>? = null,
     /** The scene running now and its step. */
@@ -164,6 +165,7 @@ interface Actions {
     fun saveHotkeys(scope: String, list: List<Hotkey>)
     /** Starts recording what the keyboard pages send; [stopRecording] with a name keeps it as a scene. */
     fun record()
+    fun lockMedia(on: Boolean)
     fun stopRecording(name: String?)
     fun setLayout(id: String)
     fun setWakeDevice(name: String, armed: Boolean)
@@ -224,6 +226,7 @@ interface Actions {
         override fun closeForeground() {}
         override fun saveHotkeys(scope: String, list: List<Hotkey>) {}
         override fun record() {}
+        override fun lockMedia(on: Boolean) {}
         override fun stopRecording(name: String?) {}
         override fun setLayout(id: String) {}
         override fun setWakeDevice(name: String, armed: Boolean) {}
@@ -256,7 +259,7 @@ class Remote(
         if (running) return
         running = true
         val g = ++generation
-        update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes(), hotkeys = store.hotkeys()) }
+        update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes(), hotkeys = store.hotkeys(), lockMedia = store.lockMedia()) }
         if (store.paired() != null) work.execute { follow(g) }
         // After an update, or scenes restored: the launcher, the tiles and the widget show what the app has.
         work.execute { Outside.refresh(context, store.scenes()); HomeWatch.arm(context, store.scenes()) }
@@ -965,6 +968,11 @@ class Remote(
     }
 
     override fun record() { update { it.copy(recording = emptyList()) } }
+
+    override fun lockMedia(on: Boolean) {
+        store.lockMedia(on)
+        update { it.copy(lockMedia = on) }
+    }
 
     override fun stopRecording(name: String?) {
         val steps = ui.recording.orEmpty()

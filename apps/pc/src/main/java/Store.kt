@@ -81,6 +81,10 @@ class Store(context: Context) {
     fun wasHome(v: Boolean) { prefs.edit { putBoolean("was_home", v) } }
 
     /** The touchpad's pointer speed, a multiplier of finger travel. */
+    /** Whether the PC's media shows on the lock screen while PC is in the background (docs/IDEAS.md 16). */
+    fun lockMedia(): Boolean = prefs.getBoolean("lock_media", false)
+    fun lockMedia(on: Boolean) { prefs.edit { putBoolean("lock_media", on) } }
+
     fun speed(): Float = prefs.getFloat("speed", 1.5f)
     fun speed(v: Float) { prefs.edit { putFloat("speed", v) } }
 

@@ -107,12 +107,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        LockMediaService.back(this)
         remote.start()
         scene?.let { scene = null; remote.runFromOutside(it) }
         if (remote.ui.paired != null && checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) localNetwork.launch(LOCAL_NETWORK)
     }
 
     override fun onStop() {
+        LockMediaService.leaving(this, remote.ui.link)
         remote.stop()
         super.onStop()
     }

@@ -298,4 +298,14 @@ class ProtocolTest {
         assertEquals("In 1 h", left(3600))
         assertEquals("In 2 h 10 min", left(2 * 3600 + 600))
     }
+
+    @Test fun theLockScreenShowsTheSessionInFront() {
+        val s = Json.state(fixture("state.json"))
+        assertEquals(LockCard("Windowlicker", "Aphex Twin", "Spotify", true, true, true, true, "3f2a9c1d"),
+            LockCard.of(Link.Online(s, Via.HOME, "192.168.31.166")))
+        val chrome = s.copy(media = s.media!!.copy(current = "chrome"))
+        assertEquals("A video", LockCard.of(Link.Online(chrome, Via.HOME, "h"))?.title)
+        assertEquals(null, LockCard.of(Link.Online(s.copy(media = Media(emptyList(), null)), Via.HOME, "h")))
+        assertEquals(null, LockCard.of(Link.Asleep))
+    }
 }

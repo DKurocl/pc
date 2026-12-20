@@ -1,0 +1,5 @@
+<!-- Material Symbols "pause" (U+E034, filled), from the kit's font, Apache 2.0. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="960" android:viewportHeight="960">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M560 760V200H720V760ZM240 760V200H400V760ZM640 680V280ZM320 680V280ZM320 280V680ZM640 280V680Z" />
+</vector>
