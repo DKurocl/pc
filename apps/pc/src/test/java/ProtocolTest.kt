@@ -50,6 +50,28 @@ class ProtocolTest {
         assertTrue(s.launch[1].target.endsWith("\\Discord Inc\\Discord.lnk"))
     }
 
+    @Test fun monitorMatchesFixture() {
+        val m = Json.state(fixture("state.json")).monitor!!
+        assertEquals(9, m.cpuLoad)
+        assertEquals(33993494528L, m.memoryTotal)
+        assertEquals(Gpu("NVIDIA GeForce RTX 3070 Ti", 100, 71, 2478714880L, 8589934592L), m.gpu)
+        assertEquals(listOf("C:", "D:", "E:"), m.disks.map { it.name })
+        assertEquals(Disk("C:", "XOS", 335932235776L, 498912456704L), m.disks[0])
+        assertEquals(5564L, m.netDown)
+        assertEquals(13672L, m.uptime)
+        assertEquals(listOf(Battery("WH-1000XM4", 70)), m.batteries)
+        val alone = Json.state(fixture("state.json").replace("\"monitor\":", "\"old\":"))
+        assertNull(alone.monitor)
+        val i = Json.info(fixture("info.json"))
+        assertEquals(PcInfo("AMD Ryzen 7 7800X3D 8-Core Processor", "NVIDIA GeForce RTX 3070 Ti", "ASUSTeK COMPUTER INC. ROG STRIX B850-F GAMING WIFI",
+            34359738368L, "Windows 11 25H2, build 26200.9974", "1.4.0"), i)
+        assertEquals("32.0 GB", bytes(34359738368L))
+        assertEquals("465 GB", bytes(498912456704L))
+        assertEquals("45 kbit/s", bits(5564))
+        assertEquals("13.4 of 31.7 GB", share(14362431488L, 33993494528L))
+        assertEquals("3 h 47 min", uptime(13672))
+    }
+
     @Test fun launchChoicesMatchFixture() {
         val c = Json.launchChoices(fixture("launch-choices.json"))
         assertEquals(listOf("Discord", "Notepad", "OBS Studio"), c.apps.map { it.name })
@@ -63,6 +85,7 @@ class ProtocolTest {
         assertNull(s.media)
         assertNull(s.display)
         assertTrue(s.launch.isEmpty())
+        assertNull(s.monitor)
     }
 
     @Test fun errorsReadTheAgentsWords() {
@@ -85,6 +108,7 @@ class ProtocolTest {
         same("app-volume-request.json", Json.obj("id" to "c:\\program files\\google\\chrome\\application\\chrome.exe", "volume" to 35, "muted" to null))
         same("launch-new.json", Json.obj("kind" to LaunchKind.STEAM.wire, "name" to "Batman\u2122: Arkham Knight", "target" to "208650"))
         same("launch-id.json", Json.obj("id" to "a1b2c3d4e5f6"))
+        same("relay-seen.json", Json.obj("name" to "Mi A3", "seenUnix" to 1766200000L))
     }
 
     @Test fun pairingAnswer() {

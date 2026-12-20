@@ -41,6 +41,20 @@ impl System for WinSystem {
     fn now(&self) -> i64 {
         super::now_unix()
     }
+    fn sampler(&self) -> Box<dyn crate::agent::Sampler> {
+        Box::new(WinSampler(super::sensors::Nvml::open()))
+    }
+    fn info(&self) -> crate::proto::Info {
+        super::sensors::info()
+    }
+}
+
+struct WinSampler(Option<super::sensors::Nvml>);
+
+impl crate::agent::Sampler for WinSampler {
+    fn sample(&mut self, batteries: bool) -> crate::sensors::Sample {
+        super::sensors::sample(self.0.as_ref(), batteries)
+    }
 }
 
 struct ServiceHandler(Arc<Agent>);

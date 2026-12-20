@@ -31,6 +31,8 @@ const NIN_KEYSELECT: u32 = WM_USER + 1;
 const WM_POST: u32 = WM_APP + 2;
 const ID_PAIR: usize = 1;
 const ID_CANCEL_TIMER: usize = 2;
+const ID_LOG_SHORT: usize = 3;
+const ID_LOG_FULL: usize = 4;
 const ID_PHONE: usize = 100;
 const TIMER_TICK: usize = 1;
 const TIMER_CLOSE: usize = 2;
@@ -175,50 +177,50 @@ fn scale(hwnd: HWND, v: i32) -> i32 {
     v * dpi / 96
 }
 
-// ---- The tray icon: a monitor drawn at the exact tray size, white on a dark taskbar, black on a light one ----
+// ---- The tray icon: the launcher's monitor with a power symbol, drawn at the exact tray size, white on a dark
+// taskbar, black on a light one ----
 
-fn coverage_round_rect(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
-    // Signed distance to a rounded rectangle, then one pixel of anti-aliasing.
+fn sd_round_rect(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
+    // Signed distance to a rounded rectangle: negative inside.
     let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
     let (hx, hy) = ((x1 - x0) / 2.0 - r, (y1 - y0) / 2.0 - r);
     let (qx, qy) = ((px - cx).abs() - hx, (py - cy).abs() - hy);
-    let outside = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt();
-    let d = outside + qx.max(qy).min(0.0) - r;
-    (0.5 - d).clamp(0.0, 1.0)
+    (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - r
 }
 
-/// Alpha of the monitor glyph at each pixel of a `size` x `size` icon.
+/// Signed distance to the launcher's glyph (`ic_launcher_monochrome.xml`), in its 108-unit viewport: the monitor,
+/// its neck and foot, minus the power symbol's bar and open ring cut out of the screen.
+fn sd_glyph(x: f32, y: f32) -> f32 {
+    let body = sd_round_rect(x, y, 29.0, 33.0, 79.0, 68.0, 9.0);
+    let neck = sd_round_rect(x, y, 50.0, 67.0, 58.0, 72.0, 0.0);
+    let foot = sd_round_rect(x, y, 38.0, 71.0, 70.0, 77.0, 3.0);
+    let solid = body.min(neck).min(foot);
+    // The bar: a capsule from (54, 41) to (54, 49), 2 wide on each side.
+    let by = y.clamp(41.0, 49.0);
+    let bar = ((x - 54.0).powi(2) + (y - by).powi(2)).sqrt() - 2.0;
+    // The ring: radius 8, 2 wide on each side, open by 44 degrees each side of the top, with round ends.
+    let (qx, qy) = (x - 54.0, y - 50.3);
+    let gap = 44f32.to_radians();
+    let ring = if qx.atan2(-qy).abs() >= gap {
+        ((qx * qx + qy * qy).sqrt() - 8.0).abs() - 2.0
+    } else {
+        let (ex, ey) = (8.0 * gap.sin(), -8.0 * gap.cos());
+        ((qx.abs() - ex).powi(2) + (qy - ey).powi(2)).sqrt() - 2.0
+    };
+    solid.max(-bar.min(ring))
+}
+
+/// Alpha of the glyph at each pixel of a `size` x `size` icon.
 pub fn glyph(size: usize) -> Vec<f32> {
-    let s = size as f32;
-    let stroke = (s / 11.0).max(1.25);
-    let (x0, y0, x1, y1) = (s * 0.08, s * 0.14, s * 0.92, s * 0.70);
-    let r = s * 0.10;
+    // The glyph spans 29..79 by 33..77 of the viewport: scale its 52-unit box to the icon, centred.
+    let k = size as f32 / 52.0;
+    let (ox, oy) = (54.0 - 26.0, 55.0 - 26.0);
     let mut a = vec![0.0; size * size];
     for y in 0..size {
         for x in 0..size {
-            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let outer = coverage_round_rect(px, py, x0, y0, x1, y1, r);
-            let inner = coverage_round_rect(
-                px,
-                py,
-                x0 + stroke,
-                y0 + stroke,
-                x1 - stroke,
-                y1 - stroke,
-                (r - stroke).max(0.0),
-            );
-            let screen = (outer - inner).max(0.0);
-            let neck = coverage_round_rect(px, py, s * 0.44, y1 - 0.5, s * 0.56, s * 0.82, 0.0);
-            let foot = coverage_round_rect(
-                px,
-                py,
-                s * 0.28,
-                s * 0.80,
-                s * 0.72,
-                s * 0.80 + stroke,
-                stroke / 2.0,
-            );
-            a[y * size + x] = screen.max(neck).max(foot);
+            let (vx, vy) = (ox + (x as f32 + 0.5) / k, oy + (y as f32 + 0.5) / k);
+            // One pixel of anti-aliasing.
+            a[y * size + x] = (0.5 - sd_glyph(vx, vy) * k).clamp(0.0, 1.0);
         }
     }
     a
@@ -316,6 +318,102 @@ fn action_words(a: TimerAction) -> (&'static str, &'static str) {
     }
 }
 
+fn ago(secs: i64) -> String {
+    match secs.max(0) {
+        s if s < 120 => "just now".into(),
+        s if s < 7200 => format!("{} min ago", s / 60),
+        s if s < 172_800 => format!("{} h ago", s / 3600),
+        s => format!("{} days ago", s / 86_400),
+    }
+}
+
+/// The state of everything (SPEC.md 1.11), one line each, from the service's `status` answer.
+fn status_lines(s: &Value) -> Vec<String> {
+    let now = s["now"].as_i64().unwrap_or(0);
+    let mut v = vec![format!(
+        "Service {} running, tray helper connected",
+        s["version"].as_str().unwrap_or("?")
+    )];
+    let home = s["addresses"]["home"].as_str().unwrap_or("no home address");
+    v.push(format!("Port {} at {home}", s["port"]));
+    v.push(match s["wake"]["ready"].as_bool() {
+        Some(true) => "Wake: ready".into(),
+        _ => format!(
+            "Wake: not set up ({})",
+            s["wake"]["missing"][0].as_str().unwrap_or("unknown")
+        ),
+    });
+    v.push(match s["addresses"]["tailscale"].as_str() {
+        Some(t) => format!("Tailscale: {t}"),
+        None => "Tailscale: not on a tailnet".into(),
+    });
+    let phones: Vec<&str> = s["phones"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|p| p.as_str()).collect())
+        .unwrap_or_default();
+    v.push(if phones.is_empty() {
+        "Paired phones: none".into()
+    } else {
+        format!("Paired phones: {}", phones.join(", "))
+    });
+    v.push(format!("Phones watching now: {}", s["listening"]));
+    v.push(match serde_json::from_value::<Timer>(s["timer"].clone()) {
+        Ok(t) => format!("Timer: {} {}", action_words(t.action).0, when(t.due_unix)),
+        Err(_) => "Timer: none".into(),
+    });
+    v.push(match s["relay"]["name"].as_str() {
+        Some(n) => format!(
+            "Relay: {n}, seen {}",
+            ago(now - s["relay"]["seenUnix"].as_i64().unwrap_or(0))
+        ),
+        None => "Relay: no phone has reported one".into(),
+    });
+    v
+}
+
+/// Copy log: the state, then the service's and this helper's logs, ready to paste to a coding agent.
+fn copy_log(hwnd: HWND, link: &Link, full: bool) {
+    let status = link.call("status", json!({})).unwrap_or(json!({}));
+    let service = link
+        .call("log", json!({"full": full}))
+        .ok()
+        .and_then(|v| v["text"].as_str().map(str::to_string))
+        .unwrap_or_else(|| "(the service did not answer)\n".into());
+    let text = format!(
+        "PC Agent {} {} log, copied at unix time {}\n{}\n\n== Service (agent.log, lines start with unix time) ==\n{}\n== Tray helper (helper.log) ==\n{}",
+        crate::agent::VERSION,
+        if full { "full" } else { "short" },
+        super::now_unix(),
+        status_lines(&status).join("\n"),
+        service,
+        crate::log_text(full),
+    )
+    .replace('\n', "\r\n");
+    let w: Vec<u16> = text.encode_utf16().chain([0]).collect();
+    unsafe {
+        use windows::Win32::System::DataExchange::{
+            CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+        };
+        use windows::Win32::System::Memory::{
+            GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock,
+        };
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        if let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2) {
+            let p = GlobalLock(h) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+                let _ = GlobalUnlock(h);
+                // CF_UNICODETEXT; the clipboard owns the memory from here.
+                let _ = SetClipboardData(13, Some(windows::Win32::Foundation::HANDLE(h.0)));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
 fn show_menu(hwnd: HWND) {
     let Some(link) = with_ui(|u| u.link.clone()) else {
         return;
@@ -326,9 +424,27 @@ fn show_menu(hwnd: HWND) {
         .ok()
         .and_then(|v| serde_json::from_value(v).ok());
     let phones = phones.as_array().cloned().unwrap_or_default();
+    let status = link.call("status", json!({})).ok();
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let Ok(sub) = CreatePopupMenu() else { return };
+        match &status {
+            Some(s) => {
+                for line in status_lines(s) {
+                    let w = super::wide(&line);
+                    let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, super::pcwstr(&w));
+                }
+            }
+            None => {
+                let _ = AppendMenuW(
+                    menu,
+                    MF_STRING | MF_GRAYED,
+                    0,
+                    w!("The service does not answer"),
+                );
+            }
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, ID_PAIR, w!("Pair a phone\u{2026}"));
         if phones.is_empty() {
             let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, w!("No phones paired"));
@@ -350,8 +466,8 @@ fn show_menu(hwnd: HWND) {
             let _ = AppendMenuW(menu, MF_STRING, ID_CANCEL_TIMER, super::pcwstr(&label));
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let about = super::wide(&format!("PC Agent {}", crate::agent::VERSION));
-        let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, super::pcwstr(&about));
+        let _ = AppendMenuW(menu, MF_STRING, ID_LOG_SHORT, w!("Copy log (short)"));
+        let _ = AppendMenuW(menu, MF_STRING, ID_LOG_FULL, w!("Copy log (full)"));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
@@ -369,6 +485,8 @@ fn show_menu(hwnd: HWND) {
         let _ = DestroyMenu(menu);
         match cmd {
             ID_PAIR => open_pair(),
+            ID_LOG_SHORT => copy_log(hwnd, &link, false),
+            ID_LOG_FULL => copy_log(hwnd, &link, true),
             ID_CANCEL_TIMER => {
                 let _ = link.call("timer.cancel", json!({}));
             }
@@ -1178,23 +1296,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn glyph_is_a_monitor_on_a_stand() {
-        for size in [16usize, 20, 24, 32] {
+    fn glyph_is_the_launchers_monitor_with_a_power_symbol() {
+        for size in [16usize, 20, 24, 32, 64] {
             let a = glyph(size);
-            let at = |x: usize, y: usize| a[y * size + x];
-            // Frame on the left edge at the middle height, hollow screen in the centre, stand under it.
+            // Viewport units to this icon's pixels.
+            let at = |vx: f32, vy: f32| {
+                let k = size as f32 / 52.0;
+                let (x, y) = (((vx - 28.0) * k) as usize, ((vy - 29.0) * k) as usize);
+                a[y.min(size - 1) * size + x.min(size - 1)]
+            };
+            assert!(at(34.0, 50.0) > 0.9, "screen filled at {size}");
+            assert!(at(54.0, 74.0) > 0.9, "foot at {size}");
             assert!(
-                at(size * 10 / 100, size * 40 / 100) > 0.5,
-                "frame at {size}"
-            );
-            assert!(at(size / 2, size * 40 / 100) < 0.1, "screen at {size}");
-            assert!(at(size / 2, size * 76 / 100) > 0.5, "neck at {size}");
-            assert!(
-                at(1, size - 1) < 0.1 && at(size - 1, 0) < 0.1,
+                at(20.0, 20.0) < 0.1 && at(85.0, 85.0) < 0.1,
                 "corners at {size}"
             );
+            if size >= 32 {
+                assert!(at(54.0, 45.0) < 0.2, "power bar cut out at {size}");
+                assert!(at(46.5, 52.0) < 0.2, "ring cut out at {size}");
+                assert!(at(48.5, 41.0) > 0.8, "ring open at the top at {size}");
+            }
             assert!(a.iter().all(|v| (0.0..=1.0).contains(v)));
         }
+    }
+
+    #[test]
+    fn status_reads_the_services_answer() {
+        let s = json!({
+            "version": "1.4.0", "now": 1_766_200_600, "port": 47600,
+            "wake": {"ready": false, "missing": ["Turn on Wake on Magic Packet"], "mac": "", "broadcast": null},
+            "addresses": {"home": "192.168.31.166", "tailscale": null, "port": 47600},
+            "phones": ["Pixel 10 Pro XL"], "listening": 1, "timer": null,
+            "relay": {"name": "Mi A3", "seenUnix": 1_766_200_000},
+        });
+        let lines = status_lines(&s);
+        assert_eq!(lines[0], "Service 1.4.0 running, tray helper connected");
+        assert_eq!(lines[1], "Port 47600 at 192.168.31.166");
+        assert_eq!(lines[2], "Wake: not set up (Turn on Wake on Magic Packet)");
+        assert_eq!(lines[3], "Tailscale: not on a tailnet");
+        assert_eq!(lines[4], "Paired phones: Pixel 10 Pro XL");
+        assert_eq!(lines[6], "Timer: none");
+        assert_eq!(lines[7], "Relay: Mi A3, seen 10 min ago");
+        assert_eq!(ago(30), "just now");
+        assert_eq!(ago(3 * 86_400), "3 days ago");
     }
 
     #[test]

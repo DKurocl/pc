@@ -11,6 +11,7 @@ mod link;
 mod nightlight;
 mod pairing;
 mod proto;
+mod sensors;
 mod server;
 mod timer;
 mod tls;
@@ -22,6 +23,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 static LOG: OnceLock<Mutex<std::fs::File>> = OnceLock::new();
+static LOG_PATH: OnceLock<std::path::PathBuf> = OnceLock::new();
 const LOG_LIMIT: u64 = 1024 * 1024;
 
 /// Sends `log` lines to this file from now on; a file past 1 MB is moved aside first.
@@ -35,8 +37,26 @@ pub fn open_log(path: &Path) {
         .open(path)
     {
         let _ = LOG.set(Mutex::new(f));
+        let _ = LOG_PATH.set(path.to_path_buf());
     }
 }
+
+/// The lines of this process's log for Copy log: the last [`SHORT_LINES`], or all of it with the file moved aside.
+pub fn log_text(full: bool) -> String {
+    let Some(path) = LOG_PATH.get() else {
+        return String::new();
+    };
+    let read =
+        |p: &Path| String::from_utf8_lossy(&std::fs::read(p).unwrap_or_default()).into_owned();
+    if full {
+        return read(&path.with_extension("old.log")) + &read(path);
+    }
+    let text = read(path);
+    let lines: Vec<&str> = text.lines().collect();
+    lines[lines.len().saturating_sub(SHORT_LINES)..].join("\n") + "\n"
+}
+
+const SHORT_LINES: usize = 80;
 
 /// One line to the log file, or to stderr when there is none.
 pub fn log(line: &str) {

@@ -21,6 +21,81 @@ pub struct State {
     /// The Launch buttons (SPEC.md 1.8), kept by the service.
     #[serde(default)]
     pub launch: Vec<crate::launch::Item>,
+    #[serde(default)]
+    pub monitor: Option<Monitor>,
+}
+
+/// Monitoring (SPEC.md 1.10): read only while a phone listens on the events stream.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Monitor {
+    /// Percent.
+    pub cpu_load: u8,
+    /// Bytes.
+    pub memory_used: u64,
+    pub memory_total: u64,
+    pub gpu: Option<Gpu>,
+    pub disks: Vec<Disk>,
+    /// Bytes a second.
+    pub net_down: u64,
+    pub net_up: u64,
+    /// Seconds since Windows started.
+    pub uptime: u64,
+    pub batteries: Vec<Battery>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Gpu {
+    pub name: String,
+    /// Percent.
+    pub load: u8,
+    /// Degrees Celsius.
+    pub temp: u8,
+    /// Bytes.
+    pub vram_used: u64,
+    pub vram_total: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Disk {
+    /// The drive, such as `C:`.
+    pub name: String,
+    pub label: String,
+    /// Bytes.
+    pub used: u64,
+    pub total: u64,
+}
+
+/// A device's charge, as Windows' Bluetooth settings show it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Battery {
+    pub name: String,
+    /// Percent.
+    pub level: u8,
+}
+
+/// The PC info page (SPEC.md 1.10).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Info {
+    pub cpu: String,
+    pub gpu: String,
+    pub board: String,
+    /// Bytes.
+    pub memory: u64,
+    pub windows: String,
+    pub agent: String,
+}
+
+/// What the phone last heard from its relay (SPEC.md 1.9), shown in the tray's status.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct RelaySeen {
+    pub name: String,
+    pub seen_unix: i64,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

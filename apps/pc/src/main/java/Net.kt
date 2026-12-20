@@ -109,6 +109,9 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     }
     fun removeLaunch(id: String) { call("POST", "/v1/launch/remove", Json.obj("id" to id)) }
     fun runLaunch(id: String) { call("POST", "/v1/launch/run", Json.obj("id" to id)) }
+    fun info(): PcInfo = Json.info(String(call("GET", "/v1/info", readMs = 15_000)))
+    fun relaySeen(name: String, seenUnix: Long) { call("PUT", "/v1/relay", Json.obj("name" to name, "seenUnix" to seenUnix)) }
+    fun relayForgotten() { call("DELETE", "/v1/relay") }
     fun art(session: String): ByteArray = call("GET", "/v1/media/art?session=" + java.net.URLEncoder.encode(session, "UTF-8").replace("+", "%20"))
 
     /**

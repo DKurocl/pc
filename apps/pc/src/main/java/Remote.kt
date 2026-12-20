@@ -59,14 +59,17 @@ data class Ui(
     /** The touchpad's pointer speed. */
     val speed: Float = 1.5f,
     /** What the Launch picker offers, read from the PC when the picker opens. */
-    val choices: Choices = Choices.Off,
+    val choices: Fetch<LaunchChoices> = Fetch.Off,
+    /** The PC info page, read when it opens. */
+    val info: Fetch<PcInfo> = Fetch.Off,
 )
 
-sealed interface Choices {
-    data object Off : Choices
-    data object Loading : Choices
-    data class Ready(val list: LaunchChoices) : Choices
-    data class Failed(val message: String) : Choices
+/** Something a page asks the PC for once, when it opens. */
+sealed interface Fetch<out T> {
+    data object Off : Fetch<Nothing>
+    data object Loading : Fetch<Nothing>
+    data class Ready<T>(val value: T) : Fetch<T>
+    data class Failed(val message: String) : Fetch<Nothing>
 }
 
 /** What the screens can ask for. */
@@ -91,6 +94,7 @@ interface Actions {
     fun appVolume(id: String, value: Int)
     fun appMute(id: String, muted: Boolean)
     fun loadChoices()
+    fun loadInfo()
     fun addLaunch(kind: LaunchKind, name: String, target: String)
     fun removeLaunch(id: String)
     fun runLaunch(item: LaunchItem)
@@ -123,6 +127,7 @@ interface Actions {
         override fun appVolume(id: String, value: Int) {}
         override fun appMute(id: String, muted: Boolean) {}
         override fun loadChoices() {}
+        override fun loadInfo() {}
         override fun addLaunch(kind: LaunchKind, name: String, target: String) {}
         override fun removeLaunch(id: String) {}
         override fun runLaunch(item: LaunchItem) {}
@@ -214,6 +219,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
             if (link is Link.Online) {
                 store.seen(link.state, link.address)
                 online(link)
+                reportRelay(agent(store.paired() ?: return, link.address))
                 try {
                     agent(store.paired() ?: return, link.address).events({ !live(g) }, { stream.set(it) }) { s ->
                         online(link.copy(state = s))
@@ -328,7 +334,9 @@ class Remote(private val context: Context, val messages: Messages, private val o
                 val token = Agent(code.tailscale, code.port, code.fingerprint, null).call("POST", "/v1/pair",
                     Json.obj("secret" to code.secret, "name" to name), connectMs = 8000).let { Json.pairToken(String(it)) }
                 store.saveRelay(code, token)
+                store.relaySeen(System.currentTimeMillis() / 1000)
                 update { it.copy(relay = store.relay()) }
+                reportRelayNow()
                 messages.show("Wake now works away from home through ${code.name}")
             } catch (e: AgentError) {
                 messages.show(e.message)
@@ -343,6 +351,12 @@ class Remote(private val context: Context, val messages: Messages, private val o
     override fun forgetRelay() {
         store.forgetRelay()
         update { it.copy(relay = null) }
+        work.execute { reportRelayNow() }
+    }
+
+    private fun reportRelayNow() {
+        val link = ui.link as? Link.Online ?: return
+        reportRelay(agent(store.paired() ?: return, link.address))
     }
 
     override fun cancelPair() { update { it.copy(pending = null, pairing = false, pairError = null) } }
@@ -363,6 +377,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
                     Agent(relay.host, relay.port, relay.fingerprint, store.relayToken())
                         .call("POST", "/v1/wake", Json.obj("mac" to p.mac, "broadcast" to p.broadcast), connectMs = 8000)
                 }.exceptionOrNull()
+                if (failed == null) store.relaySeen(System.currentTimeMillis() / 1000)
                 if (failed != null) {
                     update { it.copy(waking = null) }
                     messages.show((failed as? AgentError)?.message ?: "${relay.name} is not answering. Is it on Tailscale?")
@@ -401,22 +416,37 @@ class Remote(private val context: Context, val messages: Messages, private val o
     override fun removeLaunch(id: String) = control("remove the button") { it.removeLaunch(id) }
     override fun runLaunch(item: LaunchItem) = control("start ${item.name}") { it.runLaunch(item.id); messages.show("Started ${item.name}") }
 
-    override fun loadChoices() {
+    override fun loadChoices() = fetch({ u, f -> u.copy(choices = f) }) { it.launchChoices() }
+    override fun loadInfo() = fetch({ u, f -> u.copy(info = f) }) { it.info() }
+
+    private fun <T> fetch(set: (Ui, Fetch<T>) -> Ui, get: (Agent) -> T) {
         val link = ui.link as? Link.Online
         val p = store.paired()
-        if (link == null || p == null) { update { it.copy(choices = Choices.Failed("The PC is not answering")) }; return }
-        update { it.copy(choices = Choices.Loading) }
+        if (link == null || p == null) { update { set(it, Fetch.Failed("The PC is not answering")) }; return }
+        update { set(it, Fetch.Loading) }
         work.execute {
-            val c = try {
-                Choices.Ready(agent(p, link.address).launchChoices())
+            val f: Fetch<T> = try {
+                Fetch.Ready(get(agent(p, link.address)))
             } catch (e: AgentError) {
                 if (e.status == 401) update { it.copy(link = Link.Refused) }
-                Choices.Failed(e.message)
+                Fetch.Failed(e.message)
             } catch (_: Exception) {
-                Choices.Failed("The PC is not answering")
+                Fetch.Failed("The PC is not answering")
             }
-            update { it.copy(choices = c) }
+            update { set(it, f) }
         }
+    }
+
+    /** Tells the PC's tray when the relay last answered, or that it is gone, once per change. */
+    private fun reportRelay(a: Agent) {
+        val relay = store.relay()
+        if (relay == null) {
+            if (store.relayDrop()) runCatching { a.relayForgotten() }.onSuccess { store.relayDropped() }
+            return
+        }
+        val seen = store.relaySeen()
+        if (seen == 0L || seen == store.relayReported()) return
+        runCatching { a.relaySeen(relay.name, seen) }.onSuccess { store.relayReported(seen) }
     }
 
     private val appWanted = java.util.concurrent.ConcurrentHashMap<String, Int>()

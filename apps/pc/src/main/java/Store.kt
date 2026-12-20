@@ -76,8 +76,20 @@ class Store(context: Context) {
     }
 
     fun forgetRelay() {
-        prefs.edit { remove("relay_name"); remove("relay_host"); remove("relay_port"); remove("relay_fp"); remove("relay_token") }
+        prefs.edit {
+            remove("relay_name"); remove("relay_host"); remove("relay_port"); remove("relay_fp"); remove("relay_token")
+            remove("relay_seen"); remove("relay_reported"); putBoolean("relay_drop", true)
+        }
     }
+
+    /** When the relay last answered (Unix seconds), and what of it the PC's tray already knows (SPEC.md 1.11). */
+    fun relaySeen(): Long = prefs.getLong("relay_seen", 0)
+    fun relaySeen(unix: Long) { prefs.edit { putLong("relay_seen", unix).putBoolean("relay_drop", false) } }
+    fun relayReported(): Long = prefs.getLong("relay_reported", 0)
+    fun relayReported(unix: Long) { prefs.edit { putLong("relay_reported", unix) } }
+    /** The relay was forgotten and the PC has not been told yet. */
+    fun relayDrop(): Boolean = prefs.getBoolean("relay_drop", false)
+    fun relayDropped() { prefs.edit { putBoolean("relay_drop", false) } }
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

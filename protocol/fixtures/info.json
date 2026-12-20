@@ -1,0 +1,8 @@
+{
+  "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+  "gpu": "NVIDIA GeForce RTX 3070 Ti",
+  "board": "ASUSTeK COMPUTER INC. ROG STRIX B850-F GAMING WIFI",
+  "memory": 34359738368,
+  "windows": "Windows 11 25H2, build 26200.9974",
+  "agent": "1.4.0"
+}

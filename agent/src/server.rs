@@ -113,6 +113,7 @@ fn input<S: io::Read + io::Write>(agent: &Agent, r: &mut BufReader<S>) -> io::Re
 /// The live stream: the whole state now and after every change, a comment line when quiet so a lost phone is
 /// noticed, until the phone goes or the agent stops.
 fn events<W: io::Write>(agent: &Agent, w: &mut W) -> io::Result<()> {
+    let _watch = agent.watch();
     http::write_event_stream_head(w)?;
     let mut seen = agent.version();
     http::write_event(w, &serde_json::to_string(&agent.state())?)?;

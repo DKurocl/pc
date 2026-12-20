@@ -77,3 +77,28 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   `steam://rungameid/<id>`, a link only as http or https. The service checks a button's shape when it is added and
   the helper checks it again before starting it.
 - Glyphs: programs APPS, Steam games PLAY_ARROW (the kit font has no gamepad), links LANGUAGE.
+
+## Monitoring and the tray (M9, 2026-12-20)
+
+- Sensors are read by the service, not the helper, so monitoring also works at the sign-in screen: CPU times,
+  memory, fixed disks, the hardware adapters' byte counters (Tailscale and other virtual adapters left out), uptime,
+  and the GPU through NVML, NVIDIA's public library that the driver installs in System32. PLAN.md put the GPU in the
+  helper; NVML answers in session 0 too, so one place reads everything. Readings run every 2 s only while at least
+  one phone holds `/v1/events` open, and stop with the last one: an idle PC pays nothing. The arithmetic is tested on
+  two samples recorded on the owner's PC (`sensor-samples.json`, `monitor.json`).
+- Device charge comes from the battery level Windows' Bluetooth stack keeps for each device (the value its Bluetooth
+  settings show), read every 30 s. That covers Bluetooth headsets, mice and gamepads. Not built: CPU temperature
+  (the 7800X3D's sensor is reachable only through a kernel driver, and the board has no ACPI thermal zone), and the
+  charge of 2.4 GHz devices that report it only through their maker's own HID protocol (the owner's Razer Barracuda
+  X and the mouse on VID 3554); their reports are not public, and guessing them would mean sending unknown feature
+  reports to the owner's devices.
+- PC info (`GET /v1/info`): CPU from the registry's processor name, GPU from NVML, board from the BIOS key, installed
+  memory, and Windows' name built from the build number (the registry's ProductName still says Windows 10).
+- The tray's menu is the status: its first lines show the service and helper, port and home address, Wake,
+  Tailscale, paired phones, phones watching now, the timer and the relay; then Copy log (short: the last 80 lines of
+  each log; full: both logs with their moved-aside parts), which puts the status and the service's and helper's logs
+  on the clipboard. No other window is added.
+- Relay seen: the agent never talks to the relay, so the phone tells it (`PUT /v1/relay`) when the relay answered a
+  pairing or a Wake, once per change, and `DELETE /v1/relay` when the relay is forgotten.
+- The tray icon is the launcher's monochrome glyph drawn from its vector by signed distances at the exact tray size:
+  the filled monitor with the power symbol cut out of its screen.

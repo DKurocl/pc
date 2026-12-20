@@ -71,6 +71,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "apps" -> AppsPage(ui, actions, back)
                 "launch" -> LaunchPage(ui, actions, { page = "launch-add" }, back)
                 "launch-add" -> LaunchAddPage(ui, actions, back)
+                "info" -> InfoPage(ui, actions, back)
                 "settings" -> SettingsPage(ui, actions, { page = "licences" }, back)
                 "licences" -> LicencesPage(back)
                 else -> if (ui.paired == null) PairPage(actions, { page = "licences" }) else HomePage(ui, actions, messages, now) { page = it }
@@ -155,6 +156,7 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
                 { place -> FamilyRow(place, "Keyboard", "Type in any language, plus the keys a phone lacks", leading = { EntryIcon(Glyph.KEYBOARD) }) { open("keyboard") } },
             ))
             LaunchGroup(state, actions, open)
+            MonitorGroup(state, open)
         }
     }
 }
@@ -394,6 +396,103 @@ private fun OutputPage(ui: Ui, actions: Actions, back: () -> Unit) {
         footer = "The chosen output becomes the default for everything on the PC.") { actions.output(outputs[it].id) }
 }
 
+// ---- Monitoring ----
+
+/** Bytes as Windows shows them (1024 based). */
+internal fun bytes(b: Long): String {
+    val units = listOf("B", "KB", "MB", "GB", "TB")
+    var v = b.toDouble(); var i = 0
+    while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
+    return if (i == 0 || v >= 100) "${v.roundToInt()} ${units[i]}" else "%.1f %s".format(java.util.Locale.ROOT, v, units[i])
+}
+
+/** A part of a whole in the whole's unit: "13.4 of 31.7 GB". */
+internal fun share(used: Long, total: Long): String {
+    val t = bytes(total)
+    val unit = t.substringAfter(' ')
+    val scale = Math.pow(1024.0, listOf("B", "KB", "MB", "GB", "TB").indexOf(unit).toDouble())
+    val u = used / scale
+    return (if (u >= 100 || unit == "B") "${u.roundToInt()}" else "%.1f".format(java.util.Locale.ROOT, u)) + " of $t"
+}
+
+/** A network rate in bits a second, as Task Manager shows it. */
+internal fun bits(bytesPerSecond: Long): String {
+    val b = bytesPerSecond * 8
+    return when {
+        b < 1_000 -> "$b bit/s"
+        b < 1_000_000 -> "${(b / 1_000.0).roundToInt()} kbit/s"
+        b < 100_000_000 -> "%.1f Mbit/s".format(java.util.Locale.ROOT, b / 1_000_000.0)
+        else -> "${(b / 1_000_000.0).roundToInt()} Mbit/s"
+    }
+}
+
+internal fun uptime(s: Long): String = when {
+    s < 3600 -> "${s / 60} min"
+    s < 86_400 -> "${s / 3600} h ${s % 3600 / 60} min"
+    else -> "${s / 86_400} d ${s % 86_400 / 3600} h"
+}
+
+@Composable
+private fun MonitorGroup(state: PcState, open: (String) -> Unit) {
+    val m = state.monitor
+    val info = @Composable { place: RowPlace ->
+        FamilyRow(place, "PC info", "Processor, graphics, board, memory and Windows", leading = { EntryIcon(Glyph.INFO) }) { open("info") }
+    }
+    if (m == null) {
+        FamilyGroup("Monitoring", listOf(info))
+        return
+    }
+    GroupTitle("Monitoring")
+    val facts = buildList {
+        add("CPU" to "${m.cpuLoad} %")
+        add("Memory" to share(m.memoryUsed, m.memoryTotal))
+        m.gpu?.let { g ->
+            add("GPU" to "${g.load} %, ${g.temp} \u00B0C")
+            add("VRAM" to share(g.vramUsed, g.vramTotal))
+        }
+        add("Download" to bits(m.netDown))
+        add("Upload" to bits(m.netUp))
+        add("Up for" to uptime(m.uptime))
+    }
+    StatGrid(facts)
+    val rows = m.disks.map { d ->
+        @Composable { place: RowPlace ->
+            FamilyRow(place, if (d.label.isEmpty()) d.name else "${d.label} (${d.name})", "${bytes(d.total - d.used)} free of ${bytes(d.total)}",
+                leading = { EntryIcon(Glyph.STORAGE) })
+        }
+    } + m.batteries.map { b ->
+        @Composable { place: RowPlace -> FamilyRow(place, b.name, "${b.level} % charged", leading = { EntryIcon(Glyph.BATTERY_FULL) }) }
+    } + info
+    FamilyGroup(null, rows)
+}
+
+@Composable
+private fun InfoPage(ui: Ui, actions: Actions, back: () -> Unit) {
+    LaunchedEffect(Unit) { actions.loadInfo() }
+    PageScaffold("PC info", back) {
+        when (val f = ui.info) {
+            Fetch.Off, Fetch.Loading -> HeroCard(container = Surfaces.card) {
+                Text("Reading the PC", style = MaterialTheme.typography.titleMedium)
+            }
+            is Fetch.Failed -> {
+                val bad = Status.bad()
+                HeroCard(container = bad.paper) {
+                    Text(f.message, color = bad.ink, style = MaterialTheme.typography.titleMedium)
+                    FamilyButton("Try again", actions::loadInfo, Modifier.padding(top = 8.dp), kind = ButtonKind.TONAL, glyph = Glyph.REFRESH)
+                }
+            }
+            is Fetch.Ready -> {
+                val i = f.value
+                val facts = listOfNotNull(
+                    "Processor" to i.cpu, ("Graphics" to i.gpu).takeIf { i.gpu.isNotEmpty() }, "Board" to i.board,
+                    "Memory" to bytes(i.memory), "Windows" to i.windows, "PC Agent" to i.agent,
+                )
+                FamilyGroup(null, facts.map { (k, v) -> @Composable { place: RowPlace -> FamilyRow(place, k, v) } })
+            }
+        }
+    }
+}
+
 // ---- Per-app volume ----
 
 @Composable
@@ -488,11 +587,11 @@ private fun LaunchAddPage(ui: Ui, actions: Actions, back: () -> Unit) {
             return@PageScaffold
         }
         when (val c = ui.choices) {
-            Choices.Off, Choices.Loading -> HeroCard(container = Surfaces.card) {
+            Fetch.Off, Fetch.Loading -> HeroCard(container = Surfaces.card) {
                 Text("Reading the PC", style = MaterialTheme.typography.titleMedium)
                 Text("Its Start menu and Steam library.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            is Choices.Failed -> {
+            is Fetch.Failed -> {
                 val bad = Status.bad()
                 HeroCard(container = bad.paper) {
                     Text(c.message, color = bad.ink, style = MaterialTheme.typography.titleMedium)
@@ -501,8 +600,8 @@ private fun LaunchAddPage(ui: Ui, actions: Actions, back: () -> Unit) {
                     FamilyButton("Try again", actions::loadChoices, Modifier.padding(top = 8.dp), kind = ButtonKind.TONAL, glyph = Glyph.REFRESH)
                 }
             }
-            is Choices.Ready -> {
-                val all = if (kind == LaunchKind.APP) c.list.apps else c.list.games
+            is Fetch.Ready -> {
+                val all = if (kind == LaunchKind.APP) c.value.apps else c.value.games
                 if (all.isEmpty()) {
                     if (kind == LaunchKind.APP) EmptyState(Glyph.APPS, "No programs", "The PC's Start menu has no shortcuts.")
                     else EmptyState(Glyph.PLAY_ARROW, "No Steam games", "Steam is not installed on the PC, or no game is fully installed.")

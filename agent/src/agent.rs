@@ -22,7 +22,28 @@ pub trait System: Send + Sync + 'static {
     fn wake(&self) -> WakeInfo;
     fn addresses(&self) -> Addresses;
     fn now(&self) -> i64;
+    /// Starts reading the sensors (SPEC.md 1.10); dropped when no phone listens any more.
+    fn sampler(&self) -> Box<dyn Sampler>;
+    fn info(&self) -> Info;
 }
+
+/// Reads the counters; holds what reading needs open (the GPU library) while monitoring runs.
+pub trait Sampler: Send {
+    fn sample(&mut self, batteries: bool) -> crate::sensors::Sample;
+}
+
+/// One phone's events stream, counted while it lasts: monitoring runs while any is open.
+pub struct Watch(Arc<Agent>);
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        self.0.lock().watchers -= 1;
+    }
+}
+
+/// How often the sensors are read while a phone listens; batteries every [`BATTERY_EVERY`] readings.
+const MONITOR_MS: u64 = 2000;
+const BATTERY_EVERY: u32 = 15;
 
 /// The connection to the tray helper in the signed-in user's session.
 pub trait HelperLink: Send + Sync {
@@ -47,6 +68,10 @@ struct Inner {
     media: Option<Media>,
     display: Option<Display>,
     launch: Vec<crate::launch::Item>,
+    monitor: Option<Monitor>,
+    watchers: usize,
+    sampling: bool,
+    relay: Option<RelaySeen>,
     stopping: bool,
 }
 
@@ -56,6 +81,7 @@ pub struct Agent {
     pub fingerprint: String,
     me: std::sync::Weak<Agent>,
     power_delay_ms: std::sync::atomic::AtomicU64,
+    monitor_ms: std::sync::atomic::AtomicU64,
     inner: Mutex<Inner>,
     changed: Condvar,
     timer_cv: Condvar,
@@ -82,12 +108,14 @@ impl Agent {
         let phones = load(&dir, "phones.json").unwrap_or_default();
         let timer: Option<Timer> = load(&dir, "timer.json").unwrap_or_default();
         let launch = load(&dir, "launch.json").unwrap_or_default();
+        let relay = load(&dir, "relay.json");
         Arc::new_cyclic(|me| Agent {
             sys,
             dir,
             fingerprint,
             me: me.clone(),
             power_delay_ms: std::sync::atomic::AtomicU64::new(400),
+            monitor_ms: std::sync::atomic::AtomicU64::new(MONITOR_MS),
             inner: Mutex::new(Inner {
                 version: 1,
                 phones,
@@ -97,6 +125,10 @@ impl Agent {
                 media: None,
                 display: None,
                 launch,
+                monitor: None,
+                watchers: 0,
+                sampling: false,
+                relay,
                 stopping: false,
             }),
             changed: Condvar::new(),
@@ -110,6 +142,66 @@ impl Agent {
         self.power_delay_ms
             .store(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
         self
+    }
+
+    #[cfg(test)]
+    pub fn with_monitor_every(self: Arc<Self>, d: Duration) -> Arc<Self> {
+        self.monitor_ms
+            .store(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        self
+    }
+
+    /// Counts a phone's events stream; the first one starts reading the sensors.
+    pub fn watch(&self) -> Watch {
+        let me = self
+            .me
+            .upgrade()
+            .expect("the agent is alive while it serves");
+        let start = {
+            let mut g = self.lock();
+            g.watchers += 1;
+            !std::mem::replace(&mut g.sampling, true)
+        };
+        if start {
+            let m = me.clone();
+            std::thread::spawn(move || m.monitor_loop());
+        }
+        Watch(me)
+    }
+
+    fn monitor_loop(&self) {
+        let mut sampler = self.sys.sampler();
+        let mut prev = sampler.sample(true);
+        let mut batteries = prev.batteries.clone();
+        let mut n = 0u32;
+        loop {
+            std::thread::sleep(Duration::from_millis(
+                self.monitor_ms.load(std::sync::atomic::Ordering::Relaxed),
+            ));
+            {
+                let mut g = self.lock();
+                if g.watchers == 0 || g.stopping {
+                    g.sampling = false;
+                    g.monitor = None;
+                    return;
+                }
+            }
+            n += 1;
+            let fresh = n.is_multiple_of(BATTERY_EVERY);
+            let mut now = sampler.sample(fresh);
+            if fresh {
+                batteries = now.batteries.clone();
+            } else {
+                now.batteries = batteries.clone();
+            }
+            let m = crate::sensors::monitor(&prev, &now);
+            prev = now;
+            let mut g = self.lock();
+            if g.monitor.as_ref() != Some(&m) {
+                g.monitor = Some(m);
+                self.bump(&mut g);
+            }
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -174,12 +266,13 @@ impl Agent {
 
     pub fn state(&self) -> State {
         let g = self.lock();
-        let (timer, sound, media, display, launch) = (
+        let (timer, sound, media, display, launch, monitor) = (
             g.timers.current.clone(),
             g.sound.clone(),
             g.media.clone(),
             g.display.clone(),
             g.launch.clone(),
+            g.monitor.clone(),
         );
         drop(g);
         State {
@@ -195,6 +288,7 @@ impl Agent {
             media,
             display,
             launch,
+            monitor,
         }
     }
 
@@ -328,6 +422,21 @@ impl Agent {
                 )?;
                 self.call("display.nightlight", json!({"on": r.on}))
             }),
+            ("GET", "/v1/info") => Ok(Response::json(200, &self.sys.info())),
+            ("PUT", "/v1/relay") => parse::<RelaySeen>(req).map(|r| {
+                let mut g = self.lock();
+                self.save("relay.json", &r);
+                g.relay = Some(r);
+                Response::empty(204)
+            }),
+            ("DELETE", "/v1/relay") => {
+                let mut g = self.lock();
+                g.relay = None;
+                if let Some(d) = &self.dir {
+                    let _ = std::fs::remove_file(d.join("relay.json"));
+                }
+                Ok(Response::empty(204))
+            }
             ("GET", "/v1/launch/choices") => {
                 let h = self.helper().ok_or_else(not_signed_in);
                 h.and_then(|h| {
@@ -634,6 +743,28 @@ impl Agent {
                 }
             }
             "timer" => Ok(json!(self.lock().timers.current)),
+            "log" => Ok(json!({"text": crate::log_text(args["full"].as_bool().unwrap_or(false))})),
+            "status" => {
+                let g = self.lock();
+                let (phones, timer, relay, watchers) = (
+                    g.phones.iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+                    g.timers.current.clone(),
+                    g.relay.clone(),
+                    g.watchers,
+                );
+                drop(g);
+                Ok(json!({
+                    "version": VERSION,
+                    "now": self.sys.now(),
+                    "port": crate::proto::PORT,
+                    "wake": self.sys.wake(),
+                    "addresses": self.sys.addresses(),
+                    "phones": phones,
+                    "listening": watchers,
+                    "timer": timer,
+                    "relay": relay,
+                }))
+            }
             "timer.cancel" => {
                 self.cancel_timer();
                 Ok(json!({}))
@@ -713,6 +844,8 @@ const KNOWN: &[&str] = &[
     "/v1/sound/mute",
     "/v1/sound/app",
     "/v1/launch",
+    "/v1/info",
+    "/v1/relay",
     "/v1/launch/choices",
     "/v1/launch/remove",
     "/v1/launch/run",
@@ -759,6 +892,25 @@ pub mod tests {
         }
         fn now(&self) -> i64 {
             self.now.load(Ordering::SeqCst)
+        }
+        fn sampler(&self) -> Box<dyn Sampler> {
+            Box::new(Recorded(0))
+        }
+        fn info(&self) -> Info {
+            serde_json::from_str(include_str!("../../protocol/fixtures/info.json")).unwrap()
+        }
+    }
+
+    /// The samples recorded on the owner's PC, over and over.
+    struct Recorded(usize);
+
+    impl Sampler for Recorded {
+        fn sample(&mut self, _: bool) -> crate::sensors::Sample {
+            let v: Vec<crate::sensors::Sample> =
+                serde_json::from_str(include_str!("../../protocol/fixtures/sensor-samples.json"))
+                    .unwrap();
+            self.0 += 1;
+            v[(self.0 - 1) % 2].clone()
         }
     }
 
@@ -1168,6 +1320,45 @@ pub mod tests {
         assert_eq!(r.ok("POST", "/v1/launch", new).status, 409);
         assert_eq!(r.ok("GET", "/v1/launch", "").status, 405);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn monitoring_runs_only_while_a_phone_listens() {
+        let r = rig();
+        let agent = r.agent.clone().with_monitor_every(Duration::from_millis(5));
+        assert_eq!(agent.state().monitor, None);
+        let w = agent.watch();
+        let w2 = agent.watch();
+        wait_for(|| agent.state().monitor.is_some());
+        let fixture: Monitor =
+            serde_json::from_str(include_str!("../../protocol/fixtures/monitor.json")).unwrap();
+        assert_eq!(
+            agent.state().monitor.unwrap().memory_total,
+            fixture.memory_total
+        );
+        drop(w);
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(agent.state().monitor.is_some());
+        drop(w2);
+        wait_for(|| agent.state().monitor.is_none() && !agent.lock().sampling);
+        let info = r.ok("GET", "/v1/info", "");
+        assert_eq!(info.status, 200);
+        let info: Info = serde_json::from_slice(&info.body).unwrap();
+        assert_eq!(info.gpu, "NVIDIA GeForce RTX 3070 Ti");
+    }
+
+    #[test]
+    fn the_tray_sees_the_relay_the_phone_reported() {
+        let r = rig();
+        let seen = include_str!("../../protocol/fixtures/relay-seen.json");
+        assert_eq!(r.ok("PUT", "/v1/relay", seen).status, 204);
+        let s = r.agent.on_helper_request("status", &json!({})).unwrap();
+        assert_eq!(s["relay"]["name"], "Mi A3");
+        assert_eq!(s["phones"], json!(["Pixel"]));
+        assert_eq!(s["port"], 47600);
+        assert_eq!(r.ok("DELETE", "/v1/relay", "").status, 204);
+        let s = r.agent.on_helper_request("status", &json!({})).unwrap();
+        assert!(s["relay"].is_null());
     }
 
     #[test]

@@ -1,0 +1,78 @@
+[
+  {
+    "tickMs": 13671171,
+    "idle": 1950366406250,
+    "kernel": 2031084375000,
+    "user": 156214687500,
+    "memTotal": 33993494528,
+    "memAvail": 19633565696,
+    "netIn": 8284633214,
+    "netOut": 567928348,
+    "disks": [
+      {
+        "name": "C:",
+        "label": "XOS",
+        "used": 335932235776,
+        "total": 498912456704
+      },
+      {
+        "name": "D:",
+        "label": "Games",
+        "used": 188865097728,
+        "total": 512108785664
+      },
+      {
+        "name": "E:",
+        "label": "Other",
+        "used": 736300105728,
+        "total": 998576746496
+      }
+    ],
+    "gpu": {
+      "name": "NVIDIA GeForce RTX 3070 Ti",
+      "load": 100,
+      "temp": 71,
+      "vramUsed": 2478714880,
+      "vramTotal": 8589934592
+    },
+    "batteries": []
+  },
+  {
+    "tickMs": 13672187,
+    "idle": 1950509218750,
+    "kernel": 2031232968750,
+    "user": 156222968750,
+    "memTotal": 33993494528,
+    "memAvail": 19631063040,
+    "netIn": 8284638868,
+    "netOut": 567928746,
+    "disks": [
+      {
+        "name": "C:",
+        "label": "XOS",
+        "used": 335932235776,
+        "total": 498912456704
+      },
+      {
+        "name": "D:",
+        "label": "Games",
+        "used": 188865097728,
+        "total": 512108785664
+      },
+      {
+        "name": "E:",
+        "label": "Other",
+        "used": 736300105728,
+        "total": 998576746496
+      }
+    ],
+    "gpu": {
+      "name": "NVIDIA GeForce RTX 3070 Ti",
+      "load": 100,
+      "temp": 71,
+      "vramUsed": 2478714880,
+      "vramTotal": 8589934592
+    },
+    "batteries": []
+  }
+]

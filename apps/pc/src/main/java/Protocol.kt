@@ -18,7 +18,20 @@ data class PcState(
     val media: Media?,
     val display: Display? = null,
     val launch: List<LaunchItem> = emptyList(),
+    /** Read only while a phone listens on the events stream; null until the first reading. */
+    val monitor: Monitor? = null,
 )
+
+/** Monitoring (SPEC.md 1.10). Sizes in bytes, rates in bytes a second. */
+data class Monitor(
+    val cpuLoad: Int, val memoryUsed: Long, val memoryTotal: Long, val gpu: Gpu?, val disks: List<Disk>,
+    val netDown: Long, val netUp: Long, val uptime: Long, val batteries: List<Battery>,
+)
+data class Gpu(val name: String, val load: Int, val temp: Int, val vramUsed: Long, val vramTotal: Long)
+data class Disk(val name: String, val label: String, val used: Long, val total: Long)
+data class Battery(val name: String, val level: Int)
+/** The PC info page. */
+data class PcInfo(val cpu: String, val gpu: String, val board: String, val memory: Long, val windows: String, val agent: String)
 
 data class Wake(val ready: Boolean, val missing: List<String>, val mac: String, val broadcast: String?)
 data class Addresses(val home: String?, val tailscale: String?, val port: Int)
@@ -71,6 +84,7 @@ object Json {
         var media: Media? = null
         var display: Display? = null
         var launch = emptyList<LaunchItem>()
+        var monitor: Monitor? = null
         r.obj { key ->
             when (key) {
                 "pc" -> {
@@ -124,12 +138,45 @@ object Json {
                     r.obj { k -> when (k) { "id" -> id = r.nextString(); "kind" -> kind = LaunchKind.of(r.nextString()); "name" -> name = r.nextString(); "target" -> target = r.nextString(); else -> r.skipValue() } }
                     kind?.let { LaunchItem(id, it, name, target) }
                 }.filterNotNull()
+                "monitor" -> monitor = r.orNull { monitor(r) }
                 else -> r.skipValue()
             }
         }
         val (name, version, signedIn) = pc ?: error("no pc")
         PcState(name, version, signedIn, wake ?: Wake(false, emptyList(), "", null), addresses ?: Addresses(null, null, PORT),
-            timer, sound, media, display, launch)
+            timer, sound, media, display, launch, monitor)
+    }
+
+    private fun monitor(r: JsonReader): Monitor {
+        var cpu = 0; var memUsed = 0L; var memTotal = 0L; var gpu: Gpu? = null; var disks = emptyList<Disk>()
+        var down = 0L; var up = 0L; var uptime = 0L; var batteries = emptyList<Battery>()
+        r.obj { when (it) {
+            "cpuLoad" -> cpu = r.nextInt(); "memoryUsed" -> memUsed = r.nextLong(); "memoryTotal" -> memTotal = r.nextLong()
+            "gpu" -> gpu = r.orNull {
+                var name = ""; var load = 0; var temp = 0; var vu = 0L; var vt = 0L
+                r.obj { k -> when (k) { "name" -> name = r.nextString(); "load" -> load = r.nextInt(); "temp" -> temp = r.nextInt()
+                    "vramUsed" -> vu = r.nextLong(); "vramTotal" -> vt = r.nextLong(); else -> r.skipValue() } }
+                Gpu(name, load, temp, vu, vt)
+            }
+            "disks" -> disks = r.list {
+                var name = ""; var label = ""; var used = 0L; var total = 0L
+                r.obj { k -> when (k) { "name" -> name = r.nextString(); "label" -> label = r.nextString(); "used" -> used = r.nextLong(); "total" -> total = r.nextLong(); else -> r.skipValue() } }
+                Disk(name, label, used, total)
+            }
+            "netDown" -> down = r.nextLong(); "netUp" -> up = r.nextLong(); "uptime" -> uptime = r.nextLong()
+            "batteries" -> batteries = r.list {
+                var name = ""; var level = 0
+                r.obj { k -> when (k) { "name" -> name = r.nextString(); "level" -> level = r.nextInt(); else -> r.skipValue() } }
+                Battery(name, level)
+            }
+            else -> r.skipValue() } }
+        return Monitor(cpu, memUsed, memTotal, gpu, disks, down, up, uptime, batteries)
+    }
+
+    fun info(text: String): PcInfo = JsonReader(StringReader(text)).use { r ->
+        val s = HashMap<String, String>(); var memory = 0L
+        r.obj { k -> when (k) { "memory" -> memory = r.nextLong(); "cpu", "gpu", "board", "windows", "agent" -> s[k] = r.nextString(); else -> r.skipValue() } }
+        PcInfo(s["cpu"].orEmpty(), s["gpu"].orEmpty(), s["board"].orEmpty(), memory, s["windows"].orEmpty(), s["agent"].orEmpty())
     }
 
     fun launchChoices(text: String): LaunchChoices = JsonReader(StringReader(text)).use { r ->
