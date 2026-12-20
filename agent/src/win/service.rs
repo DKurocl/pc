@@ -125,6 +125,8 @@ pub fn start(dir: PathBuf, supervise: bool) -> Result<Core, String> {
     std::thread::spawn(move || a.run_timers());
     let a = agent.clone();
     std::thread::spawn(move || a.run_power());
+    let a = agent.clone();
+    std::thread::spawn(move || a.run_reminders());
 
     // PC_AGENT_DEV_BIND (a console check) listens on one address, such as 127.0.0.1, instead of every one.
     let bind = std::env::var("PC_AGENT_DEV_BIND").unwrap_or_else(|_| "0.0.0.0".into());

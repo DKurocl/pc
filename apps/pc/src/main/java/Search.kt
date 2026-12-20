@@ -37,6 +37,9 @@ object Search {
         out += Found("Deck", "Scenes and shortcuts as big buttons", Glyph.APPS, Go.Open("deck"), "deck stream grid buttons macro")
         out += Found("Microphone", "Mute, level and which one", Glyph.MIC, Go.Open("mic"), "microphone mic mute input")
         out += Found("Night volume limit", "Keep the PC quiet at night", Glyph.BEDTIME, Go.Open("night-limit"), "night volume limit quiet")
+        out += Found("On the PC screen", "A message, speech, a reminder or a countdown on the PC", Glyph.TEXT_SNIPPET, Go.Open("pc-screen"),
+            "message say speak tts voice remind reminder countdown timer food notify")
+        out += Found("Make an alarm", "Wake the PC with music at a time", Glyph.SUNNY, Go.Open("scenes"), "alarm wake up morning music clock")
         out += Found("Media sleep timer", "Pause what plays after a while", Glyph.TIMER, Go.Open("media-sleep"), "sleep timer media pause fall asleep")
         out += Found("Presenter", "Turn slides from the phone", Glyph.ARROW_FORWARD, Go.Open("presenter"), "presenter slides clicker powerpoint show")
         out += Found("Power history", "What woke it, what keeps it awake", Glyph.HISTORY, Go.Open("power-history"),

@@ -16,7 +16,25 @@ class ScenesTest {
         Step.Media(MediaAction.NEXT), Step.Screen(false), Step.NightLight(true), Step.Hdr(false), Step.Refresh(144),
         Step.Output("{0.0.0.00000000}.{a1}", "Speakers"), Step.Launch("a1b2c3d4e5f6", "Dota 2"), Step.Wait(30),
         Step.Keys(Input.CTRL or Input.SHIFT, 0x54), Step.Type("привіт\n"), Step.MicMute(true),
+        Step.Message("Dinner is ready"), Step.Say("Вечеря готова"), Step.Rise(40, 120), Step.Media(MediaAction.PLAY),
     )
+
+    @Test fun anAlarmClimbsAndRemindersRead() {
+        assertEquals(listOf(5, 7, 40), listOf(riseAt(5, 40, 120, 0), riseAt(5, 40, 120, 8), riseAt(5, 40, 120, 130)))
+        assertEquals(60, riseAt(80, 40, 120, 60))
+        val alarm = alarmScene()
+        assertEquals(At(7, 0, setOf(1, 2, 3, 4, 5)), alarm.at)
+        assertEquals(listOf(Step.Wake, Step.SignIn, Step.Volume(5), Step.Media(MediaAction.PLAY), Step.Rise(40, 120)), alarm.steps)
+        assertEquals("raise the volume to 40 % over 120 s", Step.Rise(40, 120).label())
+        assertEquals("say \"Вечеря готова\"", Step.Say("Вечеря готова").label())
+        assertEquals(null, Step.of(org.json.JSONObject("{\"kind\":\"say\",\"text\":\"  \"}")))
+        val zone = java.time.ZoneId.systemDefault()
+        val evening = java.time.ZonedDateTime.of(2026, 12, 20, 18, 0, 0, 0, zone).toEpochSecond()
+        assertEquals(evening + 1800, nextTime(18, 30, evening))
+        assertEquals(evening + 86_400 - 3600, nextTime(17, 0, evening))
+        assertEquals("Countdown to 18:10, in 10 min", reminderLine(Reminder("a", "Food", evening + 600, true), evening))
+        assertEquals("At 20:30, in 2 h 30 min", reminderLine(Reminder("b", "Call", evening + 9000, false), evening))
+    }
 
     @Test fun keysAndTextReadAsTheyPress() {
         assertEquals("press Ctrl+Shift+T", Step.Keys(Input.CTRL or Input.SHIFT, 0x54).label())

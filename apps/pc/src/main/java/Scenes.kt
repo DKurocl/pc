@@ -38,6 +38,11 @@ sealed interface Step {
     data class Keys(val mods: Int, val vk: Int) : Step
     data class Type(val text: String) : Step
     data class MicMute(val on: Boolean) : Step
+    /** Text on the PC's screen, or read aloud by the PC (docs/IDEAS.md 99, 100). */
+    data class Message(val text: String) : Step
+    data class Say(val text: String) : Step
+    /** The volume rises from where it is to [to] over [seconds], for an alarm (docs/IDEAS.md 98). */
+    data class Rise(val to: Int, val seconds: Int) : Step
 
     /** Lower case; [Scene.summary] capitalises the first. */
     fun label(): String = when (this) {
@@ -49,7 +54,7 @@ sealed interface Step {
         }
         is Volume -> "volume $value %"
         is Mute -> if (on) "mute" else "unmute"
-        is Media -> when (action) { MediaAction.PLAY_PAUSE -> "play or pause"; MediaAction.NEXT -> "next track"; MediaAction.PREVIOUS -> "previous track" }
+        is Media -> when (action) { MediaAction.PLAY_PAUSE -> "play or pause"; MediaAction.NEXT -> "next track"; MediaAction.PREVIOUS -> "previous track"; MediaAction.PLAY -> "play" }
         is Screen -> if (on) "screen on" else "screen off"
         is NightLight -> if (on) "night light on" else "night light off"
         is Hdr -> if (on) "HDR on" else "HDR off"
@@ -59,8 +64,13 @@ sealed interface Step {
         is Wait -> "wait $seconds s"
         is MicMute -> if (on) "mute the microphone" else "unmute the microphone"
         is Keys -> "press ${keyLabel(mods, vk)}"
-        is Type -> "type \"${if (text.length > 24) text.take(23) + "..." else text}\""
+        is Type -> "type \"${short(text)}\""
+        is Message -> "show \"${short(text)}\""
+        is Say -> "say \"${short(text)}\""
+        is Rise -> "raise the volume to $to % over $seconds s"
     }
+
+    private fun short(text: String) = if (text.length > 24) text.take(23) + "..." else text
 
     fun json(): JSONObject = when (this) {
         Wake -> JSONObject().put("kind", "wake")
@@ -79,6 +89,9 @@ sealed interface Step {
         is MicMute -> JSONObject().put("kind", "micmute").put("on", on)
         is Keys -> JSONObject().put("kind", "keys").put("mods", mods).put("vk", vk)
         is Type -> JSONObject().put("kind", "type").put("text", text)
+        is Message -> JSONObject().put("kind", "message").put("text", text)
+        is Say -> JSONObject().put("kind", "say").put("text", text)
+        is Rise -> JSONObject().put("kind", "rise").put("to", to).put("seconds", seconds)
     }
 
     companion object {
@@ -100,10 +113,27 @@ sealed interface Step {
             "micmute" -> MicMute(j.getBoolean("on"))
             "keys" -> Keys(j.getInt("mods") and 15, j.getInt("vk")).takeIf { it.vk in 1..255 }
             "type" -> Type(j.getString("text").take(Input.MAX_TEXT / 4)).takeIf { it.text.isNotEmpty() }
+            "message" -> Message(j.getString("text").take(MAX_PC_TEXT)).takeIf { it.text.isNotBlank() }
+            "say" -> Say(j.getString("text").take(MAX_PC_TEXT)).takeIf { it.text.isNotBlank() }
+            "rise" -> Rise(j.getInt("to").coerceIn(0, 100), j.getInt("seconds").coerceIn(5, 600))
             else -> null
         }
     }
 }
+
+/** The longest text the PC shows or says (the agent refuses more). */
+const val MAX_PC_TEXT = 300
+
+/**
+ * The volume [Step.Rise] sets after [elapsed] of [seconds], climbing in a straight line from [from] to [to]; the steps
+ * of the climb are 2 seconds apart.
+ */
+fun riseAt(from: Int, to: Int, seconds: Int, elapsed: Int): Int =
+    if (elapsed >= seconds) to else from + (to - from) * elapsed / seconds
+
+/** A wake-up scene to change (docs/IDEAS.md 98): the PC wakes at 7:00 on weekdays and plays music, quietly at first. */
+fun alarmScene(): Scene = Scene(Scenes.newId(), "Alarm", listOf(Step.Wake, Step.SignIn, Step.Volume(5), Step.Media(MediaAction.PLAY),
+    Step.Rise(40, 120)), pinned = false, at = At(7, 0, setOf(1, 2, 3, 4, 5)))
 
 object Scenes {
     fun encode(scenes: List<Scene>): String = JSONArray().apply {

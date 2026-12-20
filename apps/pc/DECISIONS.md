@@ -334,3 +334,15 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   carries no tick every second.
 - Loudness equalisation (23) is a per-device enhancement with no public API in Windows 11; flipping it means
   writing driver property keys, which differ by driver. Left out.
+
+## On the PC screen, speech, reminders and the alarm (M13b, 2026-12-20)
+
+- Speech uses Windows' own voices (WinRT SpeechSynthesizer) played with PlaySound from memory in the user's
+  helper: no extra download, and the voice list is what the owner installs. The owner's PC has only English voices
+  now (David, Zira, Mark), so Ukrainian text answers with where to add a voice rather than reading it in English.
+- Reminders live on the PC so they fire with the phone away; the service shows them through the helper, so one due
+  while nobody is signed in waits for sign-in rather than being lost (12 hours at most).
+- The alarm is a scene template, not a new kind of thing: scheduled scenes already wake the PC from the phone's
+  exact alarm, and the owner can change every step. Play waits for a media session because an app that starts
+  with Windows offers one only some seconds after sign-in; the volume climb runs on the phone, which is awake for
+  the scene anyway.

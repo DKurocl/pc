@@ -30,7 +30,7 @@ internal fun Step.glyph(): Glyph = when (this) {
     }
     is Step.Volume -> Glyph.VOLUME_UP
     is Step.Mute -> if (on) Glyph.VOLUME_OFF else Glyph.VOLUME_UP
-    is Step.Media -> when (action) { MediaAction.PLAY_PAUSE -> Glyph.PLAY_ARROW; MediaAction.NEXT -> Glyph.SKIP_NEXT; MediaAction.PREVIOUS -> Glyph.SKIP_PREVIOUS }
+    is Step.Media -> when (action) { MediaAction.PLAY_PAUSE, MediaAction.PLAY -> Glyph.PLAY_ARROW; MediaAction.NEXT -> Glyph.SKIP_NEXT; MediaAction.PREVIOUS -> Glyph.SKIP_PREVIOUS }
     is Step.Screen -> Glyph.TV
     is Step.NightLight -> Glyph.NIGHTLIGHT
     is Step.Hdr -> Glyph.HD
@@ -41,6 +41,9 @@ internal fun Step.glyph(): Glyph = when (this) {
     is Step.MicMute -> Glyph.MIC
     is Step.Keys -> Glyph.KEYBOARD
     is Step.Type -> Glyph.TEXT_FIELDS
+    is Step.Message -> Glyph.TEXT_SNIPPET
+    is Step.Say -> Glyph.GRAPHIC_EQ
+    is Step.Rise -> Glyph.ARROW_UPWARD
 }
 
 private fun Step.title(): String = label().replaceFirstChar(Char::uppercase)
@@ -71,6 +74,7 @@ internal fun ScenesGroup(ui: Ui, actions: Actions, open: (String) -> Unit, edit:
 
 @Composable
 internal fun ScenesPage(ui: Ui, edit: (Scene?) -> Unit, back: () -> Unit) {
+    // An alarm opens as a new scene to change before it is saved; the edit page's Save keeps it.
     PageScaffold("Scenes", back) {
         if (ui.scenes.isEmpty()) EmptyState(Glyph.AUTO_AWESOME, "No scenes", "A scene runs several steps with one tap, such as wake the PC, sign in and start a game.")
         else FamilyGroup(null, ui.scenes.map { scene ->
@@ -80,6 +84,7 @@ internal fun ScenesPage(ui: Ui, edit: (Scene?) -> Unit, back: () -> Unit) {
             }
         })
         FamilyButton("Make a scene", { edit(null) }, kind = ButtonKind.PRIMARY, glyph = Glyph.ADD)
+        FamilyButton("Make an alarm", { edit(alarmScene()) }, kind = ButtonKind.TONAL, glyph = Glyph.SUNNY)
         Text("Scenes are kept on this phone and run while PC is open on it. A step that fails stops the scene and says why.",
             Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -174,7 +179,10 @@ internal fun StepPage(ui: Ui, add: (Step) -> Unit, back: () -> Unit) {
             { place -> FamilyRow(place, "Volume", "Set it to a level", leading = { EntryIcon(Glyph.VOLUME_UP) }) {
                 value = (state?.sound?.volume ?: 30).toFloat(); asking = "volume" } },
             row(Step.Mute(true)), row(Step.Mute(false)),
-            row(Step.Media(MediaAction.PLAY_PAUSE)), row(Step.Media(MediaAction.NEXT)), row(Step.Media(MediaAction.PREVIOUS)),
+            row(Step.Media(MediaAction.PLAY_PAUSE)), row(Step.Media(MediaAction.PLAY), "Waits up to 30 s for an app to offer its media"),
+            row(Step.Media(MediaAction.NEXT)), row(Step.Media(MediaAction.PREVIOUS)),
+            { place -> FamilyRow(place, "Raise the volume slowly", "From where it is, over two minutes, for an alarm", leading = { EntryIcon(Glyph.ARROW_UPWARD) }) {
+                value = 40f; asking = "rise" } },
             row(Step.MicMute(true)), row(Step.MicMute(false)),
         )
         for (o in state?.sound?.outputs.orEmpty()) sound += row(Step.Output(o.id, o.name))
@@ -183,6 +191,10 @@ internal fun StepPage(ui: Ui, add: (Step) -> Unit, back: () -> Unit) {
             row(Step.Hdr(true)), row(Step.Hdr(false)))
         state?.display?.let { d -> for (hz in d.rates) display += row(Step.Refresh(hz), "At ${d.width} x ${d.height}") }
         FamilyGroup("Display", display)
+        FamilyGroup("On the PC screen", listOf(
+            { place -> FamilyRow(place, "Show a message", "In the corner of the PC's screen until closed", leading = { EntryIcon(Glyph.TEXT_SNIPPET) }) { asking = "message" } },
+            { place -> FamilyRow(place, "Say aloud", "Through the PC's speakers, in a voice for the text's language", leading = { EntryIcon(Glyph.GRAPHIC_EQ) }) { asking = "say" } },
+        ))
         FamilyGroup("Keyboard", listOf(
             { place -> FamilyRow(place, "Press keys", "A shortcut, such as Ctrl+T", leading = { EntryIcon(Glyph.KEYBOARD) }) { asking = "keys" } },
             { place -> FamilyRow(place, "Type text", "Into the app in front, in any language", leading = { EntryIcon(Glyph.TEXT_FIELDS) }) { asking = "type" } },
@@ -193,26 +205,37 @@ internal fun StepPage(ui: Ui, add: (Step) -> Unit, back: () -> Unit) {
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (asking == "keys") { KeysStepPage({ add(it) }, { asking = null }); return }
-    if (asking == "type") {
+    if (asking == "type" || asking == "message" || asking == "say") {
+        val what = asking
         var text by remember { mutableStateOf(TextFieldValue("")) }
-        FamilyDialog("Type text", { asking = null },
-            confirmButton = { FamilyButton("Add", { asking = null; add(Step.Type(text.text)) }, kind = ButtonKind.TEXT, enabled = text.text.isNotEmpty()) },
+        val (title, hint) = when (what) {
+            "type" -> "Type text" to "What to type; a new line is Enter"
+            "message" -> "Show a message" to "What the PC shows"
+            else -> "Say aloud" to "What the PC says"
+        }
+        val ok = if (what == "type") text.text.isNotEmpty() else text.text.isNotBlank() && text.text.length <= MAX_PC_TEXT
+        FamilyDialog(title, { asking = null },
+            confirmButton = { FamilyButton("Add", {
+                asking = null
+                add(when (what) { "type" -> Step.Type(text.text); "message" -> Step.Message(text.text.trim()); else -> Step.Say(text.text.trim()) })
+            }, kind = ButtonKind.TEXT, enabled = ok) },
             dismissButton = { FamilyButton("Cancel", { asking = null }, kind = ButtonKind.TEXT) }) {
-            FamilyTextField(text, { text = it }, "What to type; a new line is Enter")
+            FamilyTextField(text, { text = it }, hint)
         }
         return
     }
     asking?.let { what ->
-        val volume = what == "volume"
-        FamilyDialog(if (volume) "Volume" else "Wait", { asking = null },
+        val (title, label) = when (what) { "volume" -> "Volume" to "Volume"; "rise" -> "Raise the volume slowly" to "Up to"; else -> "Wait" to "Seconds" }
+        val percent = what != "wait"
+        FamilyDialog(title, { asking = null },
             confirmButton = { FamilyButton("Add", {
                 asking = null
-                add(if (volume) Step.Volume(value.roundToInt()) else Step.Wait(value.roundToInt()))
+                add(when (what) { "volume" -> Step.Volume(value.roundToInt()); "rise" -> Step.Rise(value.roundToInt(), 120); else -> Step.Wait(value.roundToInt()) })
             }, kind = ButtonKind.TEXT) },
             dismissButton = { FamilyButton("Cancel", { asking = null }, kind = ButtonKind.TEXT) }) {
             FamilyGroup(null, listOf(
-                { place -> SliderRow(place, if (volume) "Volume" else "Seconds", if (volume) "${value.roundToInt()} %" else "${value.roundToInt()} s", value,
-                    { value = it }, range = if (volume) 0f..100f else 1f..120f) },
+                { place -> SliderRow(place, label, if (percent) "${value.roundToInt()} %" else "${value.roundToInt()} s", value,
+                    { value = it }, range = if (percent) 0f..100f else 1f..120f) },
             ))
         }
     }

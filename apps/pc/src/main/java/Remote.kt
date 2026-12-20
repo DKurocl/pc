@@ -173,6 +173,11 @@ interface Actions {
     fun setMicInput(id: String)
     /** Keeps the PC's sound now (output, volume, mute, microphone) as a scene (docs/IDEAS.md 22). */
     fun saveSoundScene()
+    /** Text on the PC's screen, or read aloud through its speakers (docs/IDEAS.md 99, 100). */
+    fun message(text: String)
+    fun say(text: String)
+    fun addReminder(text: String, atUnix: Long, countdown: Boolean)
+    fun removeReminder(id: String)
     fun stopRecording(name: String?)
     fun setLayout(id: String)
     fun setWakeDevice(name: String, armed: Boolean)
@@ -240,6 +245,10 @@ interface Actions {
         override fun setMic(volume: Int?, muted: Boolean?) {}
         override fun setMicInput(id: String) {}
         override fun saveSoundScene() {}
+        override fun message(text: String) {}
+        override fun say(text: String) {}
+        override fun addReminder(text: String, atUnix: Long, countdown: Boolean) {}
+        override fun removeReminder(id: String) {}
         override fun stopRecording(name: String?) {}
         override fun setLayout(id: String) {}
         override fun setWakeDevice(name: String, armed: Boolean) {}
@@ -681,7 +690,26 @@ class Remote(
             is Step.Power -> if (step.action in USER_POWER) asUser { it.power(step.action) } else online().first.power(step.action)
             is Step.Volume -> asUser { it.volume(step.value) }
             is Step.Mute -> asUser { it.mute(step.on) }
-            is Step.Media -> asUser { it.media(step.action, null) }
+            is Step.Media -> {
+                // An app that starts with Windows takes a while to offer its media after sign-in.
+                if (step.action == MediaAction.PLAY && !waitFor(30) { it.signedIn && it.media?.sessions?.isNotEmpty() == true })
+                    throw SceneFailed("Nothing to play: start a music app with Windows or add a Launch step")
+                asUser { it.media(step.action, null) }
+            }
+            is Step.Message -> asUser { it.message(step.text) }
+            is Step.Say -> asUser { it.say(step.text) }
+            is Step.Rise -> {
+                val from = online().second.sound?.volume ?: 0
+                var elapsed = 0
+                while (true) {
+                    val v = riseAt(from, step.to, step.seconds, elapsed)
+                    asUser { it.volume(v) }
+                    if (elapsed >= step.seconds) break
+                    val end = System.currentTimeMillis() + 2000
+                    while (System.currentTimeMillis() < end) { if (sceneStop || !running) throw SceneFailed("Stopped"); Thread.sleep(250) }
+                    elapsed += 2
+                }
+            }
             is Step.Screen -> asUser { it.screen(step.on) }
             is Step.NightLight -> asUser { it.nightLight(step.on) }
             is Step.Hdr -> asUser { it.hdr(step.on) }
@@ -988,6 +1016,11 @@ class Remote(
     override fun setNightLimit(limit: NightLimit?) = control("set the night limit") { it.nightLimit(limit) }
     override fun setMic(volume: Int?, muted: Boolean?) = control("change the microphone") { it.mic(volume, muted) }
     override fun setMicInput(id: String) = control("switch the microphone") { it.micInput(id) }
+    override fun message(text: String) = control("show the message") { it.message(text); messages.show("On the PC's screen") }
+    override fun say(text: String) = control("say it") { it.say(text) }
+    override fun addReminder(text: String, atUnix: Long, countdown: Boolean) =
+        control(if (countdown) "start the countdown" else "set the reminder") { it.addReminder(text, atUnix, countdown) }
+    override fun removeReminder(id: String) = control("remove it") { it.removeReminder(id) }
 
     override fun saveSoundScene() {
         val sound = (ui.link as? Link.Online)?.state?.sound ?: return

@@ -220,6 +220,7 @@ impl MediaControl {
             MediaAction::Next => s.TrySkipNextAsync(),
             MediaAction::Previous => s.TrySkipPreviousAsync(),
             MediaAction::Pause => s.TryPauseAsync(),
+            MediaAction::Play => s.TryPlayAsync(),
             // TimeSpan counts 100 ns ticks.
             MediaAction::Seek => {
                 s.TryChangePlaybackPositionAsync(position_ms.unwrap_or(0) as i64 * 10_000)

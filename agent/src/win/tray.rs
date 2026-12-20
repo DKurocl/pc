@@ -2,7 +2,7 @@
 //! Plain Win32 and GDI, drawn by hand in the Windows 11 light or dark colours; no UI framework.
 
 use crate::link::Link;
-use crate::proto::{Timer, TimerAction};
+use crate::proto::{Note, NoteKind, Timer, TimerAction};
 use qrcodegen::{QrCode, QrCodeEcc};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -36,10 +36,14 @@ const ID_LOG_FULL: usize = 4;
 const ID_PHONE: usize = 100;
 const TIMER_TICK: usize = 1;
 const TIMER_CLOSE: usize = 2;
+const TIMER_NOTE: usize = 3;
 
 pub enum Post {
     TimerWarn(Timer),
     TimerClear,
+    /// A message, reminder or countdown from the phone (M13b).
+    Note(Note),
+    NoteCancel(String),
     PairDone(String),
     /// Put the monitor in standby (SPEC.md 1.5).
     ScreenOff,
@@ -153,8 +157,18 @@ struct TimerWin {
     buttons: [RECT; 2],
 }
 
+/// The note window shows the first of `queue`; Close shows the next.
+struct NoteWin {
+    hwnd: HWND,
+    close: RECT,
+    /// Countdowns that reached zero, so the chime plays once.
+    rang: Vec<String>,
+}
+
 struct Ui {
     main: HWND,
+    notes: Vec<Note>,
+    note: Option<NoteWin>,
     link: Arc<Link>,
     taskbar_created: u32,
     icon: HICON,
@@ -1050,6 +1064,297 @@ fn timer_click(x: i32, y: i32) {
     });
 }
 
+// ---- Notes from the phone (M13b) ----
+
+fn add_note(n: Note) {
+    let first = with_ui(|u| {
+        u.notes.retain(|o| o.id != n.id);
+        u.notes.push(n);
+        u.note.is_none()
+    });
+    unsafe {
+        let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
+    }
+    if first == Some(true) {
+        open_note();
+    } else {
+        repaint_note();
+    }
+}
+
+fn drop_note(id: &str) {
+    let empty = with_ui(|u| {
+        u.notes.retain(|n| n.id != id);
+        u.notes.is_empty()
+    });
+    if empty == Some(true) {
+        close_note_window();
+    } else {
+        repaint_note();
+    }
+}
+
+fn repaint_note() {
+    if let Some(Some(h)) = with_ui(|u| u.note.as_ref().map(|n| n.hwnd)) {
+        unsafe {
+            let _ = InvalidateRect(Some(h), None, false);
+        }
+    }
+}
+
+fn open_note() {
+    unsafe {
+        let inst = GetModuleHandleW(None).unwrap_or_default();
+        let Ok(hwnd) = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            w!("PCAgentNote"),
+            w!("From PC"),
+            WS_POPUP | WS_BORDER,
+            0,
+            0,
+            100,
+            100,
+            None,
+            None,
+            Some(inst.into()),
+            None,
+        ) else {
+            return;
+        };
+        let (w_, h_) = (scale(hwnd, 400), scale(hwnd, 176));
+        let mut wa = RECT::default();
+        let _ = SystemParametersInfoW(
+            SPI_GETWORKAREA,
+            0,
+            Some(&mut wa as *mut RECT as _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
+        let m = scale(hwnd, 12);
+        // Above the timer's window, which sits in the corner.
+        let below = scale(hwnd, 128) + m;
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            wa.right - w_ - m,
+            wa.bottom - h_ - m - below,
+            w_,
+            h_,
+            SWP_NOACTIVATE,
+        );
+        let pad = scale(hwnd, 16);
+        let (bw, bh) = (scale(hwnd, 120), scale(hwnd, 32));
+        let close = RECT {
+            left: w_ - pad - bw,
+            top: h_ - pad - bh,
+            right: w_ - pad,
+            bottom: h_ - pad,
+        };
+        with_ui(|u| {
+            u.note = Some(NoteWin {
+                hwnd,
+                close,
+                rang: Vec::new(),
+            })
+        });
+        SetTimer(Some(hwnd), TIMER_NOTE, 1000, None);
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+}
+
+fn close_note_window() {
+    if let Some(Some(h)) = with_ui(|u| u.note.take().map(|n| n.hwnd)) {
+        unsafe {
+            let _ = DestroyWindow(h);
+        }
+    }
+}
+
+/// The note window's heading and its big line.
+fn note_lines(n: &Note, now: i64) -> (String, String) {
+    match n.kind {
+        NoteKind::Message => ("From your phone".into(), n.text.clone()),
+        NoteKind::Reminder => ("Reminder".into(), n.text.clone()),
+        NoteKind::Countdown => {
+            let left = n.until.unwrap_or(now) - now;
+            if left <= 0 {
+                ("Time's up".into(), n.text.clone())
+            } else {
+                (
+                    format!("{} {}", n.text, clock_left(left)),
+                    format!(
+                        "Until {}",
+                        when(n.until.unwrap_or(now)).trim_start_matches("in ")
+                    ),
+                )
+            }
+        }
+    }
+}
+
+fn clock_left(s: i64) -> String {
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
+fn note_tick() {
+    let now = super::now_unix();
+    let ring = with_ui(|u| {
+        let first = u.notes.first()?;
+        let win = u.note.as_mut()?;
+        let done = first.kind == NoteKind::Countdown && first.until.is_some_and(|t| t <= now);
+        (done && !win.rang.contains(&first.id)).then(|| {
+            win.rang.push(first.id.clone());
+        })
+    })
+    .flatten();
+    if ring.is_some() {
+        unsafe {
+            let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONEXCLAMATION);
+        }
+    }
+    repaint_note();
+}
+
+fn paint_note(hwnd: HWND) {
+    let theme = Theme::read();
+    let Some((note, more, close)) = with_ui(|u| {
+        Some((
+            u.notes.first()?.clone(),
+            u.notes.len() - 1,
+            u.note.as_ref()?.close,
+        ))
+    })
+    .flatten() else {
+        return;
+    };
+    let (head, line) = note_lines(&note, super::now_unix());
+    let (big, small) = (font(hwnd, 12, true), font(hwnd, 10, false));
+    paint(hwnd, |dc, rc| {
+        fill(dc, rc, theme.bg());
+        let pad = scale(hwnd, 16);
+        let mut r = RECT {
+            left: pad,
+            top: pad,
+            right: rc.right - pad,
+            bottom: close.top - scale(hwnd, 8),
+        };
+        let (first, second, first_font, second_font) = if note.kind == NoteKind::Countdown {
+            (head.as_str(), line.as_str(), big, small)
+        } else {
+            (head.as_str(), line.as_str(), small, big)
+        };
+        text(
+            dc,
+            first_font,
+            if note.kind == NoteKind::Countdown {
+                theme.text()
+            } else {
+                theme.dim()
+            },
+            first,
+            &mut r,
+            DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+        r.top += scale(hwnd, 26);
+        text(
+            dc,
+            second_font,
+            if note.kind == NoteKind::Countdown {
+                theme.dim()
+            } else {
+                theme.text()
+            },
+            second,
+            &mut r,
+            DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS,
+        );
+        if more > 0 {
+            let mut m = RECT {
+                left: pad,
+                top: close.top,
+                right: close.left - pad,
+                bottom: close.bottom,
+            };
+            text(
+                dc,
+                small,
+                theme.dim(),
+                &format!("{more} more"),
+                &mut m,
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE,
+            );
+        }
+        round_rect(dc, close, scale(hwnd, 8), theme.button(), theme.stroke());
+        let mut br = close;
+        text(
+            dc,
+            small,
+            theme.text(),
+            "Close",
+            &mut br,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+        );
+    });
+    unsafe {
+        let _ = DeleteObject(big.into());
+        let _ = DeleteObject(small.into());
+    }
+}
+
+fn note_click(x: i32, y: i32) {
+    let Some(close) = with_ui(|u| u.note.as_ref().map(|n| n.close)).flatten() else {
+        return;
+    };
+    if x >= close.left && x < close.right && y >= close.top && y < close.bottom {
+        let empty = with_ui(|u| {
+            if !u.notes.is_empty() {
+                u.notes.remove(0);
+            }
+            u.notes.is_empty()
+        });
+        if empty == Some(true) {
+            close_note_window();
+        } else {
+            repaint_note();
+        }
+    }
+}
+
+unsafe extern "system" fn note_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            paint_note(hwnd);
+            LRESULT(0)
+        }
+        WM_ERASEBKGND => LRESULT(1),
+        WM_TIMER => {
+            note_tick();
+            LRESULT(0)
+        }
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONUP => {
+            let (x, y) = (
+                (lp.0 & 0xffff) as i16 as i32,
+                ((lp.0 >> 16) & 0xffff) as i16 as i32,
+            );
+            note_click(x, y);
+            LRESULT(0)
+        }
+        WM_SETCURSOR => {
+            unsafe {
+                if let Ok(c) = LoadCursorW(None, IDC_ARROW) {
+                    SetCursor(Some(c));
+                }
+            }
+            LRESULT(1)
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+}
+
 // ---- Window procedures ----
 
 unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1067,6 +1372,8 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             match *p {
                 Post::TimerWarn(t) => open_timer(t),
                 Post::TimerClear => close_timer(),
+                Post::Note(n) => add_note(n),
+                Post::NoteCancel(id) => drop_note(&id),
                 Post::PairDone(name) => {
                     if let Some(Some(h)) = with_ui(|u| {
                         u.pair.as_mut().map(|p| {
@@ -1237,6 +1544,7 @@ pub fn create(link: Arc<Link>) -> Result<Poster, String> {
     register(w!("PCAgentTray"), Some(main_proc));
     register(w!("PCAgentPair"), Some(pair_proc));
     register(w!("PCAgentTimer"), Some(timer_proc));
+    register(w!("PCAgentNote"), Some(note_proc));
     let main = unsafe {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
@@ -1271,6 +1579,8 @@ pub fn create(link: Arc<Link>) -> Result<Poster, String> {
             icon: HICON::default(),
             pair: None,
             timer: None,
+            notes: Vec::new(),
+            note: None,
         });
     });
     with_ui(add_tray);
@@ -1344,6 +1654,30 @@ mod tests {
     #[test]
     fn certificate_is_grouped_for_reading() {
         assert_eq!(group("abcdef0123456789ffff"), "abcd ef01 2345 6789");
+    }
+
+    #[test]
+    fn note_lines_read() {
+        let n = |kind, until| Note {
+            id: "a".into(),
+            kind,
+            text: "Food".into(),
+            until,
+        };
+        assert_eq!(
+            note_lines(&n(NoteKind::Message, None), 0),
+            ("From your phone".into(), "Food".into())
+        );
+        assert_eq!(note_lines(&n(NoteKind::Reminder, None), 0).0, "Reminder");
+        assert_eq!(
+            note_lines(&n(NoteKind::Countdown, Some(1000)), 400).0,
+            "Food 10:00"
+        );
+        assert_eq!(
+            note_lines(&n(NoteKind::Countdown, Some(1000)), 1000),
+            ("Time's up".into(), "Food".into())
+        );
+        assert_eq!(clock_left(3725), "1:02:05");
     }
 
     #[test]

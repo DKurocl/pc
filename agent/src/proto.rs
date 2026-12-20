@@ -35,6 +35,56 @@ pub struct State {
     /// When the media sleep timer pauses the media (Unix seconds).
     #[serde(default)]
     pub media_sleep: Option<i64>,
+    /// Reminders and countdowns waiting to show on the PC's screen (M13b), soonest first.
+    #[serde(default)]
+    pub reminders: Vec<Reminder>,
+}
+
+/// A reminder or countdown on the PC's screen (M13b). A countdown shows at once and counts down to `at_unix`; a
+/// reminder shows at `at_unix`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Reminder {
+    pub id: String,
+    pub text: String,
+    pub at_unix: i64,
+    pub countdown: bool,
+}
+
+/// POST /v1/reminders (M13b).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReminderRequest {
+    pub text: String,
+    pub at_unix: i64,
+    #[serde(default)]
+    pub countdown: bool,
+}
+
+/// POST /v1/message and POST /v1/say (M13b).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TextRequest {
+    pub text: String,
+}
+
+/// What the tray helper shows in its note window (M13b).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: String,
+    pub kind: NoteKind,
+    pub text: String,
+    /// A countdown's end (Unix seconds).
+    pub until: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum NoteKind {
+    Message,
+    Reminder,
+    Countdown,
 }
 
 /// PUT /v1/sound/night-limit (M13a): from `from` to `to` (minutes after local midnight; the window may cross
@@ -538,6 +588,8 @@ pub enum MediaAction {
     Seek,
     /// Only pauses; the media sleep timer uses it.
     Pause,
+    /// Only plays; an alarm scene uses it (M13b).
+    Play,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

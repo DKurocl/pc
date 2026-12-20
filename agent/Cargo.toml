@@ -1,6 +1,6 @@
 [package]
 name = "pc-agent"
-version = "1.13.0"
+version = "1.14.0"
 edition = "2024"
 rust-version = "1.99"
 description = "PC Agent: the Windows side of the owner's PC remote"
@@ -68,6 +68,9 @@ windows = { version = "0.101", features = [
   "Foundation",
   "Foundation_Collections",
   "Media_Control",
+  "Media_SpeechSynthesis",
+  "Media_Core",
+  "Win32_System_Diagnostics_Debug",
   "Storage_Streams",
 ] }
 

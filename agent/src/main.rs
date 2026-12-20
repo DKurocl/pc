@@ -11,6 +11,7 @@ mod launch;
 mod link;
 mod logon;
 mod nightlight;
+mod notes;
 mod pairing;
 mod proto;
 mod quiet;

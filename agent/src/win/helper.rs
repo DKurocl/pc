@@ -28,6 +28,14 @@ impl Handler for HelperHandler {
                 }
             }
             "timer.clear" => self.ui.post(Post::TimerClear),
+            "note" => {
+                if let Ok(n) = serde_json::from_value::<crate::proto::Note>(args) {
+                    self.ui.post(Post::Note(n));
+                }
+            }
+            "note.cancel" => self.ui.post(Post::NoteCancel(
+                args["id"].as_str().unwrap_or_default().into(),
+            )),
             "pair.done" => self.ui.post(Post::PairDone(
                 args["name"].as_str().unwrap_or("your phone").into(),
             )),
@@ -56,6 +64,10 @@ impl Handler for HelperHandler {
                 args["volume"].as_u64().map(|v| v.min(100) as u8),
                 args["muted"].as_bool(),
             ),
+            "say" => {
+                let voice = super::speech::say(args["text"].as_str().ok_or("What to say?")?)?;
+                return Ok(json!({"voice": voice}));
+            }
             "sound.mic" => self.audio.set_mic(
                 args["volume"].as_u64().map(|v| v.min(100) as u8),
                 args["muted"].as_bool(),

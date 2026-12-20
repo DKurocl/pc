@@ -57,5 +57,9 @@
     "quiet": { "action": "sleep", "downloads": true, "work": false, "idleMinutes": 30 }
   },
   "nightLimit": { "from": 1380, "to": 420, "max": 20 },
-  "mediaSleep": 1766181600
+  "mediaSleep": 1766181600,
+  "reminders": [
+    { "id": "5f0c2a91", "text": "Take the food out", "atUnix": 1766181600, "countdown": true },
+    { "id": "a03b77e2", "text": "Call mum", "atUnix": 1766185200, "countdown": false }
+  ]
 }

@@ -106,6 +106,7 @@ struct Inner {
     schedule: Vec<PowerRule>,
     night_limit: Option<NightLimit>,
     media_sleep: Option<i64>,
+    reminders: Vec<Reminder>,
     /// The schedule's time last turned into a timer, so a cancelled one is not set again.
     schedule_armed: Option<i64>,
     quiet: Option<crate::quiet::Watch>,
@@ -159,6 +160,7 @@ impl Agent {
         let relay = load(&dir, "relay.json");
         let schedule = load(&dir, "schedule.json").unwrap_or_default();
         let night_limit = load(&dir, "night-limit.json").unwrap_or_default();
+        let reminders = load(&dir, "reminders.json").unwrap_or_default();
         let own = load(&dir, "power-log.json").unwrap_or_default();
         let wake_off = load(&dir, "wake-off.json").unwrap_or_default();
         let restarted = dir
@@ -198,6 +200,7 @@ impl Agent {
                 schedule,
                 night_limit,
                 media_sleep: None,
+                reminders,
                 schedule_armed: None,
                 quiet: None,
                 timer_by: By::Timer,
@@ -373,6 +376,8 @@ impl Agent {
             quiet: g.quiet.as_ref().map(|w| w.want.clone()),
         };
         let (night_limit, media_sleep) = (g.night_limit.clone(), g.media_sleep);
+        let mut reminders = g.reminders.clone();
+        reminders.sort_by_key(|r| r.at_unix);
         let (timer, sound, media, display, launch, monitor) = (
             g.timers.current.clone(),
             g.sound.clone(),
@@ -400,6 +405,7 @@ impl Agent {
             power,
             night_limit,
             media_sleep,
+            reminders,
         }
     }
 
@@ -670,6 +676,14 @@ impl Agent {
                 parse::<NightLimit>(req).and_then(|l| self.set_night_limit(Some(l)))
             }
             ("DELETE", "/v1/sound/night-limit") => self.set_night_limit(None),
+            ("POST", "/v1/message") => {
+                parse::<TextRequest>(req).and_then(|r| self.message(&r.text))
+            }
+            ("POST", "/v1/say") => parse::<TextRequest>(req).and_then(|r| self.say(&r.text)),
+            ("POST", "/v1/reminders") => {
+                parse::<ReminderRequest>(req).and_then(|r| self.add_reminder(r))
+            }
+            ("DELETE", "/v1/reminders") => self.remove_reminder(req),
             ("PUT", "/v1/sound/mic") => parse::<MicRequest>(req).and_then(|r| {
                 if r.volume.is_some_and(|v| v > 100) || (r.volume.is_none() && r.muted.is_none()) {
                     return Err(Response::error(400, "bad_request", "Volume is 0 to 100"));
@@ -1114,6 +1128,152 @@ impl Agent {
         self.keep_night_limit(&g, volume);
         self.bump(&mut g);
         Ok(Response::empty(204))
+    }
+
+    fn text_ok(text: &str) -> Result<(), Response> {
+        if text.trim().is_empty() || text.chars().count() > crate::notes::MAX_TEXT {
+            return Err(Response::error(
+                400,
+                "bad_request",
+                "The text is 1 to 300 characters",
+            ));
+        }
+        Ok(())
+    }
+
+    fn new_id() -> String {
+        hex(&crate::pairing::random::<4>())
+    }
+
+    /// Shows a message on the PC's screen.
+    fn message(&self, text: &str) -> Result<Response, Response> {
+        Self::text_ok(text)?;
+        let h = self.helper().ok_or_else(not_signed_in)?;
+        h.notify(
+            "note",
+            json!(Note {
+                id: Self::new_id(),
+                kind: NoteKind::Message,
+                text: text.trim().into(),
+                until: None
+            }),
+        );
+        Ok(Response::empty(204))
+    }
+
+    /// Reads text aloud through the PC's speakers in a voice for its language.
+    fn say(&self, text: &str) -> Result<Response, Response> {
+        Self::text_ok(text)?;
+        let h = self.helper().ok_or_else(not_signed_in)?;
+        let v = h
+            .call("say", json!({"text": text.trim()}))
+            .map_err(|m| Response::error(409, "no_voice", &m))?;
+        Ok(Response::json(200, &v))
+    }
+
+    fn add_reminder(&self, r: ReminderRequest) -> Result<Response, Response> {
+        let now = self.sys.now();
+        let mut g = self.lock();
+        crate::notes::check(&r.text, r.at_unix, now, g.reminders.len())
+            .map_err(|m| Response::error(400, "bad_request", m))?;
+        let reminder = Reminder {
+            id: Self::new_id(),
+            text: r.text.trim().into(),
+            at_unix: r.at_unix,
+            countdown: r.countdown,
+        };
+        g.reminders.push(reminder.clone());
+        self.save("reminders.json", &g.reminders);
+        self.bump(&mut g);
+        drop(g);
+        self.timer_cv.notify_all();
+        // A countdown shows at once and counts down on the PC by itself.
+        if reminder.countdown {
+            self.notify_helper(
+                "note",
+                json!(Note {
+                    id: reminder.id.clone(),
+                    kind: NoteKind::Countdown,
+                    text: reminder.text.clone(),
+                    until: Some(reminder.at_unix),
+                }),
+            );
+        }
+        Ok(Response::json(201, &json!({"id": reminder.id})))
+    }
+
+    fn remove_reminder(&self, req: &Request) -> Result<Response, Response> {
+        let id = req
+            .query
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("id="))
+            .and_then(unpct)
+            .ok_or_else(|| Response::error(400, "bad_request", "Which reminder?"))?;
+        let mut g = self.lock();
+        let before = g.reminders.len();
+        g.reminders.retain(|r| r.id != id);
+        if g.reminders.len() == before {
+            return Err(Response::error(404, "not_found", "No such reminder"));
+        }
+        self.save("reminders.json", &g.reminders);
+        self.bump(&mut g);
+        drop(g);
+        self.notify_helper("note.cancel", json!({"id": id}));
+        Ok(Response::empty(204))
+    }
+
+    /// Shows the reminders that came due while someone is signed in; returns the seconds to the next one.
+    pub fn reminders_tick(&self) -> Option<i64> {
+        let now = self.sys.now();
+        let helper = self.helper();
+        let mut g = self.lock();
+        let had = g.reminders.len();
+        let (due, mut left) = crate::notes::due(std::mem::take(&mut g.reminders), now);
+        let mut shown = Vec::new();
+        for r in due {
+            match &helper {
+                Some(_) => shown.push(r),
+                // Nobody to show it to yet: it waits (until it is stale).
+                None => left.push(r),
+            }
+        }
+        g.reminders = left;
+        if g.reminders.len() != had {
+            self.save("reminders.json", &g.reminders);
+            self.bump(&mut g);
+        }
+        let next = crate::notes::next_wait(&g.reminders, now);
+        drop(g);
+        if let Some(h) = helper {
+            for r in shown.into_iter().filter(|r| !r.countdown) {
+                h.notify(
+                    "note",
+                    json!(Note {
+                        id: r.id,
+                        kind: NoteKind::Reminder,
+                        text: r.text,
+                        until: None
+                    }),
+                );
+            }
+        }
+        next
+    }
+
+    /// Shows reminders on time until [`Agent::stop`]; call on its own thread.
+    pub fn run_reminders(self: &Arc<Self>) {
+        loop {
+            let next = self.reminders_tick();
+            let g = self.lock();
+            if g.stopping {
+                return;
+            }
+            let wait = next.unwrap_or(30).clamp(1, 30) as u64;
+            let _ = self
+                .timer_cv
+                .wait_timeout(g, Duration::from_secs(wait))
+                .unwrap_or_else(|e| e.into_inner());
+        }
     }
 
     /// Pauses the media in `minutes`, fading the volume over the last [`crate::sound::FADE`] seconds, or stops.
@@ -1644,6 +1804,9 @@ const KNOWN: &[&str] = &[
     "/v1/sound/mic/input",
     "/v1/sound/night-limit",
     "/v1/media/sleep",
+    "/v1/message",
+    "/v1/say",
+    "/v1/reminders",
     "/v1/launch",
     "/v1/info",
     "/v1/relay",
@@ -1848,6 +2011,8 @@ pub mod tests {
                 ))
                 .unwrap()),
                 "keyboard.layout" if args["id"] == "nope" => Err("No such layout".into()),
+                "say" if args["text"] == "no voice" => Err("The PC has no Ukrainian voice".into()),
+                "say" => Ok(json!({"voice": "Microsoft Zira"})),
                 "foreground" => Ok(serde_json::from_str(include_str!(
                     "../../protocol/fixtures/foreground.json"
                 ))
@@ -2373,6 +2538,90 @@ pub mod tests {
             json!({"action": "playpause", "session": "Spotify.exe"})
         );
         assert_eq!(calls[6].1, json!({"action": "next", "session": null}));
+    }
+
+    #[test]
+    fn messages_speech_and_reminders() {
+        let r = rig();
+        let msg = include_str!("../../protocol/fixtures/message.json");
+        assert_eq!(r.ok("POST", "/v1/message", msg).status, 503);
+        let h = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(h.clone()));
+        assert_eq!(r.ok("POST", "/v1/message", msg).status, 204);
+        assert_eq!(r.ok("POST", "/v1/message", r#"{"text":"  "}"#).status, 400);
+        assert_eq!(r.ok("POST", "/v1/say", msg).status, 200);
+        assert_eq!(
+            r.ok("POST", "/v1/say", r#"{"text":"no voice"}"#).status,
+            409
+        );
+        {
+            let notes = h.notes.lock().unwrap();
+            assert_eq!(notes.last().unwrap().0, "note");
+            assert_eq!(notes.last().unwrap().1["kind"], "message");
+            assert_eq!(notes.last().unwrap().1["text"], "Dinner is ready");
+            let calls = h.calls.lock().unwrap();
+            assert_eq!(
+                calls.last().unwrap(),
+                &("say".to_string(), json!({"text": "no voice"}))
+            );
+        }
+        let now = r.now.load(Ordering::SeqCst);
+        let rem = |at: i64, countdown: bool| {
+            json!({"text": "Food", "atUnix": at, "countdown": countdown}).to_string()
+        };
+        assert_eq!(
+            r.ok("POST", "/v1/reminders", &rem(now - 1, false)).status,
+            400
+        );
+        let a = r.ok("POST", "/v1/reminders", &rem(now + 600, true));
+        assert_eq!(a.status, 201);
+        let countdown_id = serde_json::from_slice::<Value>(&a.body).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // A countdown shows at once.
+        assert_eq!(
+            h.notes.lock().unwrap().last().unwrap().1["kind"],
+            "countdown"
+        );
+        assert_eq!(
+            r.ok("POST", "/v1/reminders", &rem(now + 60, false)).status,
+            201
+        );
+        assert_eq!(r.agent.state().reminders.len(), 2);
+        assert_eq!(r.agent.state().reminders[0].at_unix, now + 60);
+        // Nothing due yet; the next in 60 s.
+        assert_eq!(r.agent.reminders_tick(), Some(60));
+        r.now.store(now + 61, Ordering::SeqCst);
+        assert_eq!(r.agent.reminders_tick(), Some(539));
+        assert_eq!(
+            h.notes.lock().unwrap().last().unwrap().1["kind"],
+            "reminder"
+        );
+        assert_eq!(r.agent.state().reminders.len(), 1);
+        assert_eq!(
+            r.ok("DELETE", &format!("/v1/reminders?id={countdown_id}"), "")
+                .status,
+            204
+        );
+        assert_eq!(h.notes.lock().unwrap().last().unwrap().0, "note.cancel");
+        assert_eq!(r.ok("DELETE", "/v1/reminders?id=gone", "").status, 404);
+        assert!(r.agent.state().reminders.is_empty());
+        // Due while nobody is signed in: it waits for the helper.
+        assert_eq!(
+            r.ok("POST", "/v1/reminders", &rem(now + 120, false)).status,
+            201
+        );
+        r.agent.set_helper(None);
+        r.now.store(now + 200, Ordering::SeqCst);
+        r.agent.reminders_tick();
+        assert_eq!(r.agent.state().reminders.len(), 1);
+        r.agent.set_helper(Some(h.clone()));
+        r.agent.reminders_tick();
+        assert!(r.agent.state().reminders.is_empty());
+        let fixture = include_str!("../../protocol/fixtures/reminder.json");
+        assert_eq!(r.ok("POST", "/v1/reminders", fixture).status, 201);
+        assert_eq!(r.agent.state().reminders[0].text, "Take the food out");
     }
 
     #[test]

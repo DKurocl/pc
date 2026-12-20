@@ -98,6 +98,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "mic" -> MicPage(ui, actions, { page = it }, back)
                 "mic-input" -> MicInputPage(ui, actions, back)
                 "night-limit" -> NightLimitPage(ui, actions, back)
+                "pc-screen" -> PcScreenPage(ui, actions, now, back)
                 "media-sleep" -> MediaSleepPage(ui, actions, back)
                 "refresh" -> RefreshPage(ui, actions, back)
                 "touchpad" -> TouchpadPage(ui, actions, back)
@@ -377,6 +378,8 @@ private fun SoundGroup(state: PcState, actions: Actions, open: (String) -> Unit)
             leading = { EntryIcon(Glyph.TIMER) }) { open("media-sleep") } },
         { place -> FamilyRow(place, "Save the sound as a scene", "Output, volume and microphone, to come back to with one tap",
             leading = { EntryIcon(Glyph.ADD) }) { actions.saveSoundScene() } },
+        { place -> FamilyRow(place, "On the PC screen", state.reminders.size.let { n -> if (n == 0) "Show a message, say it aloud, a reminder or a countdown"
+            else "$n waiting, next at ${timeOf(state.reminders.minOf { it.atUnix })}" }, leading = { EntryIcon(Glyph.TEXT_SNIPPET) }) { open("pc-screen") } },
     ))
 }
 

@@ -327,4 +327,14 @@ class ProtocolTest {
         assertEquals(null, s.media!!.sessions[1].positionAt(1766179810000))
         assertEquals("6:06", mediaTime(366_000)); assertEquals("23:00", dayTime(1380))
     }
+
+    @Test fun remindersMatchFixtures() {
+        val s = Json.state(fixture("state.json"))
+        assertEquals(listOf(Reminder("5f0c2a91", "Take the food out", 1766181600, true), Reminder("a03b77e2", "Call mum", 1766185200, false)), s.reminders)
+        val sent = org.json.JSONObject(fixture("reminder.json"))
+        assertEquals("Take the food out", sent.getString("text")); assertEquals(true, sent.getBoolean("countdown"))
+        assertEquals(org.json.JSONObject(fixture("message.json")).toString(), org.json.JSONObject(Json.obj("text" to "Dinner is ready")).toString())
+        assertEquals("play", MediaAction.PLAY.wire)
+        assertEquals(false, agentAtLeast("1.13.0", PLAY_AGENT)); assertEquals(true, agentAtLeast("1.14.0", PLAY_AGENT))
+    }
 }

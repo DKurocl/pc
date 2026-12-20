@@ -272,6 +272,26 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 - Fixtures: `state.json` (mic, timeline, nightLimit, mediaSleep), `mic-request.json`, `media-seek.json`,
   `night-limit.json`, `media-sleep.json`.
 
+### 1.23 On the PC screen, speech, reminders and the alarm (M13b)
+
+- Message: text up to 300 characters shows in a window in the corner of the PC's screen, above the timer's place,
+  until Close; several queue with "N more" (`POST /v1/message {text}`; 503 when nobody is signed in).
+- Speech: the PC reads text aloud through its default output in an installed Windows voice for the text's language
+  (Ukrainian letters ask for a Ukrainian voice, other Cyrillic for Ukrainian or Russian, the rest any voice);
+  without one it answers 409 with where to add it (`POST /v1/say {text}` returns `{voice}`).
+- Reminders and countdowns: up to 20, at most 7 days ahead, kept by the service in `reminders.json`
+  (`POST /v1/reminders {text, atUnix, countdown}` returns `{id}`; `DELETE /v1/reminders?id=`; `reminders` in the
+  state). A countdown shows at once and counts down, chiming at zero; a reminder shows at its time. One due while
+  nobody is signed in waits for sign-in, and is dropped when 12 hours late.
+- Scenes gain Show a message, Say aloud, Play (only plays, waiting up to 30 s for an app to offer media) and Raise
+  the volume slowly (from where it is to a level over two minutes, every 2 s).
+- Alarm: Make an alarm opens a new scene at 7:00 on weekdays: wake the PC, sign in, volume 5 %, play, raise to
+  40 %. The phone's exact alarm runs it, so the PC wakes by Wake on LAN as for any scheduled scene.
+- The phone's page On the PC screen (Control, Sound group, and search) holds the text field, Show on the PC, Say
+  aloud, one-tap countdowns (1 to 60 minutes), Remind me at a time and the waiting list (a tap removes one). These
+  need agent 1.14.0; with an older one the page says so.
+- Fixtures: `state.json` (reminders), `message.json`, `reminder.json`.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

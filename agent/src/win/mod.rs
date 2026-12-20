@@ -17,6 +17,7 @@ pub mod power;
 pub mod sensors;
 pub mod service;
 pub mod session;
+pub mod speech;
 pub mod tray;
 
 use std::path::PathBuf;

@@ -159,6 +159,13 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
     fun nightLimit(l: NightLimit?) { if (l == null) call("DELETE", "/v1/sound/night-limit") else call("PUT", "/v1/sound/night-limit", l.json()) }
     fun mic(volume: Int?, muted: Boolean?) { call("PUT", "/v1/sound/mic", Json.obj("volume" to volume?.coerceIn(0, 100), "muted" to muted)) }
     fun micInput(id: String) { call("PUT", "/v1/sound/mic/input", Json.obj("id" to id)) }
+    fun message(text: String) { call("POST", "/v1/message", Json.obj("text" to text)) }
+    /** Waits while the PC makes the speech, which takes a moment for a long text. */
+    fun say(text: String) { call("POST", "/v1/say", Json.obj("text" to text), readMs = 15_000) }
+    fun addReminder(text: String, atUnix: Long, countdown: Boolean) {
+        call("POST", "/v1/reminders", Json.obj("text" to text, "atUnix" to atUnix, "countdown" to countdown))
+    }
+    fun removeReminder(id: String) { call("DELETE", "/v1/reminders?id=" + java.net.URLEncoder.encode(id, "UTF-8")) }
     fun mute(m: Boolean) { call("PUT", "/v1/sound/mute", Json.obj("muted" to m)) }
     fun media(a: MediaAction, session: String?) { call("POST", "/v1/media", Json.obj("action" to a.wire, "session" to session)) }
     fun screen(on: Boolean) { call("PUT", "/v1/display/screen", Json.obj("on" to on)) }
