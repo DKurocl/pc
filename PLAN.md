@@ -102,3 +102,12 @@ M8; each is its own release, tests first as above.
   shortcuts and Steam's library read for the picker; links opened with ShellExecute in the user's session.
 - Done when: fakes for both in tests, the gallery shows the Apps list and the Launch group, checked on the owner's PC.
 
+## M9. Monitoring and the tray
+
+- Agent: sensors read in the service (load, memory, disks, network) and in the helper (GPU through the vendor's
+  public API, device battery through Bluetooth LE and the vendor's HID report where the device has one), only while
+  a phone listens on `/v1/events`. Tray: a status window and Copy log (short, full). The tray icon drawn as the
+  launcher's monitor with a power symbol.
+- Phone: a Monitoring group on Home and a PC info page, from the kit.
+- Done when: sensor parsing tested against recorded values, the gallery shows both, checked on the owner's PC.
+

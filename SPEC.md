@@ -101,10 +101,25 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   service, and is exempt from battery optimisation.
 - The phone shows Wake away from home only when a relay is paired, and says when the relay does not answer.
 
+### 1.10 Monitoring (owner's pick, 2026-12-20)
+
+- The phone shows the PC's state, the PC shows nothing: CPU and GPU load and temperature, memory and VRAM in use,
+  disk space, network speed, uptime, and the charge of devices that report it (the wireless headset, a mouse or a
+  gamepad), plus a PC info page (CPU, GPU, board, RAM, Windows build, agent version). Read by the agent only while
+  the phone looks, so an idle PC pays nothing.
+
+### 1.11 PC Agent's tray
+
+- PC Agent has no windows of its own beyond its tray icon: a click shows the state of everything (service, helper,
+  port, Wake, Tailscale, paired phones, timer, relay seen), and two items copy the log, short or full, ready to paste
+  to a coding agent. The icon is PC's own: a monitor with a power symbol on its screen, the same as the phone's
+  launcher and tile.
+
 ### Later, at the owner's word
 
-Candidates not built until the owner picks them: the PC's load and temperatures, sending the clipboard or a file
-both ways, a screenshot of the PC on the phone, listing and ending processes, streaming the screen.
+Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on
+the phone, listing and ending processes, streaming the screen. Anything with a desktop interface (peripherals,
+lighting, fans, overlay) belongs to Omni in DKurocl/library, not here.
 
 ## 2. The phone app
 
