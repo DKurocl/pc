@@ -15,7 +15,9 @@ import android.text.InputType
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
+import android.view.inputmethod.EditorInfo
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -42,6 +44,7 @@ class MainActivity : Activity() {
             hint = "Router address and forwarded port, like 203.0.113.7:51234"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             setSingleLine()
+            imeOptions = EditorInfo.IME_ACTION_DONE
             setText(Relay.public(this@MainActivity) ?: "")
         }
         val save = Button(this).apply {
@@ -53,11 +56,13 @@ class MainActivity : Activity() {
                 else { Relay.public(this@MainActivity, ok); endpoint.setText(ok ?: ""); refresh() }
             }
         }
+        endpoint.setOnEditorActionListener { _, action, _ -> (action == EditorInfo.IME_ACTION_DONE).also { if (it) save.performClick() } }
         forget = Button(this).apply {
             text = "Forget the paired phone"
             setOnClickListener { Relay.pairing(this@MainActivity).forget(); refresh() }
         }
-        setContentView(LinearLayout(this).apply {
+        // The QR code fills most of a small screen, so the page scrolls to reach the address and the buttons.
+        setContentView(ScrollView(this).apply { addView(LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(pad, pad * 2, pad, pad)
@@ -68,7 +73,7 @@ class MainActivity : Activity() {
             addView(save)
             addView(battery)
             addView(forget)
-        })
+        }) })
         RelayService.start(this)
     }
 
