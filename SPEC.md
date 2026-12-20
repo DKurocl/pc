@@ -70,11 +70,41 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   app writes. If a Windows update changes that format, the agent says so and the switch is hidden, rather than
   writing something wrong.
 
+### 1.6 Mouse and keyboard (owner's pick, 2026-12-20)
+
+- A **touchpad** page: one finger moves the pointer, a tap clicks, two fingers scroll, a two-finger tap is a right
+  click, a press and drag drags. Pointer speed has one slider.
+- A **keyboard**: text typed on the phone goes to the PC as Unicode (any language, without switching the PC's
+  layout), plus a row of keys the phone keyboard lacks: Esc, Tab, Win, Alt+Tab, arrows, Ctrl+C, Ctrl+V, Ctrl+Z,
+  Delete, Enter.
+- Input goes to the signed-in session through the helper (SendInput). At the sign-in screen it does not work and the
+  page says so. Moves are sent over a separate low-latency path (one TLS stream kept open while the page is open), not one HTTPS request per move.
+
+### 1.7 Per-app volume (owner's pick)
+
+- Under Sound, **Apps**: each app that plays sound now (the Windows volume mixer's list) with its icon name, a volume
+  slider and mute. Changes made on the PC show up on the phone.
+
+### 1.8 Launch (owner's pick)
+
+- A **Launch** group of buttons the owner sets up from the phone: a program from the PC's Start menu, a Steam game
+  (from the installed list), or a link (opened in the default browser). Pressing one starts it in the signed-in
+  session. The list is kept on the PC, so it is the same after the phone is reset.
+
+### 1.9 Wake away from home (owner's pick)
+
+- A spare Android phone stays at home on charge and on Tailscale: **PC Relay**, a small app of this repository for
+  that phone (the owner's Xiaomi Mi A3, Android 11). Away from home, Wake asks the relay through Tailscale and the
+  relay sends the magic packet on the home network.
+- The relay is paired by its own QR code (shown on the relay's screen), pinned like the agent, and does nothing but
+  send magic packets to the paired PC's MAC on the paired phone's request. It starts at boot, keeps a foreground
+  service, and is exempt from battery optimisation.
+- The phone shows Wake away from home only when a relay is paired, and says when the relay does not answer.
+
 ### Later, at the owner's word
 
-Candidates for the multitool, not built until the owner picks them: launching apps and games, per-app volume,
-the PC's load and temperatures, sending the clipboard or a file both ways, a screenshot of the PC on the phone,
-mouse and keyboard from the phone, listing and ending processes.
+Candidates not built until the owner picks them: the PC's load and temperatures, sending the clipboard or a file
+both ways, a screenshot of the PC on the phone, listing and ending processes, streaming the screen.
 
 ## 2. The phone app
 
@@ -155,4 +185,4 @@ mouse and keyboard from the phone, listing and ending processes.
 
 ## 7. Not in this spec
 
-Library, controlling several PCs, waking the PC away from home, a relay or cloud, remote desktop, game tools.
+Library, controlling several PCs, a cloud service, remote desktop with the screen streamed, game tools.

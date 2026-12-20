@@ -75,3 +75,30 @@ done only when its proof is in CI, on the owner's PC or on the phone, never on p
 - Screen off and on, HDR, refresh rate, night light (with its format check), as SPEC.md 1.5.
 - Done when: core tests against fakes, the night light format read and written on recorded registry values, and a
   check on the owner's monitor; released as the next `pc-v`.
+
+The owner picked all of these on 2026-12-20. Order: M6 first (it needs no new phone in hand to build), then M5, M7,
+M8; each is its own release, tests first as above.
+
+## M6. Wake away from home (PC Relay)
+
+- `apps/relay`: package `ua.olex.pc.relay`, minSdk 30 (the Mi A3 runs Android 11; the one app here below the
+  newest Android, recorded in `DECISIONS.md`), signed and released by the same CI as `relay-v<n>` for Obtainium.
+  One screen (status and its pairing QR), a boot receiver and a foreground service that serves HTTPS on port 47601
+  with a self-signed pinned certificate; the token flow is the agent's. The kit needs minSdk 35, so the relay's one
+  screen uses plain Compose Material 3 with the kit's colours copied, recorded as an exception.
+- The phone: a Relay row in Settings (scan, forget), and Wake away from home through it.
+- Done when: relay tests on the request parser, token check and packet; the phone's relay pairing in its tests and
+  gallery; a run on an emulator (relay) waking the PC from the Pixel over Tailscale; released.
+
+## M7. Mouse and keyboard
+
+- Agent: an input stream (one long-lived HTTPS request carrying small binary frames) forwarded to the helper, which
+  calls SendInput; Unicode text with KEYEVENTF_UNICODE. Phone: Touchpad and Keyboard pages from the kit.
+- Done when: frame encoding and gesture logic tested on both sides against fixtures; checked on the owner's PC.
+
+## M8. Per-app volume and Launch
+
+- Agent: audio sessions (IAudioSessionManager2) in the helper; launch list stored in the data folder; Start menu
+  shortcuts and Steam's library read for the picker; links opened with ShellExecute in the user's session.
+- Done when: fakes for both in tests, the gallery shows the Apps list and the Launch group, checked on the owner's PC.
+
