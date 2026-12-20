@@ -127,6 +127,19 @@ class InputTest {
         assertEquals(emptyList<Input>(), sent)
     }
 
+    @Test fun anOlderAgentGetsNoPinch() {
+        val (p, sent) = pad()
+        p.pinch = false
+        p.down(1, 100f, 100f, 0); p.down(2, 200f, 100f, 5); p.move(2, 300f, 100f, 20); p.up(2, 60); p.up(1, 80)
+        assertEquals(emptyList<Input>(), sent.filterIsInstance<Input.Hold>())
+        assertEquals(true, agentAtLeast("1.11.0", HOLD_AGENT))
+        assertEquals(true, agentAtLeast("1.12", HOLD_AGENT))
+        assertEquals(false, agentAtLeast("1.6.0", HOLD_AGENT))
+        assertEquals(false, agentAtLeast("1.10.9", HOLD_AGENT))
+        assertEquals(false, agentAtLeast(null, HOLD_AGENT))
+        assertEquals(false, agentAtLeast("dev", HOLD_AGENT))
+    }
+
     @Test fun threeFingersSwipeAndTap() {
         fun swipe(dx: Float, dy: Float): List<Input> {
             val (p, sent) = pad()

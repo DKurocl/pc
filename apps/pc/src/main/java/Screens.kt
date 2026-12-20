@@ -820,6 +820,7 @@ private fun TouchpadPage(ui: Ui, actions: Actions, back: () -> Unit) {
     val slop = with(androidx.compose.ui.platform.LocalDensity.current) { 8.dp.toPx() }
     val pad = remember { Touchpad(ui.speed, slop, actions::input, onDragStart = { haptics.threshold() }) }
     pad.speed = ui.speed
+    pad.pinch = agentAtLeast((ui.link as? Link.Online)?.state?.version, HOLD_AGENT)
     var speed by remember { mutableFloatStateOf(ui.speed) }
     PageScaffold("Touchpad", back) {
         InputStatusCard(ui, actions)

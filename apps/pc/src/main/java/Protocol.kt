@@ -36,6 +36,21 @@ data class PowerRule(val at: At, val action: TimerAction) {
     fun title() = "${action.label} at ${"%02d:%02d".format(at.hour, at.minute)}"
 }
 
+/** Whether PC Agent's [version] ("1.11.0") is at least [want]; an unreadable version counts as old. */
+fun agentAtLeast(version: String?, want: String): Boolean {
+    fun parts(v: String): List<Int>? = v.split('.').map { it.toIntOrNull() ?: return null }
+    val have = version?.let(::parts) ?: return false
+    val need = parts(want) ?: return false
+    for (i in 0 until maxOf(have.size, need.size)) {
+        val a = have.getOrElse(i) { 0 }; val b = need.getOrElse(i) { 0 }
+        if (a != b) return a > b
+    }
+    return true
+}
+
+/** The agent that reads the hold frame (07) for a pinch. */
+const val HOLD_AGENT = "1.11.0"
+
 /** GET /v1/keyboard (M12a): the lock keys and keyboard layouts on the PC, [layout] being the app in front's. */
 data class KeyboardState(val caps: Boolean, val num: Boolean, val layout: String?, val layouts: List<KeyboardLayout>)
 data class KeyboardLayout(val id: String, val name: String)

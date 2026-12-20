@@ -68,7 +68,9 @@ object Frames {
  * up shows Task view, down shows the desktop, left and right switch apps; a three-finger tap is a middle click.
  * Pure logic on touch coordinates (pixels) and times (ms), so the tests drive it without a screen.
  */
-class Touchpad(var speed: Float, private val slop: Float, private val send: (Input) -> Unit, private val onDragStart: () -> Unit = {}) {
+class Touchpad(var speed: Float, private val slop: Float, private val send: (Input) -> Unit, private val onDragStart: () -> Unit = {},
+    /** False for an agent older than [HOLD_AGENT]: two fingers then only scroll. */
+    var pinch: Boolean = true) {
     private data class Finger(val startX: Float, val startY: Float, var x: Float, var y: Float)
     private enum class Two { UNDECIDED, SCROLL, PINCH }
     private val fingers = LinkedHashMap<Long, Finger>()
@@ -124,7 +126,7 @@ class Touchpad(var speed: Float, private val slop: Float, private val send: (Inp
             if (mx != 0 || my != 0) { restX -= mx; restY -= my; send(Input.Move(mx, my)) }
         } else if (fingers.size == 2) {
             val d = distance()
-            if (two == Two.UNDECIDED && abs(d - spread) >= slop * PINCH_SLOPS) {
+            if (pinch && two == Two.UNDECIDED && abs(d - spread) >= slop * PINCH_SLOPS) {
                 two = Two.PINCH; zoom = 0f; spread = d
                 send(Input.Hold(VK_CONTROL, true))
             }
