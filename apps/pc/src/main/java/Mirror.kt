@@ -104,7 +104,7 @@ class MirrorSession(
         set(value) { field = value; publish(value) }
 
     fun open(pc: Paired, address: String, window: String) {
-        client = lazy { Agent(address, pc.port, pc.fingerprint, Store(context).token()) }
+        client = lazy { Store(context).pc(pc, address) }
         restart(window)
     }
 

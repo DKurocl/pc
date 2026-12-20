@@ -130,7 +130,7 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
     reaches HTTP. The bearer token stays as a second factor: Wake needs both.
   - Home only. While the relay's screen shows the code, the handshake also lets in any certificate from the home
     network (RFC 1918, link-local, loopback, IPv6 ULA), which pairing then pins. `/v1/pair` and `/v1/relay` refuse a
-    connection from outside; only `/v1/wake` answers there. A port forward keeps the public source address, which
+    connection from outside; Wake, the awake check and paired control (SPEC 1.31) answer there. A port forward keeps the public source address, which
     is what makes the check hold.
   - Rate limit, in memory: an outside address with 5 failed handshakes or requests is dropped for an hour; home
     addresses are never dropped. At most 8 connections at once, 5 s to finish the handshake and the request.

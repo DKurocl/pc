@@ -21,7 +21,9 @@ data class Paired(
  * The paired PC Relay: paired at home on [lan], reached from away through the router's [public] endpoint
  * (`host:port`, set in Settings) or, when it has one, its [tailscale] address.
  */
-data class RelayPaired(val name: String, val lan: String, val port: Int, val public: String?, val tailscale: String?, val fingerprint: String) {
+data class RelayPaired(val name: String, val lan: String, val port: Int, val public: String?, val tailscale: String?, val fingerprint: String,
+    val ready: Boolean = false,
+) {
     /** Where to send Wake from away, in order: the public endpoint, then Tailscale. */
     fun away(): List<Pair<String, Int>> = listOfNotNull(public?.let(Endpoint::parse), tailscale?.let { it to port })
 }
@@ -44,7 +46,7 @@ class Store(context: Context) {
             putString("name", code.name).putString("home", code.home).putString("tailscale", code.tailscale)
             .putInt("port", code.port).putString("mac", code.mac).putString("broadcast", code.broadcast)
             .putString("fingerprint", code.fingerprint).putString("last", answered).remove("version")
-            .putString("token", seal(token))
+            .putString("token", seal(token)).remove("control_pc")
         }
     }
 
@@ -52,11 +54,25 @@ class Store(context: Context) {
     fun seen(state: PcState, answered: String) {
         val home = state.addresses.home
         prefs.edit {
-            putString("name", state.name).putString("version", state.version).putString("last", answered)
+            putString("name", state.name).putString("version", state.version)
+            if (!answered.startsWith(RELAY_PREFIX)) putString("last", answered)
             if (home != null) putString("home", home)
             putString("tailscale", state.addresses.tailscale)
             if (state.wake.mac.isNotEmpty()) putString("mac", state.wake.mac)
             if (state.wake.broadcast != null) putString("broadcast", state.wake.broadcast)
+        }
+    }
+
+    fun clipHistory(): List<String> {
+        val value = prefs.getString("clip_history", null) ?: return emptyList()
+        val entries = org.json.JSONArray(open(value))
+        return List(minOf(10, entries.length())) { entries.getString(it) }.filter(ClipText::valid)
+    }
+
+    fun clipHistory(entries: List<String>) {
+        prefs.edit {
+            if (entries.isEmpty()) remove("clip_history")
+            else putString("clip_history", seal(org.json.JSONArray(entries).toString()))
         }
     }
 
@@ -96,14 +112,17 @@ class Store(context: Context) {
         val fp = prefs.getString("relay_fp", null) ?: return null
         val lan = prefs.getString("relay_lan", null) ?: return null
         return RelayPaired(prefs.getString("relay_name", "Relay")!!, lan, prefs.getInt("relay_port", 47601),
-            prefs.getString("relay_public", null), prefs.getString("relay_tailscale", null), fp)
+            prefs.getString("relay_public", null), prefs.getString("relay_tailscale", null), fp,
+            prefs.getString("control_pc", null)?.let { it == prefs.getString("fingerprint", null) } == true)
     }
+
+    fun controlReady(pc: String?) { prefs.edit { putString("control_pc", pc) } }
 
     fun relayToken(): String? = prefs.getString("relay_token", null)?.let { runCatching { open(it) }.getOrNull() }
 
     fun saveRelay(code: RelayCode, token: String) {
         prefs.edit {
-            remove("relay_host")
+            remove("relay_host").remove("control_pc")
             putString("relay_name", code.name).putString("relay_lan", code.lan).putInt("relay_port", code.port)
             .putString("relay_public", code.public).putString("relay_tailscale", code.tailscale)
             .putString("relay_fp", code.fingerprint).putString("relay_token", seal(token))
@@ -116,7 +135,7 @@ class Store(context: Context) {
     fun forgetRelay() {
         prefs.edit {
             remove("relay_name"); remove("relay_host"); remove("relay_lan"); remove("relay_public"); remove("relay_tailscale")
-            remove("relay_port"); remove("relay_fp"); remove("relay_token")
+            remove("control_pc"); remove("relay_port"); remove("relay_fp"); remove("relay_token")
             remove("relay_seen"); remove("relay_reported"); putBoolean("relay_drop", true)
         }
     }

@@ -52,6 +52,12 @@ import ua.olex.family.*
 @Composable
 fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Modifier, now: () -> Long = { System.currentTimeMillis() / 1000 }) {
     var page by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(ui.clips.shared, ui.clips.serial) {
+        if (ui.clips.shared && ui.paired != null) {
+            page = "clipboard"
+            actions.clips?.opened()
+        }
+    }
     val shown = when {
         ui.pending != null -> "confirm"
         ui.paired == null && page != "licences" -> null
@@ -63,15 +69,25 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
     // The schedule's time being edited; -1 adds one.
     var rule by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(-1) }
     var monitorId by rememberSaveable { mutableStateOf("") }
+    var selectedWindow by rememberSaveable { mutableStateOf("") }
+    WatchWindows(ui, actions, shown)
+    var processId by rememberSaveable { mutableStateOf("") }
+    val selectProcess = { id: String -> processId = id; page = "process" }
     val parent = { k: String? -> when (k) {
+        "process" -> "processes"
+        "process-review" -> "process"
         "monitor-input" -> "monitors"
+        "window" -> "windows"
         "licences" -> if (ui.paired != null) "settings" else null
         "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "plan", "power-schedule", "power-quiet", "power-history" -> "power"; "power-rule" -> "power-schedule"
         "power-wake" -> "power-history"; "hotkey-add" -> "hotkeys"; "mic-input" -> "mic"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
         else -> null
     } }
     val depth = { k: String? -> when (k) {
+        "process" -> 2
+        "process-review" -> 3
         "monitor-input" -> 2
+        "window" -> 2
         null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet", "power-history", "hotkey-add", "mic-input" -> 2
         "scene-step", "scene-time", "scene-nfc", "scene-when", "power-rule", "power-wake" -> 3
         else -> 1
@@ -112,15 +128,26 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "wallpaper" -> WallpaperPage(ui, back)
                 "refresh" -> RefreshPage(ui, actions, back)
                 "modes" -> ModesPage(ui, actions, back)
+                "processes" -> ProcessesPage(ui, actions, back, null, selectProcess)
+                "process" -> ProcessesPage(ui, actions, back, processId, selectProcess, review = { page = "process-review" })
+                "process-review" -> ProcessesPage(ui, actions, back, processId, selectProcess, cleanup = true)
                 "touchpad" -> TouchpadPage(ui, actions, back)
                 "keyboard" -> KeyboardPage(ui, actions, back)
                 "hotkeys" -> HotkeysPage(ui, actions, { page = it }, back)
                 "hotkey-add" -> HotkeyAddPage(ui, actions, back)
                 "deck" -> DeckPage(ui, actions, { page = it }, back)
                 "presenter" -> PresenterPage(ui, actions, back)
+                "windows", "window" -> WindowsPage(ui, actions, selectedWindow.takeIf { key == "window" },
+                    { selectedWindow = it; page = "window" }, back)
                 "apps" -> AppsPage(ui, actions, back)
+                "startup" -> WindowsListPage(WindowsList.STARTUP, ui, actions, back)
+                "services" -> WindowsListPage(WindowsList.SERVICES, ui, actions, back)
+                "tasks" -> WindowsListPage(WindowsList.TASKS, ui, actions, back)
+                "open-now" -> OpenNowPage(ui, actions, back)
                 "launch" -> LaunchPage(ui, actions, { page = "launch-add" }, back)
                 "launch-add" -> LaunchAddPage(ui, actions, back)
+                "files" -> FilesPage(ui, back)
+                "clipboard" -> ClipboardPage(ui, actions, back)
                 "info" -> InfoPage(ui, actions, back)
                 "settings" -> SettingsPage(ui, actions, { page = it }, back)
                 "relay-address" -> ui.relay?.let { RelayAddressPage(it, actions, back) }
@@ -232,6 +259,10 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
                 Tab.APPS -> LaunchGroup(state, actions, open)
                 Tab.SYSTEM -> MonitorGroup(state, open)
             }
+            if (tabShown == Tab.SYSTEM) FamilyGroup(null, listOf(
+                { place -> FamilyRow(place, "Files", "Drives, downloads, screenshots and videos", leading = { EntryIcon(Glyph.STORAGE) }) { open("files") } },
+                { place -> FamilyRow(place, "Clipboard", "Copy text between the PC and phone", leading = { EntryIcon(Glyph.CONTENT_PASTE) }) { open("clipboard") } },
+            ))
             // Scenes show even when the PC is off: most start with Wake.
             if (tabShown == Tab.HOME && ui.link !is Link.Refused) ScenesGroup(ui, actions, open, edit)
         }
@@ -252,7 +283,7 @@ private fun StatusCard(ui: Ui, actions: Actions) {
     when (val link = ui.link) {
         Link.Checking -> HeroCard(container = Surfaces.card) {
             Text("Checking", style = MaterialTheme.typography.titleLarge)
-            Text("Looking for the PC at home and through Tailscale.", style = MaterialTheme.typography.bodyMedium,
+            Text("Looking for the paired PC.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         is Link.Online -> {
@@ -260,7 +291,11 @@ private fun StatusCard(ui: Ui, actions: Actions) {
             val logon = link.state.logon
             val locked = logon.screen == LogonScreen.LOCKED
             HeroCard(container = good.paper) {
-                Text(if (link.via == Via.HOME) "Online at home" else "Online through Tailscale", color = good.ink, style = MaterialTheme.typography.titleLarge)
+                Text(when (link.via) {
+                    Via.HOME -> "Online at home"
+                    Via.TAILSCALE -> "Online through Tailscale"
+                    Via.RELAY -> "Online through PC Relay"
+                }, color = good.ink, style = MaterialTheme.typography.titleLarge)
                 Text(when {
                     locked -> "Locked"
                     link.state.signedIn -> "Someone is signed in"
@@ -297,7 +332,8 @@ private fun StatusCard(ui: Ui, actions: Actions) {
             val good = Status.good()
             HeroCard(container = good.paper) {
                 Text("Awake at home", color = good.ink, style = MaterialTheme.typography.titleLarge)
-                Text("${ui.relay?.name ?: "The relay"} sees it. Control it when you are home.", color = good.ink,
+                Text(if (ui.relay?.ready == true) "PC Relay sees the PC. Retrying control."
+                    else "For control, update PC Relay and open PC once on home Wi-Fi.", color = good.ink,
                     style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -645,11 +681,12 @@ internal fun uptime(s: Long): String = when {
 @Composable
 private fun MonitorGroup(state: PcState, open: (String) -> Unit) {
     val m = state.monitor
+    val top = @Composable { place: RowPlace -> ProcessEntry(place, "Top processes", open) }
     val info = @Composable { place: RowPlace ->
         FamilyRow(place, "PC info", "Processor, graphics, board, memory and Windows", leading = { EntryIcon(Glyph.INFO) }) { open("info") }
     }
     if (m == null) {
-        FamilyGroup("Monitoring", listOf(info))
+        FamilyGroup("Monitoring", listOf(top, info))
         return
     }
     GroupTitle("Monitoring")
@@ -672,7 +709,7 @@ private fun MonitorGroup(state: PcState, open: (String) -> Unit) {
         }
     } + m.batteries.map { b ->
         @Composable { place: RowPlace -> FamilyRow(place, b.name, "${b.level} % charged", leading = { EntryIcon(Glyph.BATTERY_FULL) }) }
-    } + info
+    } + top + info
     FamilyGroup(null, rows)
 }
 
@@ -734,7 +771,7 @@ private fun AppVolumeGroup(app: AppVolume, actions: Actions) {
 
 // ---- Launch ----
 
-private fun LaunchKind.glyph() = when (this) { LaunchKind.APP -> Glyph.APPS; LaunchKind.STEAM -> Glyph.PLAY_ARROW; LaunchKind.LINK -> Glyph.LANGUAGE }
+private fun LaunchKind.glyph() = when (this) { LaunchKind.APP -> Glyph.APPS; LaunchKind.STEAM -> Glyph.PLAY_ARROW; LaunchKind.LINK -> Glyph.LANGUAGE; LaunchKind.PLACE -> Glyph.GRID_VIEW }
 
 @Composable
 private fun LaunchGroup(state: PcState, actions: Actions, open: (String) -> Unit) {
@@ -750,6 +787,14 @@ private fun LaunchGroup(state: PcState, actions: Actions, open: (String) -> Unit
             leading = { EntryIcon(if (state.launch.isEmpty()) Glyph.ADD else Glyph.EDIT) }) { open(if (state.launch.isEmpty()) "launch-add" else "launch") }
     }
     FamilyGroup("Launch", rows + edit)
+    FamilyGroup(null, listOf({ place ->
+        FamilyRow(place, "Open on PC", "Link, video, folder or Game Mode", leading = { EntryIcon(Glyph.LANGUAGE) }) { open("open-now") }
+    }))
+    FamilyGroup(null, listOf({ place -> ProcessEntry(place, "Processes", open) }))
+    FamilyGroup(null, listOf({ place ->
+        FamilyRow(place, "Open windows", "Switch, snap or move to another display", leading = { EntryIcon(Glyph.GRID_VIEW) }) { open("windows") }
+    }))
+    WindowsListGroup(state, open)
 }
 
 @Composable
@@ -788,7 +833,8 @@ private fun LaunchAddPage(ui: Ui, actions: Actions, back: () -> Unit) {
     var url by remember { mutableStateOf(TextFieldValue("https://")) }
     val add = { k: LaunchKind, n: String, t: String -> actions.addLaunch(k, n, t); back() }
     PageScaffold("Add a button", back) {
-        ConnectedChoice(LaunchKind.entries.map { it.label }, kind.ordinal, { kind = LaunchKind.entries[it] })
+        val types = listOf(LaunchKind.APP, LaunchKind.STEAM, LaunchKind.LINK)
+        ConnectedChoice(types.map { it.label }, kind.ordinal, { filter = ""; kind = types[it] })
         if (kind == LaunchKind.LINK) {
             FamilyTextField(name, { name = it }, "Name, such as YouTube", singleLine = true, imeAction = ImeAction.Next)
             FamilyTextField(url, { url = it }, "Address", singleLine = true, imeAction = ImeAction.Done, autoCorrect = false)
@@ -996,14 +1042,19 @@ private fun SettingsPage(ui: Ui, actions: Actions, open: (String) -> Unit, back:
             { place -> FamilyRow(place, "Unpair", "The PC forgets this phone", danger = true, leading = { EntryIcon(Glyph.DELETE) }) { asking = true } },
         ))
         val relay = ui.relay
-        FamilyGroup("Wake away from home", if (relay == null) listOf(
-            { place -> FamilyRow(place, "Pair a relay", "A spare phone at home wakes the PC when you are away. Pair it at home.",
+        FamilyGroup("Away from home", if (relay == null) listOf(
+            { place -> FamilyRow(place, "Pair a relay", "Wake and control the PC through a spare phone on your home Wi-Fi.",
                 leading = { EntryIcon(Glyph.QR_CODE) }) { actions.scan() } },
         ) else listOf(
             { place -> FamilyRow(place, "Relay", "${relay.name}, ${relay.lan} at home") },
-            { place -> FamilyRow(place, "Address from outside", relay.public ?: "Not set. Wake from away needs it.",
+            { place -> FamilyRow(place, "Remote control", when {
+                !relay.ready -> "Update PC Relay, then open PC on home Wi-Fi with the computer awake."
+                relay.away().isEmpty() -> "Set the address below to connect from outside."
+                else -> "Ready. Commands are encrypted to your PC."
+            }) },
+            { place -> FamilyRow(place, "Address from outside", relay.public ?: "Not set",
                 leading = { EntryIcon(Glyph.EDIT) }) { open("relay-address") } },
-            { place -> FamilyRow(place, "Forget the relay", "Wake works only at home again", danger = true,
+            { place -> FamilyRow(place, "Forget the relay", "Stop using this relay for Wake and control", danger = true,
                 leading = { EntryIcon(Glyph.DELETE) }) { actions.forgetRelay() } },
         ))
         (ui.link as? Link.Online)?.state?.logon?.let { logon -> SignInGroup(logon, actions) { open("logon-password") } }

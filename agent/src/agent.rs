@@ -658,6 +658,37 @@ impl Agent {
             ("PUT", "/v1/power/quiet") => parse::<Quiet>(req).and_then(|q| self.set_quiet(Some(q))),
             ("DELETE", "/v1/power/quiet") => self.set_quiet(None),
             ("GET", "/v1/power/history") => Ok(Response::json(200, &self.history())),
+            ("GET" | "POST", "/v1/startup" | "/v1/services" | "/v1/tasks") => {
+                let category = &req.path[4..];
+                self.helper().ok_or_else(not_signed_in).and_then(|h| {
+                    if req.method == "GET" {
+                        return h
+                            .call(category, json!({}))
+                            .map(|v| Response::json(200, &v))
+                            .map_err(|m| Response::error(503, "list", &m));
+                    }
+                    let r = parse::<WindowsItemAction>(req)?;
+                    if !r.confirmed
+                        || r.id.len() != 16
+                        || !r.id.bytes().all(|b| b.is_ascii_hexdigit())
+                        || !matches!(
+                            (category, r.action.as_str()),
+                            ("startup", "enable" | "disable")
+                                | ("services", "start" | "stop")
+                                | ("tasks", "run")
+                        )
+                    {
+                        return Err(Response::error(
+                            400,
+                            "bad_action",
+                            "Confirm an available action",
+                        ));
+                    }
+                    h.call(category, json!({"id":r.id,"action":r.action}))
+                        .map(|_| Response::empty(204))
+                        .map_err(|m| Response::error(409, "windows_action", &m))
+                })
+            }
             ("GET", "/v1/monitors") => self.helper().ok_or_else(not_signed_in).and_then(|h| {
                 h.call("monitor.list", json!({}))
                     .map(|v| Response::json(200, &v))
@@ -669,7 +700,11 @@ impl Agent {
                     .map_err(|m| Response::error(409, "monitor", &m))?;
                 Ok(Response::empty(204))
             }),
+            ("GET" | "POST", "/v1/processes") => crate::processes::serve(self, req),
             ("POST", "/v1/mirror") => crate::mirror::serve(self, req),
+            ("POST", "/v1/files") => crate::files::serve(self, req, &phone),
+            ("POST", "/v1/clipboard") => crate::clipboard::serve(self, req),
+            ("GET" | "POST", "/v1/windows") => crate::window::serve(self, req),
             ("PUT", "/v1/display/wallpaper") => {
                 if !req.query.is_empty()
                     || !req
@@ -857,6 +892,20 @@ impl Agent {
                         .map_err(|m| Response::error(500, "helper_failed", &m))
                 })
             }
+            ("POST", "/v1/launch/open") => parse::<crate::launch::NewItem>(req).and_then(|n| {
+                if !matches!(
+                    n.kind,
+                    crate::launch::Kind::Link | crate::launch::Kind::Place
+                ) {
+                    return Err(Response::error(
+                        400,
+                        "bad_request",
+                        "Choose a link or a listed place",
+                    ));
+                }
+                crate::launch::check(&n).map_err(|m| Response::error(400, "bad_request", m))?;
+                self.call("launch.run", json!({"kind": n.kind, "target": n.target}))
+            }),
             ("POST", "/v1/launch") => {
                 parse::<crate::launch::NewItem>(req).and_then(|n| self.add_launch(n))
             }
@@ -1963,7 +2012,11 @@ const KNOWN: &[&str] = &[
     "/v1/power/quiet",
     "/v1/power/history",
     "/v1/keyboard",
+    "/v1/processes",
     "/v1/mirror",
+    "/v1/files",
+    "/v1/clipboard",
+    "/v1/windows",
     "/v1/foreground",
     "/v1/input/once",
     "/v1/keyboard/layout",
@@ -1987,6 +2040,7 @@ const KNOWN: &[&str] = &[
     "/v1/info",
     "/v1/relay",
     "/v1/launch/choices",
+    "/v1/launch/open",
     "/v1/launch/remove",
     "/v1/launch/run",
     "/v1/media",
@@ -2184,6 +2238,14 @@ pub mod tests {
                     Ok(json!({"mime": "image/png", "data": base64(b"\x89PNG")}))
                 }
                 "media.art" => Err("No artwork".into()),
+                "startup" | "services" | "tasks" if args.get("id").is_none() => {
+                    Ok(serde_json::from_str(match op {
+                        "startup" => include_str!("../../protocol/fixtures/startup.json"),
+                        "services" => include_str!("../../protocol/fixtures/services.json"),
+                        _ => include_str!("../../protocol/fixtures/tasks.json"),
+                    })
+                    .unwrap())
+                }
                 "monitor.list" => Ok(serde_json::from_str(include_str!(
                     "../../protocol/fixtures/monitor-ddc.json"
                 ))
@@ -3084,6 +3146,56 @@ pub mod tests {
     }
 
     #[test]
+    fn windows_lists_require_pairing_session_and_confirmation() {
+        for (name, change) in [
+            (
+                "startup",
+                include_str!("../../protocol/fixtures/startup-action.json"),
+            ),
+            (
+                "services",
+                include_str!("../../protocol/fixtures/service-action.json"),
+            ),
+            (
+                "tasks",
+                include_str!("../../protocol/fixtures/task-action.json"),
+            ),
+        ] {
+            let r = rig();
+            let path = format!("/v1/{name}");
+            assert_eq!(r.send("POST", &path, None, change).status, 401);
+            assert_eq!(r.ok("GET", &path, "").status, 503);
+            let h = Arc::new(FakeHelper::default());
+            r.agent.set_helper(Some(h.clone()));
+            let list = r.ok("GET", &path, "");
+            assert_eq!(list.status, 200);
+            let data: Value = serde_json::from_slice(&list.body).unwrap();
+            let choice: Value = serde_json::from_str(change).unwrap();
+            assert!(
+                data["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|item| item["id"] == choice["id"] && item["action"] == choice["action"])
+            );
+            assert_eq!(
+                r.ok("POST", &path, &change.replace("true", "false")).status,
+                400
+            );
+            assert_eq!(
+                r.ok("POST", &path, &change.replace("action", "name"))
+                    .status,
+                400
+            );
+            assert_eq!(r.ok("POST", &path, change).status, 204);
+            let calls = h.calls.lock().unwrap();
+            let (op, body) = calls.last().unwrap();
+            assert_eq!(op, name);
+            assert_eq!(*body, json!({"id":choice["id"],"action":choice["action"]}));
+        }
+    }
+
+    #[test]
     fn physical_monitors_need_pairing_and_a_helper() {
         let r = rig();
         let path = "/v1/monitors";
@@ -3271,6 +3383,18 @@ pub mod tests {
         assert_eq!(c.status, 200);
         let c: crate::launch::Choices = serde_json::from_slice(&c.body).unwrap();
         assert_eq!(c.games[1].target, "570");
+        let url = include_str!("../../protocol/fixtures/launch-open.json");
+        let folder = include_str!("../../protocol/fixtures/launch-place.json");
+        for (data, status) in [
+            (url, 204),
+            (folder, 204),
+            (&url.replace("https:", "file:"), 400),
+            (&folder.replace("Downloads", "../"), 400),
+            (&folder.replace("Downloads", "Game Mode"), 204),
+        ] {
+            assert_eq!(r.ok("POST", "/v1/launch/open", data).status, status);
+        }
+        assert!(r.agent.state().launch.is_empty());
 
         let new = include_str!("../../protocol/fixtures/launch-new.json");
         let a = r.ok("POST", "/v1/launch", new);

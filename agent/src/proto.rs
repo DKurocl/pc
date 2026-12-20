@@ -20,6 +20,14 @@ pub struct MonitorRequest {
     pub value: u16,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WindowsItemAction {
+    pub id: String,
+    pub action: String,
+    pub confirmed: bool,
+}
+
 pub const PORT: u16 = 47600;
 pub const SERVICE_TYPE: &str = "_pcagent._tcp";
 pub const QR_SCHEME: &str = "pcagent";

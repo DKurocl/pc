@@ -18,6 +18,8 @@ object Search {
     fun all(ui: Ui): List<Found> {
         val state = (ui.link as? Link.Online)?.state
         val out = ArrayList<Found>()
+        out += Found("Clipboard", "Copy text between the PC and phone", Glyph.CONTENT_PASTE, Go.Open("clipboard"),
+            "share history selection read aloud speech paste")
         for (s in ui.scenes) out += Found(s.name, s.summary(), Glyph.AUTO_AWESOME, Go.RunScene(s), "scene")
         out += Found("Wake the PC", null, Glyph.POWER_SETTINGS_NEW, Go.Run(Step.Wake), "power on start boot")
         out += Found(if (state?.logon?.screen == LogonScreen.LOCKED) "Unlock" else "Sign in", "With the stored Windows password", Glyph.VPN_KEY,
@@ -76,8 +78,20 @@ object Search {
         out += Found("Keyboard", "Type on the PC", Glyph.KEYBOARD, Go.Open("keyboard"), "type text keys")
         for (item in state?.launch.orEmpty()) out += Found("Start ${item.name}", item.kind.label, Glyph.APPS, Go.Run(Step.Launch(item.id, item.name)),
             "launch open run app game")
+        out += Found("Open windows", "Switch, snap or move to another display", Glyph.GRID_VIEW, Go.Open("windows"),
+            "focus restore minimize maximize close monitor layout")
+        for (list in WindowsList.entries) out += Found(list.title, list.summary, list.glyph, Go.Open(list.route), when (list) {
+            WindowsList.STARTUP -> "autorun startup login windows boot"
+            WindowsList.SERVICES -> "windows start stop service"
+            WindowsList.TASKS -> "windows task scheduler on demand"
+        })
+        out += Found("Files", "Drives, downloads, screenshots and videos", Glyph.STORAGE, Go.Open("files"), "recent movies files")
+        out += Found("Open on PC", "Link, video, folder or Game Mode", Glyph.LANGUAGE, Go.Open("open-now"),
+            "games settings documents downloads music pictures videos desktop links web browser")
         out += Found("Launch buttons", "Add or remove", Glyph.EDIT, Go.Open("launch"), "launch app game link edit")
         out += Found("Scenes", "Several steps with one tap", Glyph.AUTO_AWESOME, Go.Open("scenes"), "scene routine macro automation")
+        out += Found("Processes", "CPU, memory and app priority", Glyph.SPEED, Go.Open("processes"),
+            "top task manager end close apps priority hung game frozen unresponsive")
         out += Found("PC info", "Processor, graphics, memory", Glyph.INFO, Go.Open("info"), "system hardware specs about")
         out += Found("Windows password", "For Sign in and Unlock", Glyph.VPN_KEY, Go.Open("logon-password"), "sign in logon")
         out += Found("Settings", null, Glyph.SETTINGS, Go.Open("settings"), "pair unpair relay")

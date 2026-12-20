@@ -177,6 +177,15 @@ pub fn request(op: &str, args: &Value) -> Result<Value, String> {
                 Kind::App if !in_start_menu(target) => {
                     return Err("That shortcut is not in the Start menu any more".into());
                 }
+                Kind::Place if target == "Game Mode" => open("ms-settings:gaming-gamemode")?,
+                Kind::Place => {
+                    let root = std::env::var_os("USERPROFILE").ok_or("No profile folder")?;
+                    let path = PathBuf::from(root).join(target);
+                    if !path.is_dir() {
+                        return Err("That folder is unavailable".into());
+                    }
+                    open(&path.to_string_lossy())?;
+                }
                 Kind::App | Kind::Link => open(target)?,
                 Kind::Steam => open(&format!("steam://rungameid/{target}"))?,
             }

@@ -32,7 +32,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Wakes the owner's PC on the home network when the owner's phone asks over Tailscale" />
+                android:value="Wake and encrypted control of the owner's PC from the paired phone" />
         </service>
         <receiver
             android:name=".BootReceiver"

@@ -1,0 +1,10 @@
+{
+  "monitors": [
+    {"id": "DISPLAY1", "name": "Display 1", "primary": true},
+    {"id": "DISPLAY2", "name": "Display 2", "primary": false}
+  ],
+  "windows": [
+    {"id": "2024:10504", "title": "Meeting notes", "app": "Notepad", "monitor": "DISPLAY1", "focused": true, "minimized": false, "maximized": false, "canSnap": true, "canMinimize": true, "canMaximize": true},
+    {"id": "1028:2084", "title": "Playlist", "app": "Music", "monitor": "DISPLAY2", "focused": false, "minimized": true, "maximized": false, "canSnap": false, "canMinimize": true, "canMaximize": false}
+  ]
+}

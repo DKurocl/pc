@@ -252,7 +252,9 @@ class AckWatch(private val timeoutMs: Long) {
  * than stale ones. An agent that answers each batch (`Pc-Input-Acks`, agent/src/input.rs) is pinged every 3 s and the
  * stream is given up when an answer is 5 s late; an older one gets a ping every 20 s so it keeps the stream open.
  */
-class InputLink(private val host: String, private val port: Int, private val fingerprint: String, private val token: String) {
+class InputLink(private val host: String, private val port: Int, private val fingerprint: String, private val token: String,
+    private val tunnel: (() -> SSLSocket)? = null,
+) {
     private val queue = LinkedBlockingQueue<Input>()
     @Volatile private var socket: SSLSocket? = null
     @Volatile private var closed = false
@@ -264,16 +266,16 @@ class InputLink(private val host: String, private val port: Int, private val fin
 
     /** Connects and writes until [close]; throws [AgentError] when the agent refuses, [IOException] when the link drops. */
     fun run(onOpen: () -> Unit = {}) {
-        val s = PinnedTrust.factory(fingerprint).createSocket() as SSLSocket
+        val s = tunnel?.invoke() ?: PinnedTrust.factory(fingerprint).createSocket() as SSLSocket
         socket = s
         try {
-            s.connect(java.net.InetSocketAddress(host, port), 3000)
+            if (!s.isConnected) s.connect(java.net.InetSocketAddress(host, port), 3000)
             s.tcpNoDelay = true
             s.soTimeout = 8000
             s.startHandshake()
             if (PinnedTrust.sha256(s.session.peerCertificates[0].encoded) != fingerprint) throw IOException("This is not the paired PC")
             val out = s.outputStream
-            out.write(("GET /v1/input HTTP/1.1\r\nHost: $host\r\nAuthorization: Bearer $token\r\n" +
+            out.write(("GET /v1/input HTTP/1.1\r\nHost: ${if (tunnel == null) host else "pc.invalid"}\r\nAuthorization: Bearer $token\r\n" +
                 "Upgrade: pc-input\r\nConnection: Upgrade\r\n$ACKS_HEADER: 1\r\nContent-Length: 0\r\n\r\n").toByteArray())
             out.flush()
             val (status, headers) = head(s.inputStream)
@@ -335,7 +337,9 @@ class InputLink(private val host: String, private val port: Int, private val fin
             val line = StringBuilder()
             var status = -1
             val headers = HashMap<String, String>()
+            var left = 16384
             while (true) {
+                if (--left < 0) throw IOException("Too many response headers")
                 val b = input.read()
                 if (b < 0) throw IOException("The PC closed the input stream")
                 if (b == '\n'.code) {

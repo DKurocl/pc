@@ -5,6 +5,8 @@
 
 mod agent;
 mod audio_stream;
+mod clipboard;
+mod files;
 mod history;
 mod http;
 mod input;
@@ -15,6 +17,7 @@ mod mirror;
 mod nightlight;
 mod notes;
 mod pairing;
+mod processes;
 mod proto;
 mod quiet;
 mod sensors;
@@ -24,6 +27,7 @@ mod timer;
 mod tls;
 #[cfg(windows)]
 mod win;
+mod window;
 
 use std::io::Write;
 use std::path::Path;

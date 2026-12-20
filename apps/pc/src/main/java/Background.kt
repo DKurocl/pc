@@ -262,11 +262,10 @@ class TimerWarnSeen : BroadcastReceiver() {
                 Thread {
                     val ok = runCatching {
                         val p = store.paired() ?: error("not paired")
-                        val token = store.token() ?: error("no token")
-                        val host = listOfNotNull(p.last, p.home, p.tailscale).distinct().first { h ->
-                            runCatching { Agent(h, p.port, p.fingerprint, token).state(connectMs = 1500) }.isSuccess
-                        }
-                        val agent = Agent(host, p.port, p.fingerprint, token)
+                        val host = store.addresses(p, Remote.home(context, p)).first { (h, _) ->
+                            runCatching { store.pc(p, h).state(connectMs = 1500) }.isSuccess
+                        }.first
+                        val agent = store.pc(p, host)
                         if (cancel) agent.cancelTimer() else agent.extendTimer(15)
                     }.isSuccess
                     TimerWarn.note(context, when {

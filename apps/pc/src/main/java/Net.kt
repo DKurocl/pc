@@ -91,18 +91,22 @@ class ClientKey(private val key: PrivateKey, val certificate: X509Certificate) {
  * One PC Agent at one address. Every call blocks: run it off the main thread. The certificate is pinned, so the
  * host name does not matter (the agent is reached by address and its certificate names none).
  */
-class Agent(val host: String, val port: Int, private val fingerprint: String, private val token: String?, client: ClientKey? = null) {
+class Agent(val host: String, val port: Int, private val fingerprint: String, private val token: String?, client: ClientKey? = null,
+    private val tunnel: (() -> javax.net.ssl.SSLSocket)? = null,
+) {
     private val sockets = PinnedTrust.factory(fingerprint, client)
     // The pin is the check: the session's certificate must be the paired one, whatever name the address has.
     private val names = javax.net.ssl.HostnameVerifier { _, session ->
         runCatching { PinnedTrust.sha256(session.peerCertificates[0].encoded) == fingerprint }.getOrDefault(false)
     }
 
-    private fun open(method: String, path: String, connectMs: Int, readMs: Int): HttpsURLConnection {
-        val url = URL("https", host, port, path)
-        return (url.openConnection() as HttpsURLConnection).apply {
+    private fun open(method: String, path: String, connectMs: Int, readMs: Int): HttpURLConnection {
+        val connection = if (tunnel != null) ControlConnection(path, tunnel)
+        else (URL("https", host, port, path).openConnection() as HttpsURLConnection).apply {
             sslSocketFactory = sockets
             hostnameVerifier = names
+        }
+        return connection.apply {
             requestMethod = method
             connectTimeout = connectMs
             readTimeout = readMs

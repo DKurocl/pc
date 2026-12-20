@@ -1,5 +1,7 @@
 package ua.olex.pc
 
+import androidx.compose.runtime.Composable
+
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -78,15 +80,29 @@ class GalleryTest {
 
     private fun gallery(variant: String, dark: Boolean, scale: Float) {
         val online = fixture("state.json")
+        var filesPreview by mutableStateOf<(@Composable () -> Unit)?>(null)
         var ui by mutableStateOf(Ui(null, Link.Checking, atHome = true))
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
                 FamilyTheme(dark = dark) {
-                    Surface(Modifier.fillMaxSize(), color = Surfaces.page) { PcApp(ui, Actions.None, Messages(), now = { now }) }
+                    Surface(Modifier.fillMaxSize(), color = Surfaces.page) { filesPreview?.invoke() ?: PcApp(ui, Actions.None, Messages(), now = { now }) }
                 }
             }
         }
+        val listing = FileListing.parse(File("../../protocol/fixtures/files.json").readText())
+        val downloads = PcFolder("downloads", "Downloads", "newest")
+        fun filesShot(name: String, folder: PcFolder, file: PcItem? = null) {
+            val shown = if (folder == filesHome) listing.copy(items = listOf(
+                listing.items.last().copy(name = "C:\\", modified = 0), listing.items.first())) else listing
+            filesPreview = { FilesContent(folder, Fetch.Ready(shown), file, false, null, null, {}, {}) }
+            capture(name, variant)
+        }
+        filesShot("files-drives", filesHome)
+        filesShot("files-downloads", downloads)
+        filesShot("files-open", downloads, listing.items.first())
+        filesShot("files-video", downloads, listing.items[1])
+        filesPreview = null
         capture("not-paired", variant)
         ui = ui.copy(pending = code)
         capture("pair-confirm", variant)
@@ -104,6 +120,8 @@ class GalleryTest {
         capture("asleep-away-relay", variant)
         ui = ui.copy(link = Link.AwayUp)
         capture("awake-away", variant)
+        ui = ui.copy(link = Link.Online(online, Via.RELAY, relay.away().first().route()), relay = relay.copy(ready = true))
+        capture("online-relay", variant)
         ui = ui.copy(link = Link.Asleep, relay = null)
         ui = ui.copy(link = Link.Refused)
         capture("not-paired-any-more", variant)
@@ -329,8 +347,69 @@ class GalleryTest {
         capture("apps", variant)
         compose.onNodeWithContentDescription("Back").performClick()
         tab("Apps")
+        val beforeLists = ui.link
+        ui = ui.copy(link = Link.Online(online.copy(version = STARTUP_AGENT), Via.HOME, "192.168.31.166"))
+        for (list in WindowsList.entries) {
+            val rows = windowsItems(File("../../protocol/fixtures/${list.route}.json").readText())
+            ui = ui.copy(windowsLists = mapOf(list to Fetch.Ready(rows)))
+            compose.onNodeWithText(list.title).scrolled().performClick()
+            capture("windows-${list.route}", variant)
+            compose.onNodeWithText(rows.first { it.verb != null }.name).scrolled().performClick()
+            capture("windows-${list.route}-confirm", variant)
+            compose.onNodeWithText("Cancel").performClick()
+            if (list == WindowsList.STARTUP) {
+                ui = ui.copy(windowsLists = mapOf(list to Fetch.Failed("The PC is not answering")))
+                capture("windows-startup-error", variant)
+                ui = ui.copy(link = Link.Online(online.copy(version = "1.16.0"), Via.HOME, "192.168.31.166"))
+                capture("windows-startup-update", variant)
+                ui = ui.copy(link = Link.Online(online.copy(version = STARTUP_AGENT), Via.HOME, "192.168.31.166"))
+            }
+            compose.onNodeWithContentDescription("Back").performClick()
+        }
+        ui = ui.copy(link = beforeLists, windowsLists = emptyMap())
+        val beforeWindows = ui.link
+        ui = ui.copy(link = Link.Online(online.copy(version = OPEN_AGENT), Via.HOME, "192.168.31.166"))
+        compose.onNodeWithText("Open on PC").scrolled().performClick()
+        capture("open-now", variant)
+        compose.onNodeWithText("Downloads").scrolled().performClick()
+        capture("open-folder", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        val desktopList = desktopWindows(File("../../protocol/fixtures/windows.json").readText())
+        ui = ui.copy(link = Link.Online(online.copy(version = WINDOWS_AGENT), Via.HOME, "192.168.31.166"),
+            windows = Fetch.Ready(desktopList))
+        compose.onNodeWithText("Open windows").scrolled().performClick()
+        capture("windows", variant)
+        compose.onNodeWithText("Meeting notes").scrolled().performClick()
+        capture("window", variant)
+        compose.onNodeWithText("Close window").scrolled()
+        capture("window-layout", variant)
+        compose.onNodeWithText("Close window").performClick()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Playlist").scrolled().performClick()
+        capture("window-minimized", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(windows = Fetch.Ready(desktopList.copy(windows = emptyList())))
+        capture("windows-empty", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(windows = Fetch.Off, link = beforeWindows)
         compose.onNodeWithText("Edit buttons").scrolled()
         capture("online-launch", variant)
+        val beforeProcesses = ui
+        ui = ui.copy(link = Link.Online(online.copy(version = PROCESSES_AGENT), Via.HOME, "192.168.31.166"),
+            processes = Fetch.Ready(Processes.parse(File("../../protocol/fixtures/processes.json").readText())))
+        compose.onNodeWithText("Processes").scrolled().performClick()
+        capture("processes", variant)
+        compose.onNodeWithText("Racing.exe").scrolled().performClick()
+        capture("process", variant)
+        compose.onNodeWithText("Close other apps").scrolled().performClick()
+        capture("process-review", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = beforeProcesses
+        compose.onNodeWithText("Edit buttons").scrolled()
         compose.onNodeWithText("Edit buttons").performClick()
         capture("launch-edit", variant)
         ui = ui.copy(choices = Fetch.Ready(Json.launchChoices(File("../../protocol/fixtures/launch-choices.json").readText())))
@@ -356,6 +435,17 @@ class GalleryTest {
         tab("System")
         compose.onNodeWithText("PC info").scrolled()
         capture("online-monitoring", variant)
+        val beforeClipboard = ui.link
+        val sampleClip = ClipText.reply(File("../../protocol/fixtures/clipboard.json").readText())
+        ui = ui.copy(link = Link.Online(online.copy(version = CLIPBOARD_AGENT), Via.HOME, "192.168.31.166"),
+            clips = ClipView(sampleClip, 1, history = listOf("Weekend plans", "Meeting notes")))
+        compose.onNodeWithText("Clipboard").scrolled().performClick()
+        capture("clipboard", variant)
+        compose.onNodeWithText("Clear history").scrolled()
+        capture("clipboard-history", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = ui.copy(link = beforeClipboard, clips = ClipView())
+        compose.onNodeWithText("PC info").scrolled()
         ui = ui.copy(info = Fetch.Ready(Json.info(File("../../protocol/fixtures/info.json").readText())))
         compose.onNodeWithText("PC info").performClick()
         capture("pc-info", variant)
@@ -375,6 +465,8 @@ class GalleryTest {
         ui = ui.copy(relay = relay)
         compose.onNodeWithText("Forget the relay").scrolled()
         capture("settings-relay", variant)
+        ui = ui.copy(relay = relay.copy(ready = true))
+        capture("settings-relay-ready", variant)
         compose.onNodeWithText("Address from outside").scrolled().performClick()
         capture("settings-relay-address", variant)
         compose.onNodeWithContentDescription("Back").performClick()

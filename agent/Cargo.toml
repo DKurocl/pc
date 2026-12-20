@@ -1,6 +1,6 @@
 [package]
 name = "pc-agent"
-version = "1.16.0"
+version = "1.17.0"
 edition = "2024"
 rust-version = "1.99"
 description = "PC Agent: the Windows side of the owner's PC remote"
@@ -34,6 +34,7 @@ windows = { version = "0.101", features = [
   "Win32_System_IO",
   "Win32_Storage_FileSystem",
   "Win32_System_Power",
+  "Win32_System_ProcessStatus",
   "Win32_System_SystemServices",
   "Win32_System_Shutdown",
   "Win32_System_Com",
@@ -54,8 +55,11 @@ windows = { version = "0.101", features = [
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Properties",
   "Win32_UI_Shell",
+  "Win32_System_Ole",
+  "Win32_System_TaskScheduler",
   "Win32_UI_ColorSystem",
   "Win32_UI_HiDpi",
+  "Win32_UI_Accessibility",
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
   "Win32_UI_Input_KeyboardAndMouse",

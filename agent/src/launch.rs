@@ -15,6 +15,8 @@ pub enum Kind {
     Steam,
     /// A web address, opened in the default browser.
     Link,
+    /// A fixed local folder or Windows settings page.
+    Place,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -61,8 +63,15 @@ pub fn check(n: &NewItem) -> Result<(), &'static str> {
             t.len() <= 2048
                 && (t.starts_with("https://") || t.starts_with("http://"))
                 && t.len() > 8
+                && !t.contains(['"', '\\'])
+                && t.split_once("://")
+                    .is_some_and(|(_, rest)| !rest.starts_with(['/', '?', '#']))
                 && !t.chars().any(|c| c.is_whitespace() || c.is_control())
         }
+        Kind::Place => matches!(
+            t.as_str(),
+            "Desktop" | "Documents" | "Downloads" | "Music" | "Pictures" | "Videos" | "Game Mode"
+        ),
         Kind::Steam => !t.is_empty() && t.len() <= 10 && t.bytes().all(|b| b.is_ascii_digit()),
         Kind::App => {
             let l = t.to_lowercase();
@@ -73,6 +82,7 @@ pub fn check(n: &NewItem) -> Result<(), &'static str> {
         Ok(())
     } else {
         Err(match n.kind {
+            Kind::Place => "Choose a listed Windows folder or Game Mode",
             Kind::Link => "A link starts with https:// or http://",
             Kind::Steam => "A Steam game is its app number",
             Kind::App => "A program is a Start menu shortcut",

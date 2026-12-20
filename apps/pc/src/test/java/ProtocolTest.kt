@@ -188,6 +188,14 @@ class ProtocolTest {
         assertTrue(RelayCode.isOld(old))
     }
 
+    @Test fun openWithoutSaving() {
+        assertEquals(fixture("launch-open.json").trim(), openBody(LaunchKind.LINK, "https://example.org/watch?v=1"))
+        assertEquals(fixture("launch-place.json").trim(), openBody(LaunchKind.PLACE, "Downloads"))
+        assertTrue(validWebLink("https://example.org/watch?v=1"))
+        for (bad in listOf("example.com", "file:///C:/", "http://", "https://test@example.org", "https://a b.com"))
+            assertFalse(validWebLink(bad))
+    }
+
     @Test fun logonMatchesFixtures() {
         val s = Json.state(fixture("state.json"))
         assertEquals(Logon("dkurocl", null, false), s.logon)

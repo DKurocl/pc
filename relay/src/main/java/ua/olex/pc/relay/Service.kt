@@ -142,7 +142,7 @@ class RelayService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle("PC Relay is on")
-            .setContentText("Waiting to wake the PC")
+            .setContentText("Ready for the paired phone")
             .setContentIntent(open)
             .setOngoing(true)
             .build()

@@ -150,7 +150,7 @@ data class AppVolume(val id: String, val name: String, val volume: Int, val mute
 
 /** A Launch button (SPEC.md 1.8), kept on the PC. */
 enum class LaunchKind(val wire: String, val label: String) {
-    APP("app", "Program"), STEAM("steam", "Steam game"), LINK("link", "Link");
+    APP("app", "Program"), STEAM("steam", "Steam game"), LINK("link", "Link"), PLACE("place", "Windows");
     companion object { fun of(wire: String) = entries.firstOrNull { it.wire == wire } }
 }
 data class LaunchItem(val id: String, val kind: LaunchKind, val name: String, val target: String)

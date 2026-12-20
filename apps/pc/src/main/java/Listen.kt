@@ -91,7 +91,7 @@ class ListenService : Service() {
     private fun play(host: String) {
         val store = Store(this)
         val p = store.paired() ?: return
-        val agent = Agent(host, p.port, p.fingerprint, store.token() ?: return)
+        val agent = store.pc(p, host)
         val c = agent.audio(store.muteListening())
         connection.set(c)
         var track: AudioTrack? = null

@@ -31,8 +31,8 @@ class PcTile : TileService() {
         val p = store.paired()
         val token = store.token()
         if (p == null || token == null) { if (listening) show(null, "Not paired"); return }
-        val up = listOfNotNull(p.last, p.home, p.tailscale).distinct().any { host ->
-            runCatching { Agent(host, p.port, p.fingerprint, token).state(connectMs = 1200) }.isSuccess
+        val up = store.addresses(p, Remote.home(this, p)).any { (host, _) ->
+            runCatching { store.pc(p, host).state(connectMs = 1200) }.isSuccess
         }
         online = up
         if (listening) show(up, null)
@@ -57,7 +57,13 @@ class PcTile : TileService() {
         if (p.mac.isEmpty()) return
         show(false, "Waking")
         work.execute {
-            runCatching { WakeOnLan.send(p.mac, listOfNotNull(p.broadcast, p.home, p.last).filter(PairCode::ipv4)) }
+            val store = Store(this)
+            if (Remote.home(this, p)) {
+                runCatching { WakeOnLan.send(p.mac, listOfNotNull(p.broadcast, p.home, p.last).filter(PairCode::ipv4)) }
+            } else if (store.relay()?.let { store.wakeAway(it, p) == null } != true) {
+                if (listening) show(false, "Check PC Relay")
+                return@execute
+            }
             // Look again in a while so the tile turns Online once the PC answers, while it is still shown.
             repeat(12) {
                 if (!listening) return@execute

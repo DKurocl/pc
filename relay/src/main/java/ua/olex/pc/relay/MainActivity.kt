@@ -98,12 +98,14 @@ class MainActivity : Activity() {
             if (public != null) "From outside at $public" else "From outside: not set. Forward a port on the router to $lan:$PORT, then type the router's address and that port below.",
             if (phone != null) "Paired with $phone" else "Not paired yet",
         )
+        if (phone != null) lines += pairing.target()?.let { "PC control at ${it.host}" }
+            ?: "Open PC on home Wi-Fi with the PC awake to enable control."
         if (tailscale != null) lines += "Also on Tailscale at $tailscale"
         if (lan != null) {
             val code = RelayCode.format(Relay.name(), lan, PORT, public, tailscale, Tls.fingerprint(), pairing.open())
             qr.setImageBitmap(qrBitmap(code))
             qr.visibility = View.VISIBLE
-            lines += "In PC at home, open Settings, Wake away from home, and scan this code."
+            lines += "In PC at home, open Settings, Away from home, and scan this code."
         } else {
             pairing.close()
             qr.visibility = View.GONE

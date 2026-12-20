@@ -143,6 +143,12 @@ owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS
 - M14 Screen plus (agent 1.16.0, SPEC 1.25 to 1.30): mirror demo with tap control, one window, DDC/CI brightness, contrast and input, HDR, refresh,
   resolution, scale, rotation, projection, per-monitor sleep, colour profile, screenshot and recording, wallpaper,
   OCR (26, 28-36, 124, 125, 146, 147). Item 147 lacks public global switches (see DECISIONS). The virtual monitor (27) after the demo, at the owner's word.
+- Combined release in progress, agent 1.17.0. Remote control through PC Relay uses the existing Windows API
+  (SPEC 1.31). M15 implemented windows and layouts, process priority and closing, startup, user-accessible
+  services and tasks, links, standard profile folders and the Game Mode settings page. Remaining work includes
+  native Epic and GOG catalogues, custom commands beyond Start menu shortcuts, Game Mode switching and item 140.
+  M16 implemented text sharing, clipboard, local file browsing, downloads, recycling from Downloads, screenshots,
+  recent files and video viewing (SPEC 1.36 and 1.37). Remaining items include 52, 141 and 162.
 - M15 Apps and processes: launch everywhere, windows and snapping, processes, startup, services, game mode, open
   links, custom commands, close all but the game, free memory, Task Scheduler (37-45, 139, 140, 151).
 - M16 Files and clipboard: clipboard both ways with history, Share to PC, browse drives, last download, open PC

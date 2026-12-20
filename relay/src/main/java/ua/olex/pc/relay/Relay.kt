@@ -9,6 +9,8 @@ import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
+import java.net.Socket
+import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
 
@@ -142,6 +144,7 @@ class Pairing(private val keep: Keep, private val random: SecureRandom = SecureR
         }
         secret = null
         val token = hex(ByteArray(32).also(random::nextBytes))
+        clearTarget()
         keep.put("token", sha256(token))
         keep.put("phone", name.take(64))
         keep.put("client", client)
@@ -157,7 +160,28 @@ class Pairing(private val keep: Keep, private val random: SecureRandom = SecureR
     }
 
     fun phone(): String? = keep.get("phone")
-    fun forget() { keep.put("token", null); keep.put("phone", null); keep.put("client", null) }
+    @Synchronized fun forget() {
+        clearTarget()
+        keep.put("token", null); keep.put("phone", null); keep.put("client", null)
+    }
+
+    private val active = mutableSetOf<Socket>()
+    private fun clearTarget() {
+        keep.put("target", null)
+        active.forEach { runCatching { it.close() } }
+        active.clear()
+    }
+
+    @Synchronized fun setTarget(value: Target) {
+        if (target() != value) {
+            clearTarget()
+            keep.put("target", value.encode())
+        }
+    }
+    @Synchronized fun target(): Target? = keep.get("target")?.let(Target::parse)
+    @Synchronized fun attach(target: Target, peer: Socket): Boolean =
+        target == target() && active.add(peer)
+    @Synchronized fun detach(peer: Socket) { active.remove(peer) }
 
     companion object {
         fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
@@ -221,8 +245,8 @@ object Http {
  * The relay's API, in the agent's shape so PC's client serves both:
  * POST /v1/pair {secret, name} -> {token}; POST /v1/wake {mac, broadcast?} -> 204; GET /v1/relay -> {name, version};
  * POST /v1/up {host, port} -> {up} (protocol/fixtures/relay-up.json): whether the PC answers at home, so PC away from
- * home, which cannot reach the PC itself, can tell that a Wake worked. Only Wake and up answer a connection from
- * outside the home network; [handle] is told where the connection came from and which client certificate it showed.
+ * home can tell that a Wake worked. The control stream only forwards to the PC selected at home.
+ * [handle] is told where the connection came from and which client certificate it showed.
  */
 class Api(
     private val pairing: Pairing,
@@ -236,7 +260,7 @@ class Api(
 
     private fun route(r: Http.Request, local: Boolean, client: String?): Pair<Int, String?> {
         val token = r.headers["authorization"]?.removePrefix("Bearer ")
-        if (!local && (r.method to r.path) !in OUTSIDE) return error(403, "home_only", "Only Wake is reachable from outside")
+        if (!local && (r.method to r.path) !in OUTSIDE) return error(403, "home_only", "This request needs home Wi-Fi")
         val paired = pairing.allowed(token) && client != null && client == pairing.client()
         return when (r.method to r.path) {
             "POST" to "/v1/pair" -> {
@@ -246,6 +270,19 @@ class Api(
                 val t = pairing.pair(j.getString("secret"), j.optString("name", "Phone"), client)
                     ?: return error(403, "bad_secret", "That code is old; scan the one on the relay now")
                 200 to JSONObject().put("token", t).put("phoneId", "relay").toString()
+            }
+            "PUT" to "/v1/control/target" -> synchronized(pairing) {
+                if (!paired || !authorized(r, client)) return error(401, "not_paired", "Pair the relay again")
+                val target = Target.parse(r.body) ?: return error(400, "bad_target", "Choose the paired PC at home")
+                pairing.setTarget(target)
+                204 to null
+            }
+            "GET" to "/v1/control" -> {
+                if (!paired) return error(401, "not_paired", "Pair the relay again")
+                if (r.headers["upgrade"] != "pc-control" || r.body.isNotEmpty())
+                    return error(400, "bad_request", "Expected a control stream")
+                if (target(r, client) == null) return error(409, "setup", "Open PC once at home with the PC awake")
+                101 to null
             }
             "POST" to "/v1/wake" -> {
                 if (!paired) return error(401, "not_paired", "This phone is not paired with the relay")
@@ -262,7 +299,7 @@ class Api(
                 val host = j.getString("host")
                 val port = j.getInt("port")
                 // Only an address on the home network: the relay is no door to anywhere else.
-                if (!Networks.isPrivate(host) || port !in 1..65535) return error(400, "bad_address", "That is not a home address")
+                if (!isIpv4(host) || !Networks.isPrivate(host) || port !in 1..65535) return error(400, "bad_address", "That is not a home address")
                 200 to JSONObject().put("up", answers(host, port)).toString()
             }
             "GET" to "/v1/relay" -> {
@@ -273,11 +310,53 @@ class Api(
         }
     }
 
+    private fun authorized(r: Http.Request, client: String?) =
+        client != null && client == pairing.client() && pairing.allowed(r.headers["authorization"]?.removePrefix("Bearer "))
+
+    private fun target(r: Http.Request, client: String?) = synchronized(pairing) {
+        pairing.target()?.takeIf { authorized(r, client) && it.fingerprint == r.headers["pc-fingerprint"] }
+    }
+
+    /** After the upgrade only the phone and Windows can read the inner TLS stream. */
+    fun control(r: Http.Request, client: String?, phone: Socket, connect: (Target) -> Socket = Target::connect) {
+        val target = target(r, client) ?: return
+        val pc = try { connect(target) } catch (_: java.io.IOException) {
+            Http.write(phone.getOutputStream(), 503, null)
+            return
+        }
+        pc.use {
+            synchronized(pairing) {
+                if (!authorized(r, client) || !pairing.attach(target, pc)) return
+            }
+            try {
+                phone.tcpNoDelay = true
+                pc.tcpNoDelay = true
+                pc.soTimeout = 75000
+                // The PC sends keepalives even while the phone only reads events or audio.
+                phone.soTimeout = 0
+                phone.getOutputStream().apply {
+                    write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: pc-control\r\n\r\n".toByteArray())
+                    flush()
+                }
+                val up = kotlin.concurrent.thread(name = "PC control", isDaemon = true) {
+                    try { phone.getInputStream().copyTo(pc.getOutputStream(), 16384) }
+                    catch (_: java.io.IOException) { }
+                    finally { runCatching { pc.close() } }
+                }
+                try { pc.getInputStream().copyTo(phone.getOutputStream(), 16384) }
+                finally {
+                    runCatching { phone.close() }
+                    up.join(1000)
+                }
+            } finally { pairing.detach(pc) }
+        }
+    }
+
     private fun error(status: Int, code: String, message: String) =
         status to JSONObject().put("error", code).put("message", message).toString()
 
     companion object {
-        private val OUTSIDE = setOf("POST" to "/v1/wake", "POST" to "/v1/up")
+        private val OUTSIDE = setOf("GET" to "/v1/control", "POST" to "/v1/wake", "POST" to "/v1/up")
 
         /** Whether something takes a TCP connection at host:port within 1.5 s. */
         fun answers(host: String, port: Int): Boolean = runCatching {
@@ -363,6 +442,7 @@ class Guard(private val clock: () -> Long = System::currentTimeMillis) {
  */
 class Listener(private val server: javax.net.ssl.SSLServerSocket, private val api: Api, private val guard: Guard) {
     private val open = java.util.concurrent.Semaphore(MAX_OPEN)
+    private val clients = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
     private val workers = java.util.concurrent.Executors.newCachedThreadPool()
 
     fun run() {
@@ -372,10 +452,12 @@ class Listener(private val server: javax.net.ssl.SSLServerSocket, private val ap
             val c = runCatching { server.accept() as javax.net.ssl.SSLSocket }.getOrNull() ?: continue
             val from = c.inetAddress
             if (!guard.allowed(from) || !open.tryAcquire()) { runCatching { c.close() }; continue }
+            clients.add(c)
             workers.execute {
-                try { serve(c, from) } finally { open.release() }
+                try { serve(c, from) } finally { clients.remove(c); open.release() }
             }
         }
+        clients.forEach { runCatching { it.close() } }
         workers.shutdownNow()
     }
 
@@ -392,8 +474,9 @@ class Listener(private val server: javax.net.ssl.SSLServerSocket, private val ap
             val client = leaf?.let { l -> Pairing.hex(MessageDigest.getInstance("SHA-256").digest(l.encoded)) }
             val r = Http.read(it.getInputStream()) ?: run { guard.failed(from); return@use }
             val (status, body) = api.handle(r, Networks.isLocal(from), client)
-            if (status >= 400) guard.failed(from) else guard.succeeded(from)
-            Http.write(it.getOutputStream(), status, body)
+            if (status >= 400 && status != 409) guard.failed(from) else guard.succeeded(from)
+            if (status == 101) api.control(r, client, it)
+            else Http.write(it.getOutputStream(), status, body)
         }
     }
 

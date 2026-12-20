@@ -137,7 +137,7 @@ internal fun WallpaperPage(ui: Ui, back: () -> Unit) {
                         val store = Store(context)
                         val pc = checkNotNull(store.paired())
                         check(pc.fingerprint == fingerprint)
-                        Agent(link.address, pc.port, pc.fingerprint, checkNotNull(store.token())).wallpaper(selected.bytes)
+                        store.pc(pc, link.address).wallpaper(selected.bytes)
                     }
                     message = "Wallpaper changed on the PC"
                 } catch (e: CancellationException) {

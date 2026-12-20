@@ -17,6 +17,7 @@ android {
     }
     androidResources { localeFilters += listOf("en", "uk") }
     buildFeatures { compose = true }
+    sourceSets.getByName("test").kotlin.srcDir("../../relay/src/test/java/tls")
     testOptions { unitTests.isIncludeAndroidResources = true }
     buildTypes {
         release {

@@ -95,6 +95,11 @@ class MainActivity : ComponentActivity() {
     private var scene: String? = null
 
     private fun asked(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) {
+            remote.clips.share(intent)
+            setIntent(Intent(this, MainActivity::class.java))
+            return
+        }
         if (intent?.action == Outside.RUN) scene = intent.getStringExtra(Outside.SCENE)
         if (intent?.action == NfcAdapter.ACTION_NDEF_DISCOVERED) scene = Tags.id(intent)
     }

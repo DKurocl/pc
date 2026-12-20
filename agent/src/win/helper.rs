@@ -54,6 +54,9 @@ impl Handler for HelperHandler {
         };
         match op {
             "mirror" => return super::mirror::request(args),
+            "files" => return super::files::request(args),
+            "clipboard" => return super::clipboard::request(args, self.ui.clipboard_owner()),
+            "windows" => return super::window::request(args),
             "sound.output" => self
                 .audio
                 .set_output(args["id"].as_str().ok_or("Which output?")?),
@@ -98,6 +101,7 @@ impl Handler for HelperHandler {
             "keyboard" => {
                 return serde_json::to_value(super::input::keyboard()).map_err(|e| e.to_string());
             }
+            "processes" => return super::processes::request(args),
             "foreground" => {
                 return serde_json::to_value(super::input::foreground().ok_or("No app in front")?)
                     .map_err(|e| e.to_string());
@@ -105,6 +109,7 @@ impl Handler for HelperHandler {
             "keyboard.layout" => {
                 super::input::set_layout(args["id"].as_str().ok_or("Which layout?")?)
             }
+            "startup" | "services" | "tasks" => return super::startup::request(op, &args),
             "monitor.list" | "monitor.set" => return super::monitor::request(op, &args),
             "display.color" => return super::color::request(&args),
             "display.modes" => return super::modes::request(&args),

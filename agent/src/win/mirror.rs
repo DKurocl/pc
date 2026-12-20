@@ -33,7 +33,7 @@ const JPEG: GUID = GUID::from_u128(0x557cf401_1a04_11d3_9a73_0000f81ef32e);
 
 /// An input desktop can also exist in a disconnected session. Require both a live, unlocked
 /// session and the normal Windows desktop, including after any blocking capture.
-fn available() -> Result<(), String> {
+pub(super) fn available() -> Result<(), String> {
     unsafe {
         let mut data = PWSTR::null();
         let mut size = 0;

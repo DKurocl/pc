@@ -1,6 +1,6 @@
 [package]
 name = "pc-logon"
-version = "1.16.0"
+version = "1.17.0"
 edition = "2024"
 rust-version = "1.99"
 description = "PC Agent's sign-in tile: signs in or unlocks Windows when the paired phone asks"

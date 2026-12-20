@@ -14,8 +14,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetAddress
-import java.security.KeyStore
-import javax.net.ssl.KeyManagerFactory
+import tls.TestIdentity
+import tls.TestIdentity.keys
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
@@ -96,6 +96,54 @@ class RelayTest {
         repeat(5) { assertNull(pairing.pair("0".repeat(32), "z", phone)) }
         assertFalse(pairing.isOpen())
         assertNull(pairing.pair(secret, "z", phone))
+    }
+
+    @Test fun controlOnlyToThePairedPcConfiguredAtHome() {
+        val fixture = File("../protocol/fixtures/relay-target.json").readText().trim()
+        val target = Target.parse(fixture)!!
+        assertEquals(fixture, target.encode())
+        for (bad in listOf("8.8.8.8", "127.0.0.1", "192.168.31.255", "10.0.0.888", "192.168.1.22.local"))
+            assertNull(Target.parse(fixture.replace(target.host, bad)))
+        assertNull(Target.parse(fixture.replace("47600", "443")))
+        val token = pairNow()
+        val setup = req("PUT", "/v1/control/target", fixture, token)
+        val auth = req("GET", "/v1/control", token = token)
+        val start = auth.copy(headers = auth.headers + mapOf("upgrade" to "pc-control", "pc-fingerprint" to target.fingerprint))
+        assertEquals(403, api.handle(setup, false, phone).first)
+        assertEquals(401, home(setup, null).first)
+        assertEquals(409, api.handle(start, false, phone).first)
+        assertEquals(204, home(setup).first)
+        assertEquals(400, api.handle(auth, false, phone).first)
+        assertEquals(401, api.handle(start, false, "f".repeat(64)).first)
+        assertEquals(401, api.handle(start.copy(headers = start.headers - "authorization"), false, phone).first)
+        assertEquals(409, api.handle(start.copy(headers = start.headers - "pc-fingerprint"), false, phone).first)
+        assertEquals(101, api.handle(start, false, phone).first)
+        java.net.ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { listener ->
+            fun socket() = java.net.Socket(listener.inetAddress, listener.localPort).apply { soTimeout = 3000 }
+            socket().use { mobile ->
+                val incoming = listener.accept()
+                val worker = kotlin.concurrent.thread {
+                    runCatching { api.control(start, phone, incoming) { check(it == target); socket() } }
+                }
+                listener.soTimeout = 3000
+                listener.accept().use { pc ->
+                    pc.soTimeout = 3000
+                    val head = mobile.getInputStream().bufferedReader()
+                    assertTrue(head.readLine().startsWith("HTTP/1.1 101"))
+                    while (head.readLine().isNotEmpty()) Unit
+                    mobile.getOutputStream().write(77)
+                    assertEquals(77, pc.getInputStream().read())
+                    pc.getOutputStream().write(255)
+                    assertEquals(255, mobile.getInputStream().read())
+                    pairing.forget()
+                    assertEquals(-1, pc.getInputStream().read())
+                    worker.join(3000)
+                    assertFalse(worker.isAlive)
+                }
+            }
+        }
+        assertNull(pairing.target())
+        assertEquals(401, api.handle(start, false, phone).first)
     }
 
     @Test fun wakeNeedsThePairedPhone() {
@@ -210,16 +258,13 @@ class RelayTest {
         assertTrue(guard.allowed(home))
     }
 
-    private fun keys(name: String): KeyStore =
-        KeyStore.getInstance("PKCS12").apply { File("src/test/resources/tls/$name.p12").inputStream().use { load(it, PASS) } }
-
     private fun certSha(name: String) = Pairing.hex(java.security.MessageDigest.getInstance("SHA-256")
         .digest(keys(name).getCertificate(name).encoded))
 
     /** A real TLS 1.3 handshake over loopback against the relay's [Listener], as the given client (or none). */
     private fun handshake(client: String?, pairing: Pairing, guard: Guard = Guard()): Int? {
         val serverContext = SSLContext.getInstance("TLSv1.3").apply {
-            init(KeyManagerFactory.getInstance("SunX509").apply { init(keys("server"), PASS) }.keyManagers, arrayOf(ClientTrust(pairing)), null)
+            init(TestIdentity.managers("server"), arrayOf(ClientTrust(pairing)), null)
         }
         val server = serverContext.serverSocketFactory.createServerSocket(0, 5, InetAddress.getLoopbackAddress()) as SSLServerSocket
         val api = Api(pairing, { "Relay" }, "7", wake = { mac, b -> woken += mac to b })
@@ -230,7 +275,7 @@ class RelayTest {
                 override fun checkServerTrusted(c: Array<out java.security.cert.X509Certificate>?, a: String?) {}
                 override fun getAcceptedIssuers() = emptyArray<java.security.cert.X509Certificate>()
             }
-            val kms = client?.let { KeyManagerFactory.getInstance("SunX509").apply { init(keys(it), PASS) }.keyManagers }
+            val kms = client?.let { TestIdentity.managers(it) }
             val ctx = SSLContext.getInstance("TLSv1.3").apply { init(kms, arrayOf<TrustManager>(trustAll), null) }
             return runCatching {
                 (ctx.socketFactory.createSocket(InetAddress.getLoopbackAddress(), server.localPort) as SSLSocket).use { s ->
@@ -285,7 +330,6 @@ class RelayTest {
         assertTrue(trust.allows(arrayOf(cert), outside))
     }
 
-    private companion object { val PASS = "testpass".toCharArray() }
 
     @Test fun tailscaleRange() {
         assertTrue(Networks.isTailscale("100.101.102.103"))

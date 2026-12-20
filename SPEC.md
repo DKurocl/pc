@@ -97,9 +97,9 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   owner's Xiaomi Mi A3, Android 11). Away from home, Wake asks the relay through the home router's public address and
   a port the owner forwards to the relay (Tailscale, when the relay has it, is tried after), and the relay sends the
   magic packet on the home network. The relay requires the paired phone's client certificate in the TLS handshake,
-  pairs only from the home network, answers only Wake from outside, and drops an outside address that keeps failing.
-- The relay is paired by its own QR code (shown on the relay's screen), pinned like the agent, and does nothing but
-  send magic packets to the paired PC's MAC on the paired phone's request. It starts at boot, keeps a foreground
+  pairs only from the home network and drops an outside address that keeps failing.
+- The relay is paired by its own QR code (shown on the relay's screen), pinned like the agent, and can also
+  check the PC and carry its encrypted traffic (1.31). It starts at boot, keeps a foreground
   service, and is exempt from battery optimisation.
 - The phone shows Wake away from home only when a relay is paired, and says when the relay does not answer.
 
@@ -355,6 +355,92 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 - Agent 1.16.0. GET /v1/display/color, PUT with monitor, hdr and profile. Fixtures display-color.json and
   display-color-change.json. The helper checks monitor name, HDR state and the live profile list before applying.
 
+### 1.31 Control away from home with PC Relay
+
+- Pair both devices at home. With both apps updated, open PC on home Wi-Fi with the computer awake. Settings >
+  Away from home shows the result. A relay without control support still handles Wake and the awake check.
+- After reading the paired Windows state directly, the phone sends PUT /v1/control/target to the relay on the LAN
+  (relay-target.json). Only the paired phone can set a private numeric IPv4 address, port 47600 and a PC fingerprint.
+  Refresh the binding at home after a DHCP change. Forgetting or replacing the phone drops live sessions and the binding.
+- On an outside connection the relay requires the paired client certificate and a separate relay bearer token.
+  GET /v1/control with Upgrade pc-control and Pc-Fingerprint opens the bound target. A 101 switches to a byte stream.
+  No target address is accepted from outside. The phone checks the Windows certificate again inside the stream and
+  only sends Windows credentials inside this TLS session. The same path carries events, input, audio and ordinary calls.
+- Use the existing router forward to PC Relay. Windows keeps its current firewall rule and needs no new API.
+  An awake PC may still be unreachable if the relay loses power or Wi-Fi, or the public address changes.
+
+### 1.32 Open windows and snap layouts (M15, items 38 and 39)
+
+- Apps > Open windows lists titled windows on the active desktop, including minimized ones. Open a row to
+  focus, minimize, maximize, restore or close it. Close asks once, then sends a normal close request. The app
+  on the PC can still prompt for unsaved work. Windows can refuse focus or changes to elevated windows.
+- Resizable windows can take either half or any quarter of the display's work area. On an extended desktop,
+  Move to centers the window on another display. Windows still enforces each app's minimum size.
+- Agent 1.17.0 requires an active, unlocked session. GET /v1/windows lists windows and displays. POST /v1/windows
+  takes id, action and a monitor ID for move, then returns a fresh list. The phone refreshes every three seconds
+  while either page is open. Fixtures are windows.json, windows-snap.json, windows-move.json and windows-close.json.
+
+### 1.33 Processes and priorities (M15b, items 40, 56, 90 and 139)
+
+- Apps, Processes and System, Top processes open a snapshot of processes belonging to the unlocked Windows user.
+  Refresh samples CPU across all logical processors for 350 ms and reads working set size. Sort by CPU or memory,
+  show just windowed apps with unresponsive ones first, or search by executable name or PID.
+- The priority choices are low, below normal, normal and above normal. A confirmed close asks the app's visible
+  windows to close. Only a process with a window Windows still flags as unresponsive may be forcibly ended,
+  after separate confirmation. To keep a game open, select it, review which other apps to close and confirm.
+  Only selected processes from that snapshot receive a close request. The game and same-named processes stay.
+- Agent 1.17.0. GET /v1/processes, POST with priority, close, endHung or closeOthers. Fixtures processes.json,
+  process-priority.json, process-close.json, process-hung.json and process-others.json. The helper checks session,
+  token owner, elevation, process creation time and critical status. It excludes Windows and PC Agent itself.
+
+### 1.34 Startup apps, services and scheduled tasks (M15c, items 41, 42 and 151)
+
+- Apps, Windows lists this user's Run entries and Startup folder, the local Windows services and the user's
+  visible scheduled tasks. Search matches a name or state. Every change asks for confirmation, then reads again.
+- Startup uses Explorer's per-user approval setting for existing entries. A format the helper does not know
+  stays read-only. The service list allows Start and Stop where the signed-in user has access and the service
+  accepts it. PC Agent itself is read-only. The task list uses interactive tasks for the signed-in account
+  without elevation. Only ready tasks that allow on-demand execution can run, with no extra arguments.
+- GET /v1/startup, /v1/services and /v1/tasks list items with id, name, detail, state and an optional action.
+  POST to the same route with id, action and confirmed=true to request the action. The user session helper checks
+  current availability again. Requires PC Agent 1.17.0. Fixtures are startup.json, services.json, tasks.json,
+  startup-action.json, service-action.json and task-action.json.
+
+### 1.35 Open on PC (M15d, items 37, 43, 44 and 45)
+
+- Apps > Open on PC opens a web or video link once. Six profile folders and the Windows Game Mode
+  [settings page](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings) can also be
+  saved as buttons. The owner changes Game Mode on that page. Launch > Program accepts Start menu shortcuts
+  for games including Epic and GOG, and commands the owner has already defined on Windows.
+- POST /v1/launch/open accepts a web link or one of the seven listed places. The helper resolves folders in
+  the user's profile. Agent 1.17.0. Fixtures launch-open.json and launch-place.json.
+
+### 1.36 Clipboard and selected text (M16a, items 46, 47, 154 and 155)
+- System > Clipboard previews plain text in a temporary editor. The owner explicitly reads either clipboard,
+  takes the selection in the focused PC app, or shares text from Android. Sharing text/plain opens a draft.
+  Copy to PC and Copy to phone are separate actions. Links and file references are never opened.
+- Save text adds a distinct entry to local history, newest first, with a limit of ten. The phone seals history
+  with the Android Keystore key. Show history, Hide history and Clear history control it. Forgetting the PC
+  clears it too. Leaving the page or app clears the draft and stops speech. Read aloud uses a matching
+  installed offline voice on the phone. Stop reading interrupts it.
+- Paired POST /v1/clipboard needs agent 1.17.0 and a signed-in, unlocked desktop. Actions read and selection
+  return 200 with text. Action write takes text and returns 204. Use 1 to 8192 UTF-16 code units, no NUL.
+  The helper uses Unicode clipboard text and UI Automation text selection, rejecting password fields and
+  unsupported controls. Taking a selection sends no keystrokes and leaves both clipboards intact.
+  No background collection or automatic copying. No clipboard text in state, events or agent files.
+  Fixtures: clipboard.json, clipboard-selection.json and clipboard-write.json.
+
+### 1.37 Files on the PC (M16b, items 48, 50, 51, 126, 142, 143 and 158)
+
+- System > Files lists fixed local drives, the last download, Downloads, Recent files, Screenshots and Videos.
+  Open a file with an Android viewer through a temporary read-only URI, or save it to Downloads/PC.
+  Screenshots can be saved to Pictures/PC. Viewing and playback require a compatible Android app.
+- Agent 1.17.0 requires an unlocked user session. POST /v1/files accepts list, read and recycle. The helper
+  issues temporary IDs scoped to one phone. List pages contain at most 60 items. A read transfers up to
+  256 KiB starting at the requested offset. Viewing large videos over the relay depends on network latency.
+  Only individual files directly in Downloads offer recycling, after confirmation. Hidden, offline, system
+  and reparse entries are excluded. See files.json, files-list.json, files-read.json and files-recycle.json.
+
 ### Later, at the owner's word
 
 The remaining multitool features follow PLAN.md. The virtual display driver needs the owner to approve the demo. Anything with a desktop interface (peripherals,
@@ -429,7 +515,7 @@ lighting, fans, overlay) belongs to Omni in DKurocl/library, not here.
 
 ## 5. Privacy and safety
 
-- Nothing leaves the home network and the owner's tailnet. No analytics, no backend, no account, no logs of what
+- Traffic goes directly to the PC or through the owner's paired home relay. No analytics, no backend, no account, no logs of what
   plays.
 - Only paired phones can do anything; pairing needs the QR from the PC's own screen.
 - Restart and Shut down ask on the phone; every timer can be stopped at the PC.

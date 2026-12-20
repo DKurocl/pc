@@ -55,6 +55,10 @@ pub enum Post {
 pub struct Poster(isize);
 
 impl Poster {
+    pub(super) fn clipboard_owner(&self) -> HWND {
+        HWND(self.0 as _)
+    }
+
     pub fn post(&self, p: Post) {
         let raw = Box::into_raw(Box::new(p));
         if unsafe {

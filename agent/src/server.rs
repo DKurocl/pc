@@ -560,6 +560,51 @@ mod tests {
     }
 
     #[test]
+    fn forwarded_tls_still_requires_the_windows_pairing() {
+        let target: serde_json::Value =
+            serde_json::from_str(include_str!("../../protocol/fixtures/relay-target.json"))
+                .unwrap();
+        assert_eq!(target["port"], crate::proto::PORT);
+        assert!(allowed(target["host"].as_str().unwrap().parse().unwrap()));
+        let (agent, port, fp) = start();
+        let qr = agent
+            .on_helper_request("pair.open", &serde_json::json!({}))
+            .unwrap();
+        let secret = QrPayload::parse(qr["uri"].as_str().unwrap())
+            .unwrap()
+            .secret;
+        let mut direct = BufReader::new(client(port, &fp));
+        request(
+            direct.get_mut(),
+            "POST",
+            "/v1/pair",
+            None,
+            &format!(r#"{{"secret":"{secret}","name":"Pixel"}}"#),
+        );
+        let pair: PairResponse = serde_json::from_str(&response(&mut direct).1).unwrap();
+
+        let relay = TcpListener::bind("127.0.0.1:0").unwrap();
+        let via = relay.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut outer, _) = relay.accept().unwrap();
+            let mut inner = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let mut from_phone = outer.try_clone().unwrap();
+            let mut to_pc = inner.try_clone().unwrap();
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut from_phone, &mut to_pc);
+                let _ = to_pc.shutdown(std::net::Shutdown::Write);
+            });
+            let _ = std::io::copy(&mut inner, &mut outer);
+        });
+        let mut phone = BufReader::new(client(via, &fp));
+        request(phone.get_mut(), "GET", "/v1/state", Some("relay-only"), "");
+        assert_eq!(response(&mut phone).0, 401);
+        request(phone.get_mut(), "GET", "/v1/state", Some(&pair.token), "");
+        assert_eq!(response(&mut phone).0, 200);
+        agent.stop();
+    }
+
+    #[test]
     fn wrong_certificate_is_refused_by_the_phone() {
         let (_agent, port, _) = start();
         let mut s = client(port, &"00".repeat(32));

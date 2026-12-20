@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import ua.olex.family.Messages
 
-enum class Via { HOME, TAILSCALE }
+enum class Via { HOME, TAILSCALE, RELAY }
 
 /** Where the phone stands with the PC. */
 sealed interface Link {
@@ -78,12 +78,14 @@ data class Ui(
     val info: Fetch<PcInfo> = Fetch.Off,
     /** The PC's lock keys and layouts, read every few seconds while the keyboard page is open. */
     val keyboard: KeyboardState? = null,
+    val windowsLists: Map<WindowsList, Fetch<List<WindowsItem>>> = emptyMap(),
     val monitors: Fetch<List<PcMonitor>> = Fetch.Off,
     val monitorBusy: Boolean = false,
     /** The power history page, read when it opens. */
     val history: Fetch<PowerHistory> = Fetch.Off,
     val color: Fetch<DisplayColor> = Fetch.Off,
     val modes: Fetch<DisplayModes> = Fetch.Off,
+    val processes: Fetch<Processes> = Fetch.Off,
     /** Storing the Windows password: Ready once the PC took it. */
     val logonSave: Fetch<Unit> = Fetch.Off,
     /** A sign-in or unlock the phone asked for is under way. */
@@ -100,6 +102,9 @@ data class Ui(
     val sceneRun: SceneRun? = null,
     val tag: TagWrite = TagWrite.Off,
     val mirror: MirrorView = MirrorView(),
+    val clips: ClipView = ClipView(),
+    val windows: Fetch<DesktopWindows> = Fetch.Off,
+    val windowBusy: Boolean = false,
 )
 
 /** Something a page asks the PC for once, when it opens. */
@@ -113,6 +118,9 @@ sealed interface Fetch<out T> {
 /** What the screens can ask for. */
 interface Actions {
     val mirror: MirrorSession? get() = null
+    val clips: ClipboardTools? get() = null
+    fun watchWindows(on: Boolean)
+    fun windowChange(id: String, action: WindowAction, monitor: String? = null)
     fun scan()
     fun scanned(text: String)
     fun pair()
@@ -136,6 +144,7 @@ interface Actions {
     fun loadInfo()
     fun addLaunch(kind: LaunchKind, name: String, target: String)
     fun removeLaunch(id: String)
+    fun openNow(kind: LaunchKind, target: String)
     fun runLaunch(item: LaunchItem)
     fun unpair()
     fun forgetRelay()
@@ -160,10 +169,12 @@ interface Actions {
     fun setPlan(id: String)
     fun setSchedule(rules: List<PowerRule>)
     fun watchQuiet(quiet: Quiet?)
+    fun windowsList(list: WindowsList, change: WindowsItem?)
     fun loadMonitors()
     fun setMonitor(id: String, control: String, value: Int)
     fun loadHistory()
     fun color(profile: String?)
+    fun processes(action: ProcessAction?)
     fun modes(change: ModeChange?)
     fun loadKeyboard()
     /** Reads the keyboard every few seconds until [closeKeyboard]. */
@@ -224,6 +235,7 @@ interface Actions {
         override fun loadInfo() {}
         override fun addLaunch(kind: LaunchKind, name: String, target: String) {}
         override fun removeLaunch(id: String) {}
+        override fun openNow(kind: LaunchKind, target: String) {}
         override fun runLaunch(item: LaunchItem) {}
         override fun unpair() {}
         override fun openInput() {}
@@ -241,15 +253,19 @@ interface Actions {
         override fun setPlan(id: String) {}
         override fun setSchedule(rules: List<PowerRule>) {}
         override fun watchQuiet(quiet: Quiet?) {}
+        override fun windowsList(list: WindowsList, change: WindowsItem?) {}
         override fun loadMonitors() {}
         override fun setMonitor(id: String, control: String, value: Int) {}
         override fun loadHistory() {}
         override fun color(profile: String?) {}
+        override fun processes(action: ProcessAction?) {}
         override fun modes(change: ModeChange?) {}
         override fun loadKeyboard() {}
         override fun openKeyboard() {}
         override fun closeKeyboard() {}
         override fun openForeground() {}
+        override fun watchWindows(on: Boolean) {}
+        override fun windowChange(id: String, action: WindowAction, monitor: String?) {}
         override fun closeForeground() {}
         override fun saveHotkeys(scope: String, list: List<Hotkey>) {}
         override fun record() {}
@@ -292,12 +308,14 @@ class Remote(
         private set
 
     override val mirror = MirrorSession(context, messages, main, work) { ui = ui.copy(mirror = it) }
+    override val clips = ClipboardTools(context, store, main, work, messages, { ui }) { ui = ui.copy(clips = it) }
     private fun update(f: (Ui) -> Ui) = main.post { ui = f(ui) }
 
     fun start() {
         if (running) return
         running = true
         mirror.resume()
+        if (watchingWindows) watchWindows(true)
         val g = ++generation
         update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes(), hotkeys = store.hotkeys(), lockMedia = store.lockMedia()) }
         if (store.paired() != null) work.execute { follow(g) }
@@ -308,6 +326,8 @@ class Remote(
     fun stop() {
         running = false
         mirror.pause()
+        clips.leave()
+        if (watchingWindows) pauseWindows()
         generation++
         pauseInput()
         stream.getAndSet(null)?.disconnect()
@@ -315,25 +335,13 @@ class Remote(
 
     private fun live(g: Int) = running && g == generation
 
-    private fun agent(p: Paired, host: String) = Agent(host, p.port, p.fingerprint, store.token())
-
-    /** The addresses to try, in order, each with how it is reached. */
-    private fun candidates(p: Paired, home: Boolean): List<Pair<String, Via>> {
-        val out = ArrayList<Pair<String, Via>>()
-        if (home) {
-            p.last?.takeIf { it != p.tailscale }?.let { out += it to Via.HOME }
-            p.home?.let { out += it to Via.HOME }
-        }
-        p.tailscale?.let { out += it to Via.TAILSCALE }
-        if (!home) p.last?.takeIf { it != p.tailscale }?.let { out += it to Via.HOME }
-        return out.distinctBy { it.first }
-    }
+    private fun agent(p: Paired, host: String) = store.pc(p, host)
 
     /** One look for the PC: the first address that answers with a state, or null. */
     private fun reach(p: Paired): Link {
         val home = atHome(p)
         update { it.copy(atHome = home) }
-        for ((host, via) in candidates(p, home)) {
+        for ((host, via) in store.addresses(p, home)) {
             try {
                 return Link.Online(agent(p, host).state(connectMs = if (via == Via.HOME) 1500 else 3000), via, host)
             } catch (e: AgentError) {
@@ -360,10 +368,13 @@ class Remote(
             if (link is Link.Online) {
                 store.seen(link.state, link.address)
                 online(link)
-                reportRelay(agent(store.paired() ?: return, link.address))
+                if (link.via == Via.HOME) work.execute { setupControl(link) }
+                if (link.via == Via.RELAY) store.relaySeen(System.currentTimeMillis() / 1000)
                 try {
-                    agent(store.paired() ?: return, link.address).events({ !live(g) }, { stream.set(it) }) { s ->
-                        online(link.copy(state = s))
+                    val pc = agent(store.paired() ?: return, link.address)
+                    reportRelay(pc)
+                    pc.events({ !live(g) }, { if (live(g)) stream.set(it) else it.disconnect() }) { s ->
+                        if (live(g)) online(link.copy(state = s))
                     }
                 } catch (e: AgentError) {
                     if (e.status == 401) { update { it.copy(link = Link.Refused) }; return }
@@ -504,8 +515,9 @@ class Remote(
                 store.saveRelay(code, token)
                 store.relaySeen(System.currentTimeMillis() / 1000)
                 update { it.copy(relay = store.relay()) }
+                (ui.link as? Link.Online)?.let { setupControl(it) }
                 reportRelayNow()
-                messages.show("Wake now works away from home through ${code.name}")
+                messages.show("Paired with ${code.name}")
             } catch (e: AgentError) {
                 messages.show(e.message)
             } catch (_: javax.net.ssl.SSLException) {
@@ -516,13 +528,46 @@ class Remote(
         }
     }
 
+    /** Bind only after a pinned Windows state and only through the relay's home address. */
+    private fun setupControl(link: Link.Online) {
+        val p = store.paired() ?: return
+        val r = store.relay() ?: return
+        if (link.via != Via.HOME || !atHome(p) || !PairCode.ipv4(link.address)) return
+        val ready = try {
+            Agent(r.lan, r.port, r.fingerprint, store.relayToken(), ClientKey.keystore()).call(
+                "PUT", "/v1/control/target", p.target(link.address))
+            store.relaySeen(System.currentTimeMillis() / 1000)
+            true
+        } catch (_: AgentError) {
+            false
+        } catch (_: Exception) {
+            return
+        }
+        if (store.relay()?.fingerprint != r.fingerprint || store.paired()?.fingerprint != p.fingerprint) return
+        store.controlReady(if (ready) p.fingerprint else null)
+        update { it.copy(relay = store.relay()) }
+        runCatching { reportRelay(agent(p, link.address)) }
+    }
+
+    private fun dropControl() {
+        if ((ui.link as? Link.Online)?.via != Via.RELAY) return
+        ListenService.stop(context)
+        mirror.close()
+        closeInput()
+        stop()
+        ui = ui.copy(link = Link.Checking)
+        start()
+    }
+
     override fun relayPublic(endpoint: String?) {
         store.relayPublic(endpoint?.let(Endpoint::format))
+        dropControl()
         update { it.copy(relay = store.relay()) }
     }
 
     override fun forgetRelay() {
         store.forgetRelay()
+        dropControl()
         update { it.copy(relay = null) }
         work.execute { reportRelayNow() }
     }
@@ -550,7 +595,7 @@ class Remote(
             if (home) {
                 runCatching { WakeOnLan.send(p.mac, listOfNotNull(p.broadcast, p.home, p.last).filter(PairCode::ipv4)) }
             } else if (relay != null) {
-                val failed = wakeAway(relay, p)
+                val failed = store.wakeAway(relay, p)
                 if (failed == null) store.relaySeen(System.currentTimeMillis() / 1000)
                 if (failed != null) {
                     update { it.copy(waking = null) }
@@ -822,10 +867,37 @@ class Remote(
     override fun appMute(id: String, muted: Boolean) = control("change mute") { it.appVolume(id, null, muted) }
     override fun addLaunch(kind: LaunchKind, name: String, target: String) = control("add the button") { it.addLaunch(kind, name, target) }
     override fun removeLaunch(id: String) = control("remove the button") { it.removeLaunch(id) }
+    override fun openNow(kind: LaunchKind, target: String) = control("open on the PC") {
+        it.call("POST", "/v1/launch/open", openBody(kind, target))
+        messages.show("Opened on the PC")
+    }
     override fun runLaunch(item: LaunchItem) = control("start ${item.name}") { it.runLaunch(item.id); messages.show("Started ${item.name}") }
 
     override fun loadChoices() = fetch({ u, f -> u.copy(choices = f) }) { it.launchChoices() }
     override fun loadInfo() = fetch({ u, f -> u.copy(info = f) }) { it.info() }
+    override fun windowsList(list: WindowsList, change: WindowsItem?) {
+        val link = ui.link as? Link.Online ?: return
+        val p = store.paired() ?: return
+        if (windowsIssue(link.state) != null || ui.windowsLists[list] == Fetch.Loading) return
+        if (change != null && (ui.windowsLists[list] as? Fetch.Ready)?.value?.contains(change) != true) return
+        ui = ui.copy(windowsLists = ui.windowsLists + (list to Fetch.Loading))
+        work.execute {
+            val result = try {
+                val rows = agent(p, link.address).windowsList(list, change)
+                if (change != null) messages.show("Windows accepted the request")
+                Fetch.Ready(rows)
+            } catch (e: AgentError) {
+                if (e.status == 401) update { it.copy(link = Link.Refused) }
+                Fetch.Failed(e.message)
+            } catch (_: Exception) {
+                Fetch.Failed("No answer from the PC. Refresh to check the current state.")
+            }
+            update { u ->
+                if (u.paired?.fingerprint != p.fingerprint) u else u.copy(windowsLists = u.windowsLists + (list to result))
+            }
+        }
+    }
+
     override fun loadMonitors() = readMonitors(null)
     override fun setMonitor(id: String, control: String, value: Int) = readMonitors(monitorChange(id, control, value))
 
@@ -858,6 +930,19 @@ class Remote(
         }
     }
 
+    private var processesBusy = false
+
+    override fun processes(action: ProcessAction?) {
+        val state = (ui.link as? Link.Online)?.state ?: return
+        if (processesBusy || !state.signedIn || state.logon.screen != null || !agentAtLeast(state.version, PROCESSES_AGENT)) return
+        processesBusy = true
+        fetch<Processes>({ u, f ->
+            processesBusy = f == Fetch.Loading
+            if (f is Fetch.Ready) f.value.message?.let { messages.show(it) }
+            u.copy(processes = f)
+        }) { it.processes(action) }
+    }
+
     private var modesBusy = false
     override fun modes(change: ModeChange?) {
         val state = (ui.link as? Link.Online)?.state ?: return
@@ -887,6 +972,58 @@ class Remote(
             main.postDelayed(this, 3000)
         }
     }
+    private var watchingWindows = false
+    @Volatile private var windowEpoch = 0
+    private val windowTick = Runnable { readWindows(null) }
+
+    private fun pauseWindows() {
+        windowEpoch++
+        main.removeCallbacks(windowTick)
+        ui = ui.copy(windows = Fetch.Off, windowBusy = false)
+    }
+
+    override fun watchWindows(on: Boolean) {
+        watchingWindows = on
+        pauseWindows()
+        if (on && running) readWindows(null)
+    }
+
+    override fun windowChange(id: String, action: WindowAction, monitor: String?) {
+        val desktop = (ui.windows as? Fetch.Ready)?.value ?: return
+        if (ui.windowBusy || desktop.windows.none { it.id == id }) return
+        readWindows(action.body(id, monitor))
+    }
+
+    private fun readWindows(change: String?) {
+        if (!watchingWindows || !running) return
+        val link = ui.link as? Link.Online ?: return
+        if (windowsRequirement(link.state) != null) return
+        val pc = ui.paired ?: return
+        val epoch = ++windowEpoch
+        main.removeCallbacks(windowTick)
+        if (change != null) ui = ui.copy(windowBusy = true)
+        else if (ui.windows !is Fetch.Ready) ui = ui.copy(windows = Fetch.Loading)
+        work.execute {
+            if (epoch != windowEpoch || !running) return@execute
+            val result = runCatching {
+                val bytes = agent(pc, link.address).call(if (change == null) "GET" else "POST", "/v1/windows", change)
+                desktopWindows(String(bytes))
+            }
+            main.post {
+                if (epoch != windowEpoch || !running) return@post
+                val error = result.exceptionOrNull()
+                val problem = (error as? AgentError)?.message ?: "The PC is not answering"
+                if (error is AgentError && error.status == 401) {
+                    ui = ui.copy(link = Link.Refused, windows = Fetch.Off, windowBusy = false)
+                    return@post
+                }
+                if (error != null && change != null) messages.show(problem)
+                ui = ui.copy(windowBusy = false, windows = result.fold({ Fetch.Ready(it) }, { Fetch.Failed(problem) }))
+                if (result.isSuccess || change != null) main.postDelayed(windowTick, if (change == null) 3000L else 650L)
+            }
+        }
+    }
+
     override fun openForeground() { main.removeCallbacks(foregroundTick); foregroundTick.run() }
     override fun closeForeground() { main.removeCallbacks(foregroundTick) }
 
@@ -929,27 +1066,6 @@ class Remote(
             }
             update { set(it, f) }
         }
-    }
-
-    /**
-     * Asks the relay to wake the PC from away: through the router's public endpoint, then Tailscale. Returns null when
-     * one took it, or what to tell the owner.
-     */
-    private fun wakeAway(relay: RelayPaired, p: Paired): String? {
-        val ways = relay.away()
-        if (ways.isEmpty()) return "Set the relay's address from outside in Settings"
-        val key = runCatching { ClientKey.keystore() }.getOrElse { return "This phone's relay key is missing. Pair the relay again." }
-        for ((host, port) in ways) {
-            try {
-                Agent(host, port, relay.fingerprint, store.relayToken(), key)
-                    .call("POST", "/v1/wake", Json.obj("mac" to p.mac, "broadcast" to p.broadcast), connectMs = 8000)
-                return null
-            } catch (e: AgentError) {
-                return e.message
-            } catch (_: Exception) {
-            }
-        }
-        return "${relay.name} is not answering from outside. Check the router's port forward."
     }
 
     /** Tells the PC's tray when the relay last answered, or that it is gone, once per change. */
@@ -1018,7 +1134,7 @@ class Remote(
         val token = store.token()
         if (link == null || p == null || token == null) { update { it.copy(input = InputStatus.Failed("The PC is not answering")) }; return }
         if (!link.state.signedIn) { update { it.copy(input = InputStatus.Failed("Sign in on the PC")) }; return }
-        val l = InputLink(link.address, p.port, p.fingerprint, token)
+        val l = InputLink(link.address, p.port, p.fingerprint, token, store.tunnel(p, link.address))
         l.onRefused = { refused -> update { if (inputLink.get() === l && it.inputRefused != refused) it.copy(inputRefused = refused) else it } }
         inputLink.getAndSet(l)?.close()
         update { it.copy(input = if (attempt == 0) InputStatus.Connecting else InputStatus.Reconnecting, inputRefused = false) }
