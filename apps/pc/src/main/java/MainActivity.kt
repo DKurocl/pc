@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
             override fun saveScene(scene: Scene) {
                 remote.saveScene(scene)
                 // A scheduled scene says how it went in a notification.
-                if (scene.at != null && checkSelfPermission(NOTIFY) != PackageManager.PERMISSION_GRANTED) notify.launch(NOTIFY)
+                if ((scene.at != null || scene.trigger != null) && checkSelfPermission(NOTIFY) != PackageManager.PERMISSION_GRANTED) notify.launch(NOTIFY)
             }
 
             override fun writeTag(scene: Scene) {

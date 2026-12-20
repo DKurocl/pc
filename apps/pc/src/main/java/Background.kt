@@ -52,6 +52,7 @@ class AlarmsBack : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED)) return
         Alarms.arm(context, Store(context).scenes())
+        HomeWatch.arm(context, Store(context).scenes())
     }
 }
 
@@ -76,9 +77,7 @@ class SceneService : Service() {
         Alarms.arm(this, left)
         Outside.refresh(this, left)
         val r = Remote(applicationContext, Messages(), {}) { word ->
-            notes.notify(scene.id.hashCode(), Notification.Builder(this, RESULTS).setSmallIcon(R.drawable.ic_auto_awesome)
-                .setContentTitle(word).setContentText("At ${scene.at?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "its time"}")
-                .setContentIntent(Outside.openApp(this)).setAutoCancel(true).build())
+            result(this, scene, word, "At ${scene.at?.let { "%02d:%02d".format(it.hour, it.minute) } ?: "its time"}")
             stop()
         }
         remote = r
@@ -107,10 +106,99 @@ class SceneService : Service() {
         const val RESULTS = "scene-results"
         private const val RUNNING = 7
 
+        /** How a scene that ran by itself ended. */
+        fun result(context: Context, scene: Scene, word: String, why: String) {
+            channels(context)
+            context.getSystemService(NotificationManager::class.java)?.notify(scene.id.hashCode(), Notification.Builder(context, RESULTS)
+                .setSmallIcon(R.drawable.ic_auto_awesome).setContentTitle(word).setContentText(why)
+                .setContentIntent(Outside.openApp(context)).setAutoCancel(true).build())
+        }
+
         fun channels(context: Context) {
             val nm = context.getSystemService(NotificationManager::class.java) ?: return
             nm.createNotificationChannel(NotificationChannel(RUN, "Scene running", NotificationManager.IMPORTANCE_LOW))
             nm.createNotificationChannel(NotificationChannel(RESULTS, "Scene results", NotificationManager.IMPORTANCE_DEFAULT))
         }
+    }
+}
+
+
+/**
+ * Home and away (docs/IDEAS.md 70). While a scene has a trigger, Android tells PC when a network comes up (coming
+ * home is joining home Wi-Fi), and a job looks every 15 minutes (leaving is seen there, or when another network comes
+ * up). A change runs the scenes for it in an expedited job.
+ */
+object HomeWatch {
+    private const val CHECK = 1
+    private const val SEEN = "ua.olex.pc.NETWORK_SEEN"
+
+    /** The scenes to run when the phone was [last] at home (null: not known yet) and is [now]. */
+    fun fire(last: Boolean?, now: Boolean, scenes: List<Scene>): List<Scene> {
+        if (last == null || last == now) return emptyList()
+        val t = if (now) Trigger.ARRIVE else Trigger.LEAVE
+        return scenes.filter { it.trigger == t && it.steps.isNotEmpty() }
+    }
+
+    private fun seen(context: Context) = PendingIntent.getBroadcast(context, 0, Intent(context, NetworkSeen::class.java).setAction(SEEN),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** Starts or stops watching, by whether any scene has a trigger. */
+    fun arm(context: Context, scenes: List<Scene>) {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val jobs = context.getSystemService(android.app.job.JobScheduler::class.java) ?: return
+        runCatching { cm.unregisterNetworkCallback(seen(context)) }
+        if (scenes.none { it.trigger != null }) { jobs.cancel(CHECK); return }
+        val request = android.net.NetworkRequest.Builder().addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .removeCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN).build()
+        runCatching { cm.registerNetworkCallback(request, seen(context)) }
+        if (jobs.getPendingJob(CHECK) == null) jobs.schedule(android.app.job.JobInfo.Builder(CHECK, android.content.ComponentName(context, SceneJob::class.java))
+            .setPeriodic(15 * 60_000L).setPersisted(true).build())
+        check(context, scenes)
+    }
+
+    /** Looks where the phone is; on a change, queues the scenes for it. */
+    fun check(context: Context, scenes: List<Scene> = Store(context).scenes()) {
+        val store = Store(context)
+        val now = Remote.home(context, store.paired())
+        val run = fire(store.wasHome(), now, scenes)
+        store.wasHome(now)
+        val jobs = context.getSystemService(android.app.job.JobScheduler::class.java) ?: return
+        for (s in run) jobs.schedule(android.app.job.JobInfo.Builder(100 + (s.id.hashCode() and 0xffff), android.content.ComponentName(context, SceneJob::class.java))
+            .setExpedited(true).setExtras(android.os.PersistableBundle().apply { putString(Outside.SCENE, s.id) }).build())
+    }
+}
+
+/** A network came up: home may have changed. Only a few registry-free reads, so it runs here. */
+class NetworkSeen : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != "ua.olex.pc.NETWORK_SEEN") return
+        HomeWatch.check(context)
+    }
+}
+
+/** The periodic home check, and a scene run for coming home or leaving. */
+class SceneJob : android.app.job.JobService() {
+    private var remote: Remote? = null
+
+    override fun onStartJob(params: android.app.job.JobParameters): Boolean {
+        val id = params.extras.getString(Outside.SCENE)
+        if (id == null) { HomeWatch.check(this); return false }
+        val scene = Store(this).scenes().firstOrNull { it.id == id } ?: return false
+        val r = Remote(applicationContext, Messages(), {}) { word ->
+            SceneService.result(this, scene, word, scene.trigger?.label ?: "")
+            remote?.stop(); remote = null
+            jobFinished(params, false)
+        }
+        remote = r
+        r.start()
+        r.runFromOutside(id)
+        return true
+    }
+
+    override fun onStopJob(params: android.app.job.JobParameters): Boolean {
+        remote?.stopScene()
+        remote?.stop()
+        remote = null
+        return false
     }
 }

@@ -7,7 +7,10 @@ import org.json.JSONObject
  * A scene (docs/IDEAS.md 69, 170): steps the phone runs one after another with one tap, such as wake the PC, sign
  * in and start a game. Scenes live on the phone, because the first step is often Wake, which the PC cannot do itself.
  */
-data class Scene(val id: String, val name: String, val steps: List<Step>, val pinned: Boolean = true, val at: At? = null) {
+data class Scene(
+    val id: String, val name: String, val steps: List<Step>, val pinned: Boolean = true, val at: At? = null,
+    val trigger: Trigger? = null,
+) {
     /** The steps in a few words, for the scene's row. */
     fun summary(): String = when {
         steps.isEmpty() -> "No steps yet"
@@ -90,7 +93,7 @@ sealed interface Step {
 
 object Scenes {
     fun encode(scenes: List<Scene>): String = JSONArray().apply {
-        for (s in scenes) put(JSONObject().put("id", s.id).put("name", s.name).put("pinned", s.pinned).put("at", s.at?.json())
+        for (s in scenes) put(JSONObject().put("id", s.id).put("name", s.name).put("pinned", s.pinned).put("at", s.at?.json()).put("trigger", s.trigger?.wire)
             .put("steps", JSONArray().apply { s.steps.forEach { put(it.json()) } }))
     }.toString()
 
@@ -102,7 +105,7 @@ object Scenes {
                 val o = a.getJSONObject(i)
                 val steps = o.getJSONArray("steps")
                 Scene(o.getString("id"), o.getString("name"), (0 until steps.length()).mapNotNull { Step.of(steps.getJSONObject(it)) },
-                    o.optBoolean("pinned", true), At.of(o.optJSONObject("at")))
+                    o.optBoolean("pinned", true), At.of(o.optJSONObject("at")), Trigger.of(o.optString("trigger").ifEmpty { null }))
             }
         }.getOrDefault(emptyList())
     }
@@ -141,6 +144,12 @@ data class At(val hour: Int, val minute: Int, val days: Set<Int>) {
                 (0 until d.length()).map { d.getInt(it) }.filter { it in 1..7 }.toSet())
         }
     }
+}
+
+/** When a scene runs on its own as the phone comes or goes (docs/IDEAS.md 70). */
+enum class Trigger(val wire: String, val label: String) {
+    ARRIVE("arrive", "When I come home"), LEAVE("leave", "When I leave home");
+    companion object { fun of(wire: String?) = entries.firstOrNull { it.wire == wire } }
 }
 
 /** A scene that is running: which one and the step it is on. */

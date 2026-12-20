@@ -107,6 +107,8 @@ internal fun SceneEditPage(draft: Scene, change: (Scene) -> Unit, ui: Ui, action
         val outside = mutableListOf<@Composable (RowPlace) -> Unit>(
             { place -> FamilyRow(place, "Schedule", draft.at?.let { "${it.days()} at ${hhmm(it)}" } ?: "Off. Run it by itself at a time.",
                 leading = { EntryIcon(Glyph.SCHEDULE) }) { change(current); open("scene-time") } },
+            { place -> FamilyRow(place, "Home and away", draft.trigger?.label ?: "Off. Run it as you come home or leave.",
+                leading = { EntryIcon(Glyph.HOME) }) { change(current); open("scene-when") } },
         )
         if (saved) {
             outside += { place -> FamilyRow(place, "Write to an NFC tag", "Touch the tag to run the scene", leading = { EntryIcon(Glyph.SENSORS) }) { open("scene-nfc") } }
@@ -292,5 +294,17 @@ internal fun SceneNfcPage(scene: Scene, ui: Ui, actions: Actions, back: () -> Un
         }
         Text("The tag holds only the scene's number; the scene stays on this phone, so another phone touching it does nothing.",
             Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Home and away (docs/IDEAS.md 70): the scene runs by itself as the phone joins home Wi-Fi or leaves it. */
+@Composable
+internal fun SceneWhenPage(draft: Scene, change: (Scene) -> Unit, back: () -> Unit) {
+    val options = listOf<Trigger?>(null) + Trigger.entries
+    ChoicePage("Home and away", options.map { it?.label ?: "Off" }, options.indexOf(draft.trigger), back,
+        footer = "Coming home runs as the phone joins home Wi-Fi. Leaving runs within about 15 minutes of losing it. " +
+            "Both run with PC closed; a notification says how it went. Save the scene to set it.") {
+        change(draft.copy(trigger = options[it]))
+        back()
     }
 }

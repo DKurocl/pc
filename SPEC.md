@@ -174,6 +174,9 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   while it runs and one that says how it ended. Alarms are set again after a restart, an update or a time change.
 - NFC tag (M10d): a saved scene can be written to a writable tag (`pc-scene://run/<id>` plus PC's application
   record). Touching the tag opens PC and runs the scene; the tag holds only the scene's id.
+- Home and away (M10e): a scene can run as the phone comes home (joins the PC's home network) or leaves it. While a
+  scene has a trigger, Android reports each new network and a job looks every 15 minutes; a change runs the scenes
+  for it in an expedited job and a notification says how it ended. Leaving shows within about 15 minutes.
 
 ### Later, at the owner's word
 

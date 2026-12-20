@@ -227,3 +227,13 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - A scene set for "once" loses its time when it fires, so it never repeats by surprise.
 - NFC: reader mode while the tag page is open; the tag carries only the id, so a lost tag reveals nothing and does
   nothing on another phone.
+
+## Home and away (M10e, 2026-12-20)
+
+- "At home" is the app's own test (an address in the PC's home subnet), not location: no location permission, and it
+  is the same test Wake uses.
+- Coming home is seen at once through a network callback with a PendingIntent; Android sends no event when a network
+  goes, so leaving is seen by a 15-minute periodic job or the next network that comes up. Said in the app.
+- The run itself is an expedited job (allowed from the background, unlike a foreground service started by a network
+  event), with the same headless `Remote` as schedules.
+- The first look only records where the phone is; nothing fires until a real change.

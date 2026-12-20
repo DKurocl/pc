@@ -18,7 +18,8 @@ class ScenesTest {
 
     @Test fun scenesRoundTrip() {
         val scenes = listOf(Scene("g1", "Game night", every, at = At(19, 30, setOf(5, 6))),
-            Scene("b1", "Bedtime", listOf(Step.Wait(5)), pinned = false, at = At(23, 0, emptySet())), Scene("n1", "N", listOf(Step.Wake)))
+            Scene("b1", "Bedtime", listOf(Step.Wait(5)), pinned = false, at = At(23, 0, emptySet()), trigger = Trigger.LEAVE),
+            Scene("n1", "N", listOf(Step.Wake), trigger = Trigger.ARRIVE))
         assertEquals(scenes, Scenes.decode(Scenes.encode(scenes)))
     }
 
@@ -41,6 +42,17 @@ class ScenesTest {
         assertEquals("Weekdays", At(7, 0, (1..5).toSet()).days())
         assertEquals("Mon, Wed", At(7, 0, setOf(3, 1)).days())
         assertEquals("Once", At(7, 0, emptySet()).days())
+    }
+
+    @Test fun homeAndAwayFireOnlyOnAChange() {
+        val come = Scene("c", "Come", listOf(Step.Wake), trigger = Trigger.ARRIVE)
+        val go = Scene("g", "Go", listOf(Step.Power(PowerAction.SLEEP)), trigger = Trigger.LEAVE)
+        val empty = Scene("e", "E", emptyList(), trigger = Trigger.ARRIVE)
+        val all = listOf(come, go, empty, Scene("n", "N", listOf(Step.Wake)))
+        assertEquals(listOf(come), HomeWatch.fire(false, true, all))
+        assertEquals(listOf(go), HomeWatch.fire(true, false, all))
+        assertEquals(emptyList<Scene>(), HomeWatch.fire(true, true, all))
+        assertEquals(emptyList<Scene>(), HomeWatch.fire(null, true, all))
     }
 
     @Test fun tagsCarryOnlyTheSceneId() {

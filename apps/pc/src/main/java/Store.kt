@@ -66,6 +66,10 @@ class Store(context: Context) {
     fun scenes(): List<Scene> = Scenes.decode(prefs.getString("scenes", null))
     fun scenes(list: List<Scene>) { prefs.edit { putString("scenes", Scenes.encode(list)) } }
 
+    /** Whether the phone was at home at the last look, for home and away triggers; null before the first. */
+    fun wasHome(): Boolean? = if (prefs.contains("was_home")) prefs.getBoolean("was_home", false) else null
+    fun wasHome(v: Boolean) { prefs.edit { putBoolean("was_home", v) } }
+
     /** The touchpad's pointer speed, a multiplier of finger travel. */
     fun speed(): Float = prefs.getFloat("speed", 1.5f)
     fun speed(v: Float) { prefs.edit { putFloat("speed", v) } }

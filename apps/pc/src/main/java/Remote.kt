@@ -216,7 +216,7 @@ class Remote(
         update { it.copy(paired = store.paired(), atHome = atHome(store.paired()), relay = store.relay(), speed = store.speed(), scenes = store.scenes()) }
         if (store.paired() != null) work.execute { follow(g) }
         // After an update, or scenes restored: the launcher, the tiles and the widget show what the app has.
-        work.execute { Outside.refresh(context, store.scenes()) }
+        work.execute { Outside.refresh(context, store.scenes()); HomeWatch.arm(context, store.scenes()) }
     }
 
     fun stop() {
@@ -495,6 +495,7 @@ class Remote(
         update { it.copy(scenes = list) }
         Outside.refresh(context, list)
         Alarms.arm(context, list, before)
+        HomeWatch.arm(context, list)
     }
 
     override fun deleteScene(id: String) {
@@ -504,6 +505,7 @@ class Remote(
         update { it.copy(scenes = list) }
         Outside.refresh(context, list)
         Alarms.arm(context, list, before)
+        HomeWatch.arm(context, list)
     }
 
     /** NFC needs the activity; it overrides these two and reports through [tag]. */
@@ -883,20 +885,23 @@ class Remote(
     }
 
     /** True when one of the phone's networks (also the one under a VPN such as Tailscale) holds the PC's home address. */
-    private fun atHome(p: Paired?): Boolean {
-        val home = p?.home?.let { runCatching { InetAddress.getByName(it) }.getOrNull() } as? Inet4Address ?: return false
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
-        // Every network the phone has, so Wi-Fi counts while Tailscale's VPN is the active one.
-        @Suppress("DEPRECATION") val nets = cm.allNetworks
-        return nets.any { n ->
-            cm.getLinkProperties(n)?.linkAddresses.orEmpty().any { la ->
-                val a = la.address as? Inet4Address ?: return@any false
-                sameSubnet(a, home, la.prefixLength)
-            }
-        }
-    }
+    private fun atHome(p: Paired?): Boolean = home(context, p)
 
     companion object {
+        /** On the PC's home network now: one of the phone's networks has an address in the PC's home subnet. */
+        fun home(context: Context, p: Paired?): Boolean {
+            val home = p?.home?.let { runCatching { InetAddress.getByName(it) }.getOrNull() } as? Inet4Address ?: return false
+            val cm = context.getSystemService(ConnectivityManager::class.java) ?: return false
+            // Every network the phone has, so Wi-Fi counts while Tailscale's VPN is the active one.
+            @Suppress("DEPRECATION") val nets = cm.allNetworks
+            return nets.any { n ->
+                cm.getLinkProperties(n)?.linkAddresses.orEmpty().any { la ->
+                    val a = la.address as? Inet4Address ?: return@any false
+                    sameSubnet(a, home, la.prefixLength)
+                }
+            }
+        }
+
         const val WAKE_WAIT = 60
         /** How long a scene waits for Windows to show the sign-in screen, sign in, or start the desktop. */
         const val USER_WAIT = 90
