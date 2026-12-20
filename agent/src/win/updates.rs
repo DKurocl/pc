@@ -81,16 +81,26 @@ fn pending(searcher: &IUpdateSearcher) -> Option<Value> {
     }
 }
 
+fn restart_flag() -> Option<bool> {
+    unsafe {
+        CoCreateInstance::<_, ISystemInformation>(&SystemInformation, None, CLSCTX_INPROC_SERVER)
+            .and_then(|info| info.RebootRequired())
+            .ok()
+            .map(|b| b.0 != 0)
+    }
+}
+
+// Only the reboot flag. Never search the catalog from the monitoring loop.
+pub fn restart_required() -> Option<bool> {
+    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }.ok()?;
+    let required = restart_flag();
+    unsafe { CoUninitialize() };
+    required
+}
+
 fn report() -> Result<Value, String> {
     unsafe {
-        let reboot = CoCreateInstance::<_, ISystemInformation>(
-            &SystemInformation,
-            None,
-            CLSCTX_INPROC_SERVER,
-        )
-        .and_then(|info| info.RebootRequired())
-        .ok()
-        .map(|b| b.0 != 0);
+        let reboot = restart_flag();
         let session: IUpdateSession = CoCreateInstance(&UpdateSession, None, CLSCTX_INPROC_SERVER)
             .map_err(|_| UNAVAILABLE)?;
         let searcher = session.CreateUpdateSearcher().map_err(|_| UNAVAILABLE)?;

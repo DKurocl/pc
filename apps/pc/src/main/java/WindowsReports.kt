@@ -25,6 +25,7 @@ import ua.olex.family.*
 internal const val REPORTS_AGENT = "1.17.0"
 
 internal enum class WindowsReport(val title: String, val path: String, val glyph: Glyph) {
+    JOURNAL("Event log", "/v1/journal", Glyph.HISTORY),
     PRIVACY("Camera and microphone", "/v1/privacy", Glyph.MIC),
     UPDATES("Windows Update", "/v1/updates", Glyph.UPDATE);
 
@@ -38,9 +39,9 @@ internal enum class WindowsReport(val title: String, val path: String, val glyph
 
 internal data class ReportLine(val label: String, val detail: String)
 internal data class ReportSection(val title: String, val lines: List<ReportLine>)
-internal data class ReportView(val heading: String, val note: String, val sections: List<ReportSection>, val at: Long)
+internal data class ReportView(val heading: String, val note: String, val sections: List<ReportSection>, val at: Long, val restart: Boolean = false)
 
-private fun reportTime(at: Long) = Instant.ofEpochSecond(at).atZone(ZoneId.systemDefault())
+internal fun reportTime(at: Long) = Instant.ofEpochSecond(at).atZone(ZoneId.systemDefault())
     .format(DateTimeFormatter.ofPattern("MMM d, yyyy · HH:mm", Locale.ENGLISH))
 
 private fun JSONObject.optionalFlag(key: String) = if (isNull(key)) null else getBoolean(key)
@@ -108,6 +109,7 @@ internal fun windowsReport(type: WindowsReport, json: String): ReportView {
     val data = JSONObject(json)
     val at = data.getLong("at")
     return when (type) {
+        WindowsReport.JOURNAL -> journalReport(data)
         WindowsReport.PRIVACY -> ReportView(
             "Activity reported by Windows",
             "Only start records without a stop since boot are shown. Windows can miss apps or leave a record open after a crash.",
@@ -119,12 +121,12 @@ internal fun windowsReport(type: WindowsReport, json: String): ReportView {
                 null -> "Restart status unavailable"
             },
             "This reads the PC's local catalog. It can be out of date. Nothing is downloaded or installed.",
-            listOf(catalog(data), updateHistory(data)), at)
+            listOf(catalog(data), updateHistory(data)), at, data.optionalFlag("reboot") == true)
     }
 }
 
 @Composable
-internal fun WindowsReportPage(type: WindowsReport, ui: Ui, back: () -> Unit) {
+internal fun WindowsReportPage(type: WindowsReport, ui: Ui, back: () -> Unit, actions: Actions = Actions.None) {
     val context = LocalContext.current
     val pc = ui.paired
     val link = ui.link as? Link.Online
@@ -152,18 +154,22 @@ internal fun WindowsReportPage(type: WindowsReport, ui: Ui, back: () -> Unit) {
                 Fetch.Failed((e as? AgentError)?.message ?: "Windows could not return this report")
             }
         }
-        WindowsReportContent(type, result, { refresh++ }, back)
+        WindowsReportContent(type, result, { refresh++ }, back, actions)
     }
 }
 
 @Composable
-internal fun WindowsReportContent(type: WindowsReport, result: Fetch<ReportView>, reload: () -> Unit, back: () -> Unit) {
+internal fun WindowsReportContent(type: WindowsReport, result: Fetch<ReportView>, reload: () -> Unit, back: () -> Unit, actions: Actions = Actions.None) {
     PageScaffold(type.title, back, actions = {
         if (result != Fetch.Loading) HeaderAction(Glyph.REFRESH, "Refresh report", reload)
     }) {
         when (result) {
             Fetch.Off, Fetch.Loading -> HeroCard(container = Surfaces.card) {
-                Text(if (type == WindowsReport.UPDATES) "Reading the local update catalog" else "Reading app activity")
+                Text(when (type) {
+                    WindowsReport.UPDATES -> "Reading the local update catalog"
+                    WindowsReport.JOURNAL -> "Reading Windows event logs"
+                    WindowsReport.PRIVACY -> "Reading app activity"
+                })
             }
             is Fetch.Failed -> EmptyState(type.glyph, "Report unavailable", result.message, action = "Try again", onAction = reload)
             is Fetch.Ready -> {
@@ -173,7 +179,15 @@ internal fun WindowsReportContent(type: WindowsReport, result: Fetch<ReportView>
                     Text(report.note, style = MaterialTheme.typography.bodyMedium)
                     Text("Checked ${reportTime(report.at)}", style = MaterialTheme.typography.labelLarge)
                 }
-                for (section in report.sections) {
+                if (report.restart) {
+                    val context = LocalContext.current
+                    RestartChoices(actions) {
+                        Store(context).updateReminder(System.currentTimeMillis() / 1000 + 3600)
+                        back()
+                    }
+                }
+                if (type == WindowsReport.JOURNAL) JournalSections(report.sections)
+                else for (section in report.sections) {
                     FamilyGroup(section.title, section.lines.map { item ->
                         @Composable { p: RowPlace -> FamilyRow(p, item.label, item.detail) }
                     })

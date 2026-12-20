@@ -26,6 +26,13 @@ pub trait System: Send + Sync + 'static {
     fn sampler(&self) -> Box<dyn Sampler>;
     fn info(&self) -> Info;
     fn health(&self) -> crate::health::Health;
+    fn network(&self, args: &serde_json::Value) -> Result<serde_json::Value, String>;
+    fn journal(&self) -> serde_json::Value;
+    fn repairs(
+        &self,
+        command: Option<RepairRequest>,
+        helper: Arc<dyn HelperLink>,
+    ) -> Result<Value, String>;
     fn updates(&self) -> Result<serde_json::Value, String>;
     /// Checks the password against the Windows account and keeps it sealed; returns the account's name.
     fn logon_store(&self, password: &str) -> Result<String, crate::logon::VaultError>;
@@ -275,6 +282,7 @@ impl Agent {
         let mut sampler = self.sys.sampler();
         let mut prev = sampler.sample(true);
         let mut batteries = prev.batteries.clone();
+        let mut update_restart = prev.update_restart;
         let mut n = 0u32;
         loop {
             std::thread::sleep(Duration::from_millis(
@@ -293,8 +301,10 @@ impl Agent {
             let mut now = sampler.sample(fresh);
             if fresh {
                 batteries = now.batteries.clone();
+                update_restart = now.update_restart;
             } else {
                 now.batteries = batteries.clone();
+                now.update_restart = update_restart;
             }
             let m = crate::sensors::monitor(&prev, &now);
             prev = now;
@@ -816,6 +826,7 @@ impl Agent {
                 Ok(Response::empty(204))
             }),
             ("GET" | "POST", "/v1/processes") => crate::processes::serve(self, req),
+            ("GET" | "POST", "/v1/game-tools") => crate::game_tools::serve(self, req),
             ("GET" | "POST", "/v1/games") => crate::games::serve(self, req),
             ("POST", "/v1/mirror") => crate::mirror::serve(self, req),
             ("POST", "/v1/files") => crate::files::serve(self, req, &phone),
@@ -966,11 +977,41 @@ impl Agent {
                 self.call("display.nightlight", json!({"on": r.on}))
             }),
             ("GET", "/v1/info") => Ok(Response::json(200, &self.sys.info())),
+            ("GET" | "POST", "/v1/repairs") => {
+                self.helper().ok_or_else(not_signed_in).and_then(|h| {
+                    let request = if req.method == "POST" {
+                        let change = parse::<RepairRequest>(req)?;
+                        if !change.valid() {
+                            return Err(Response::error(
+                                400,
+                                "bad_repair",
+                                "Confirm an available repair",
+                            ));
+                        }
+                        Some(change)
+                    } else {
+                        None
+                    };
+                    h.call("repairs.check", json!({}))
+                        .map_err(|m| Response::error(409, "desktop", &m))?;
+                    self.sys
+                        .repairs(request, h)
+                        .map(|v| Response::json(200, &v))
+                        .map_err(|m| Response::error(409, "repair", &m))
+                })
+            }
             ("GET", "/v1/privacy") => self.helper().ok_or_else(not_signed_in).and_then(|h| {
                 h.call("privacy", json!({}))
                     .map(|v| Response::json(200, &v))
                     .map_err(|m| Response::error(409, "privacy", &m))
             }),
+            ("POST", "/v1/network") => parse::<serde_json::Value>(req).and_then(|args| {
+                self.sys
+                    .network(&args)
+                    .map(|v| Response::json(200, &v))
+                    .map_err(|m| Response::error(409, "network", &m))
+            }),
+            ("GET", "/v1/journal") => Ok(Response::json(200, &self.sys.journal())),
             ("GET", "/v1/updates") => self
                 .sys
                 .updates()
@@ -2167,6 +2208,7 @@ const KNOWN: &[&str] = &[
     "/v1/power/history",
     "/v1/keyboard",
     "/v1/processes",
+    "/v1/game-tools",
     "/v1/games",
     "/v1/mirror",
     "/v1/files",
@@ -2194,8 +2236,11 @@ const KNOWN: &[&str] = &[
     "/v1/launch",
     "/v1/info",
     "/v1/health",
+    "/v1/repairs",
     "/v1/privacy",
+    "/v1/network",
     "/v1/updates",
+    "/v1/journal",
     "/v1/relay",
     "/v1/launch/choices",
     "/v1/launch/open",
@@ -2259,6 +2304,24 @@ pub mod tests {
         }
         fn sampler(&self) -> Box<dyn Sampler> {
             Box::new(Recorded(0))
+        }
+        fn network(&self, _: &serde_json::Value) -> Result<serde_json::Value, String> {
+            Ok(serde_json::from_str(include_str!("../../protocol/fixtures/network.json")).unwrap())
+        }
+        fn journal(&self) -> serde_json::Value {
+            serde_json::from_str(include_str!("../../protocol/fixtures/journal.json")).unwrap()
+        }
+        fn repairs(
+            &self,
+            command: Option<RepairRequest>,
+            _: Arc<dyn HelperLink>,
+        ) -> Result<Value, String> {
+            let mut value: Value =
+                serde_json::from_str(include_str!("../../protocol/fixtures/repairs.json")).unwrap();
+            if let Some(r) = command {
+                value["active"] = json!(r.action);
+            }
+            Ok(value)
         }
         fn updates(&self) -> Result<serde_json::Value, String> {
             Ok(serde_json::from_str(include_str!("../../protocol/fixtures/updates.json")).unwrap())
@@ -2549,6 +2612,18 @@ pub mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("condition not met in time");
+    }
+
+    #[test]
+    fn network_is_private_and_post_only() {
+        let r = rig();
+        let uri = "/v1/network";
+        assert_eq!(r.send("POST", uri, None, "{}").status, 401);
+        assert_eq!(r.ok("GET", uri, "").status, 405);
+        assert_eq!(r.ok("POST", uri, "bad").status, 400);
+        let v: serde_json::Value =
+            serde_json::from_slice(&r.ok("POST", uri, r#"{"action":"local"}"#).body).unwrap();
+        assert_eq!(v["devices"][0]["ip"], "192.168.1.1");
     }
 
     #[test]
@@ -3370,6 +3445,51 @@ pub mod tests {
             assert_eq!(op, name);
             assert_eq!(*body, json!({"id":choice["id"],"action":choice["action"]}));
         }
+    }
+
+    #[test]
+    fn repairs_only_accept_confirmed_matching_targets() {
+        let r = rig();
+        let path = "/v1/repairs";
+        let dns = include_str!("../../protocol/fixtures/repairs-dns.json");
+        let install = include_str!("../../protocol/fixtures/repairs-install.json");
+        assert_eq!(r.send("POST", path, None, dns).status, 401);
+        assert_eq!(r.ok("POST", path, dns).status, 503);
+        let helper = Arc::new(FakeHelper::default());
+        r.agent.set_helper(Some(helper.clone()));
+        assert_eq!(r.ok("GET", path, "").status, 200);
+        for input in [dns, install] {
+            let response = r.ok("POST", path, input);
+            assert_eq!(response.status, 200);
+            let data: Value = serde_json::from_slice(&response.body).unwrap();
+            assert_eq!(
+                data["active"],
+                serde_json::from_str::<Value>(input).unwrap()["action"]
+            );
+            assert_eq!(
+                r.ok("POST", path, &input.replace("true", "false")).status,
+                400
+            );
+        }
+        for invalid in [
+            dns.replace("dns", "cycle"),
+            dns.replace("dns", "shell"),
+            dns.replace("dns", "install"),
+            install.replace("install", "audio"),
+            install.replace("7b432900cedd0044", "C:\\Windows"),
+            r#"{"action":"scan","confirmed":true,"drive":"D:"}"#.into(),
+            r#"{"action":"audio","confirmed":true,"service":"Arbitrary"}"#.into(),
+        ] {
+            assert_eq!(r.ok("POST", path, &invalid).status, 400);
+        }
+        assert!(
+            helper
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| c.0 == "repairs.check")
+        );
     }
 
     #[test]

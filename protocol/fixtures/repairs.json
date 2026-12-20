@@ -1,0 +1,14 @@
+{
+  "active": null,
+  "last": {"action":"dns","at":1797764699,"ok":true,"message":"Windows cleared the DNS resolver cache."},
+  "drive": "C:",
+  "adapters": [
+    {"id":"127ab6edaa267981","name":"Ethernet","on":true},
+    {"id":"829ee7d3a8821a10","name":"Wi-Fi","on":false}
+  ],
+  "checked": 1797764341,
+  "updates": [
+    {"id":"7b432900cedd0044","title":"Security update for Windows 11","driver":false,"downloaded":true},
+    {"id":"a200bda312400f31","title":"NVIDIA Display 32.0","driver":true,"downloaded":false}
+  ]
+}

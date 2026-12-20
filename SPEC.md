@@ -507,7 +507,9 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   audio and display status. The helper reports IPv4 interfaces. Center pointer moves the cursor to the
   center of the primary monitor. Windows tools chooses light or dark for the user and opens selected
   [Windows Settings pages](https://learn.microsoft.com/en-us/windows/apps/develop/launch/launch-settings).
-  Windows Settings remains responsible for the actual update, driver and notification options.
+  Do not disturb and the automatic gaming rule read and toggle a matching visible control in Windows
+  Settings via UI Automation. Expand the automatic rules on the PC first. An unavailable control, a
+  different foreground window or an unrecognized name prevents the change. See focus.json and 1.48.
 - GET /v1/audit shows the last 100 authenticated change requests in memory for this service session,
   including failed changes, without request bodies or query strings. Pairing and live streams are excluded.
   Settings > Wake another device sends a magic packet through the paired relay for a unicast MAC address.
@@ -520,8 +522,11 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   implement this protocol before the controls appear. Offline, each group shows Needs Omni on the PC.
 - Dashboard keeps the screen on with live measurements and pinned scenes. Couch remote controls media
   and volume. Away mode shows the connection route and offers lock, screen off and speaker mute.
+  Lock and mute requests a lock even if muting fails. Lock when I leave uses a scene triggered by leaving
+  home Wi-Fi. Android can defer detection, and the phone needs an available route to the PC.
 - Settings > Transfer settings exports plain JSON for scenes, shortcuts, pointer speed and two sound
-  preferences. Files may contain private scene text. They exclude pairings and clipboard history. Review
+  preferences, health alerts, Steam profiles and Steam alerts. Watch and Auto require fresh opt-in.
+  Files may contain private scene text. They exclude pairings and clipboard history. Review
   before replacing. Imported scenes receive new IDs and their schedules and automatic triggers stay off.
 
 ### 1.43 Streaming and transfers (M19b, items 92, 93 and 127)
@@ -559,6 +564,118 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 - With PC alerts enabled and the app open, PC health reports a Windows change to battery power and the
   return to mains. A loss of connectivity alone cannot prove a power cut. The optional monitor.mains
   boolean is included when Windows knows the source. Requires PC Agent 1.17.0. Fixture is mains.json.
+
+### 1.46 Game tools and custom commands (items 37, 43, 45, 87, 91 and 135)
+
+- Apps, Game tools lists games from complete Epic manifests and GOG registrations with a local executable
+  under the install directory. GOG launches directly. Commands lists trusted Windows .lnk files the owner
+  places in %LOCALAPPDATA%\PC Agent\Commands. Each launch needs confirmation. A fresh lookup checks the
+  identifier, including shortcut file contents. No executable path or command arguments arrive from the phone.
+- Game Mode opens the Windows Settings page. A visible, enabled, unambiguous Game Mode switch in the Settings
+  process can be read and changed while that page stays in front. The helper checks the resulting toggle state.
+- Stats takes a two-second sample of the current user's foreground app with the optional PresentMon 2.x
+  console executable in Program Files\PresentMon or Program Files\PC Agent. FPS, mean frame interval and
+  P99 use the busiest swap chain. GPU frame time appears when reported. Windows trace permissions are required.
+  After confirmation, Reset graphics driver sends the Windows keyboard shortcut and reports input acceptance.
+- A saved Steam launch profile can mute Discord first. This needs one visible accessible microphone control
+  in Discord. A missing or ambiguous control stops launch. A muted microphone stays muted.
+- Agent 1.17.0. GET /v1/game-tools returns game-tools.json. POST accepts game-tools-run.json,
+  game-tools-reset.json, game-tools-mode.json or a single action of settings or frames. The latter returns
+  game-tools-frames.json. Steam profiles use POST /v1/games as in game-launch-discord.json.
+
+### 1.47 Crash reports, event log, translation and update restarts (items 86, 116, 156 and 172)
+- System > Event log reads paired GET /v1/journal on entry and refresh. The agent summarizes the most recent
+  Windows System and Application warnings and errors (up to 24 per log), five app crashes or hangs and up to
+  five stop codes from the latest 16 restart or bug check records. Reports include time, source, event ID and,
+  where available, app and module names and the recorded code. No raw XML, dump files, arguments or paths.
+  A restart without a stop code is never labeled a blue screen. Records describe reported symptoms and
+  do not establish root cause. The service keeps no journal of its own.
+- Clipboard > Selected text on PC opens the editable draft. Translate with opens the Android text processor
+  chooser with a read-only copy of that draft. The owner chooses an installed translation app. Translation
+  availability and processing, including any network use, depend on that app.
+- While monitoring is active the PC checks the Windows Update restart flag every 30 seconds. It never runs a
+  catalog search in that loop. When true the phone shows a Home reminder, also available on Windows Update.
+  Later hides the Home reminder for one hour on the phone and leaves Windows scheduling alone. Restart now
+  needs confirmation and uses the existing paired restart action. A missing flag means unknown.
+- New PC requests and flags require agent 1.17.0. Fixtures are journal.json, updates.json and update-restart.json.
+
+### 1.48 Windows repairs (M20, items 64 and 108 through 114)
+
+- System, Windows repairs shows one job at a time and its last result. Requests require a paired phone, an
+  unlocked session and confirmation. Explorer restarts in that session only. The service can restart Windows
+  Audio, flush the DNS resolver cache, request and verify a System Restore point, scan the system NTFS volume
+  online or retrim that volume. The tools have fixed arguments and use Windows system paths.
+- Only physical Ethernet and Wi-Fi interfaces are offered. Enable an interface or switch one off for five
+  seconds. Before a cycle starts, a separate recovery process must confirm it is ready to enable the same
+  interface after twelve seconds. Both paths retry. A missing or unsupported device may require local help.
+- Check for updates asks Windows Update Agent to search online. Up to 500 results are inspected. Only
+  software and NVIDIA display drivers without new license prompts or required interaction are offered.
+  Confirm a single listed title to download and install that exact revision. No forced restart or policy
+  changes. Pause and schedule remain in Windows Settings.
+- GET /v1/repairs reads active, last, drive, adapters and eligible updates. POST /v1/repairs takes action,
+  confirmed=true and an opaque listed id only for install, cycle or enable. Jobs continue after disconnect.
+  Requires PC Agent 1.17.0. Fixtures are repairs.json, repairs-dns.json and repairs-install.json.
+
+### 1.49 Network tests, recap and self-test (items 58, 82, 136, 137, 160 and 163)
+
+- Paired POST /v1/network accepts one action per call. PC Agent 1.17.0 runs a single check at a time.
+  The local action reports up to 96 private IPv4 neighbors with hardware addresses. Reachable and cached
+  entries are separate. No network scan occurs. An example response is in network.json.
+- The traffic action samples up to 256 established non-loopback IPv4 TCP connections for a second. Windows
+  extended statistics are enabled for the sample on connections that need them, then disabled again.
+  The phone reports sampled and eligible counts plus the 24 busiest PIDs in bytes per second. UDP, IPv6,
+  local loopback and connections that disappear during sampling are outside the measurement.
+- Ping takes one public IPv4 address in ip. The PC sends five ICMP echoes and returns sent and an array
+  of successful round-trip times in ms. A missing reply can indicate filtering. Speed makes one 8 MiB
+  HTTPS download from speed.cloudflare.com with redirects, cookies and authentication disabled. The
+  measured time includes connection setup. Each test starts only on a tap. Starts are at least 5 seconds apart.
+- While you were away combines Windows errors, crashes and power history since the last successful check
+  for this pairing, up to 32 recent events. The first check covers a day. Source logs can be incomplete.
+- Self-test makes read-only API calls for the service and desktop capabilities and checks the JSON responses.
+  It reports individual errors without issuing power, repair, input or launch requests. Hardware operation
+  and external services still need a real device test.
+
+### 1.50 Pixel Watch controls (item 78)
+- Settings > Phone > Pixel Watch controls is off by default. After the owner enables it and allows notifications,
+  Android posts a dismissible notification on the phone. Wear OS can mirror it to paired watches when the
+  companion app allows notifications from PC. No separate watch app, background polling or automatic enable.
+- Three explicit authenticated notification actions ask the paired phone to Wake, Lock or Mute. Wake uses the
+  existing local magic packet or the paired relay without automatic sign-in. Lock and Mute use the phone's
+  existing pinned PC connection. No credentials, addresses or PC name are included in the notification.
+- Dismissing the notification or turning off the switch revokes its actions. Forgetting or replacing the PC
+  invalidates old buttons. The phone must be reachable, and Android can require an unlock for actions.
+
+### 1.51 Camera Roll (item 106)
+
+- Files, Camera Roll lists local photos newest first. Ask to open Camera sends a request to the unlocked
+  PC. The default answer is No. If accepted on the PC, Windows opens its visible Camera app. The user
+  takes the photo there. PC Agent never operates the shutter or changes camera permissions.
+- Refresh Camera Roll, select a photo, then open it or save to the phone gallery. Camera Roll uses the same
+  local file checks, per-phone IDs and bounded reads as 1.37. It offers no recycling or automatic download.
+- Agent 1.17.0. POST /v1/files with files-camera.json acknowledges a request with 204. Listing with
+  files-camera-list.json returns files-camera-roll.json. Taking a photo is a separate action in Windows.
+
+### 1.52 Android Auto audio (item 79)
+- Settings > Phone > Android Auto audio is off by default. When enabled, the phone exposes one live PC audio
+  item through the platform media browser. The browser checks the Android Auto package, caller UID and
+  system installation on browse and playback requests. It offers no PC controls other than live audio.
+- Connecting and browsing never start playback. Play starts the existing foreground audio stream, including
+  the owner's mute preference. Pause and Stop close it. Disabling access, unpairing or destroying the browser
+  stops a stream it started. Car playback needs a paired, unlocked PC, a default output and agent 1.15.0.
+- All output goes to the car, including private audio. Visibility depends on Android Auto's app eligibility
+  and installation rules. No separate car APK or new server route is needed.
+
+### 1.53 Local input tools (M20, items 121 and 122)
+
+- Windows tools can request a cleaning pause or a short pointer demonstration. Confirm on the phone,
+  then press F8 on the PC keyboard in the foreground notice within 20 seconds. Esc or closing cancels.
+  A physical keyboard input event is required. There is no remote approval command or elevated fallback.
+- Where Windows allows BlockInput, cleaning releases after nine seconds. Ctrl+Alt+Del releases immediately.
+  A visible notice stays on the PC. The pointer demo makes one short horizontal pass, stops on manual
+  movement or loss of focus, never clicks and cannot run continuously.
+- POST /v1/desk requires cleanInput or pointerDemo and confirmed=true. No other fields are accepted for these
+  requests. The optional inputTool field reports the latest local status on refresh. Requires PC Agent
+  1.17.0. Fixtures are clean-input.json and pointer-demo.json.
 
 ### Later, at the owner's word
 

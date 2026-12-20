@@ -143,16 +143,9 @@ owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS
 - M14 Screen plus (agent 1.16.0, SPEC 1.25 to 1.30): mirror demo with tap control, one window, DDC/CI brightness, contrast and input, HDR, refresh,
   resolution, scale, rotation, projection, per-monitor sleep, colour profile, screenshot and recording, wallpaper,
   OCR (26, 28-36, 124, 125, 146, 147). Item 147 lacks public global switches (see DECISIONS). The virtual monitor (27) after the demo, at the owner's word.
-- Combined release in progress, agent 1.17.0. Remote control through PC Relay uses the existing Windows API
-  (SPEC 1.31). M15 implemented windows and layouts, process priority and closing, startup, user-accessible
-  services and tasks, links, standard profile folders and the Game Mode settings page. Remaining work includes
-  native Epic and GOG catalogues, custom commands beyond Start menu shortcuts, Game Mode switching and item 140.
-  M16 implemented text sharing, clipboard, local file browsing, downloads, recycling from Downloads, screenshots,
-  recent files and video viewing (SPEC 1.36 and 1.37). Storage cleanup and scheduled full backups are in SPEC 1.38.
-- Additional combined build work: M17 health, alerts, Windows Update, camera and microphone reports (1.39, 1.44),
-  M18 Steam, game profiles and screen time (1.40), M19 devices, power, Discord, OBS and transfers (1.41, 1.43,
-  1.45), M20 connection status, request history, pointer, theme, other Wake targets and links to settings, M21
-  Omni, dashboard, couch and away modes and settings transfer (1.42). See SPEC for the precise supported subset.
+- Combined release, agent 1.17.0. PC Relay uses the existing Windows API through paired TLS (SPEC 1.31).
+  M15 through M21 are delivered together. The individual capabilities and limits are in SPEC 1.32 to 1.53.
+  The original milestone scope follows. See the delivery notes below for the differences.
 - M15 Apps and processes: launch everywhere, windows and snapping, processes, startup, services, game mode, open
   links, custom commands, close all but the game, free memory, Task Scheduler (37-45, 139, 140, 151).
 - M16 Files and clipboard: clipboard both ways with history, Share to PC, browse drives, last download, open PC
@@ -172,3 +165,26 @@ owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS
   peripheral battery; Pixel Watch, Android Auto, second phone, dashboard, couch and away modes, self-test, agent
   update, settings export (78-80, 128-130, 163-165).
 
+## M15 to M21 delivery notes
+
+- M15 includes Epic, GOG, Steam, local Windows shortcuts, Game Mode and Task Scheduler. A supported API
+  to free standby RAM (140) was not found. No kernel or undocumented calls were added.
+- M16 covers local files, clipboard, downloads, space management, backup and media. M17 counts traffic
+  for established IPv4 TCP connections. Energy and UAH estimates are for the GPU when its driver reports
+  board power. A whole-PC meter is outside the data available to the agent.
+- M18 includes activity since last check, game downloads and profiles, Windows errors, crashes and FPS
+  samples with a local PresentMon 2.x. Mirroring arbitrary Windows toasts (81) requires a packaged app
+  identity and explicit Windows consent for the [notification listener](https://learn.microsoft.com/en-us/windows/uwp/design/shell/tiles-and-notifications/notification-listener).
+  The installed Windows service and desktop helper have no package manifest.
+- M19 supports the device operations in 1.41, 1.43 and 1.45. Camera Roll (106) uses the Windows Camera
+  app and a manual shutter on the PC. Bluetooth connection requests depend on the audio driver.
+- M20 uses named, confirmed repairs. The network adapter is automatically re-enabled after a cycle.
+  Windows handles update pauses and scheduling. NVIDIA drivers must be offered by Windows Update.
+  No arbitrary remote PowerShell terminal (115). The desktop input tools require a person at the PC.
+  [Windows Dynamic Lock](https://learn.microsoft.com/en-us/windows/security/identity-protection/hello-for-business/hello-feature-dynamic-lock)
+  covers locking only. For unlock (66) keep the existing explicit authenticated sign-in flow.
+- M21 includes the Omni client, three phone modes, Watch notification controls, Android Auto live audio,
+  additional paired phones, read-only self-tests and settings transfer. Only the owner's paired relay
+  handles outside access. Lighting, fan and battery data need the other end of the bridge in Omni.
+  A signed agent updater (164) requires signed Windows distribution. This project ships the Windows
+  binaries as private build artifacts and keeps installation manual with UAC.

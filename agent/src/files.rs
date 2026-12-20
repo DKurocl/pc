@@ -20,6 +20,7 @@ pub enum Sort {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Command {
+    Camera {},
     List {
         folder: String,
         sort: Sort,
@@ -42,11 +43,12 @@ pub fn token(s: &str) -> bool {
 impl Command {
     fn valid(&self) -> bool {
         match self {
+            Self::Camera {} => true,
             Self::List { folder, page, .. } => {
                 *page < 1000
                     && (matches!(
                         folder.as_str(),
-                        "home" | "downloads" | "screenshots" | "recent" | "videos"
+                        "home" | "downloads" | "screenshots" | "recent" | "videos" | "camera"
                     ) || token(folder))
             }
             Self::Read { id, .. } => token(id),
@@ -68,7 +70,7 @@ pub fn serve(agent: &Agent, req: &Request, phone: &str) -> Result<Response, Resp
         .map_err(|m| Response::error(409, "files", &m))?;
     match cmd {
         Command::List { .. } => Ok(Response::json(200, &reply)),
-        Command::Recycle { .. } => Ok(Response::empty(204)),
+        Command::Camera {} | Command::Recycle { .. } => Ok(Response::empty(204)),
         Command::Read { .. } => {
             let body = reply["data"]
                 .as_str()
@@ -89,6 +91,8 @@ mod tests {
     use crate::agent::{HelperLink, tests::rig};
     use serde_json::{Value, json};
     use std::sync::Arc;
+    const CAMERA: &str = include_str!("../../protocol/fixtures/files-camera.json");
+    const ROLL: &str = include_str!("../../protocol/fixtures/files-camera-list.json");
     const LIST: &str = include_str!("../../protocol/fixtures/files-list.json");
     const READ: &str = include_str!("../../protocol/fixtures/files-read.json");
     const RECYCLE: &str = include_str!("../../protocol/fixtures/files-recycle.json");
@@ -99,10 +103,14 @@ mod tests {
             assert_eq!(op, "files");
             assert!(!args["phone"].as_str().unwrap().is_empty());
             Ok(match args["command"]["action"].as_str().unwrap() {
+                "list" if args["command"]["folder"] == "camera" => serde_json::from_str(
+                    include_str!("../../protocol/fixtures/files-camera-roll.json"),
+                )
+                .unwrap(),
                 "list" => serde_json::from_str(include_str!("../../protocol/fixtures/files.json"))
                     .unwrap(),
                 "read" => json!({"data":"AAECAw=="}),
-                "recycle" => json!({}),
+                "camera" | "recycle" => json!({}),
                 _ => unreachable!(),
             })
         }
@@ -113,7 +121,7 @@ mod tests {
     fn only_paired_opaque_references_and_confirmed_recycling() {
         let r = rig();
         let path = "/v1/files";
-        for body in [LIST, READ, RECYCLE] {
+        for body in [LIST, READ, RECYCLE, CAMERA, ROLL] {
             assert_eq!(r.send("POST", path, None, body).status, 401);
             assert_eq!(r.ok("POST", path, body).status, 503);
         }
@@ -122,7 +130,12 @@ mod tests {
         assert_eq!(r.ok("POST", path, RECYCLE).status, 204);
         let listing: Value = serde_json::from_slice(&r.ok("POST", path, LIST).body).unwrap();
         assert_eq!(listing["items"][0]["name"], "Report.pdf");
+        assert_eq!(r.ok("POST", path, CAMERA).status, 204);
+        let roll: Value = serde_json::from_slice(&r.ok("POST", path, ROLL).body).unwrap();
+        assert_eq!(roll["items"][0]["recycle"], json!(false));
         for bad in [
+            json!({"action":"camera","capture":true}).to_string(),
+            json!({"action":"camera","uri":"another:"}).to_string(),
             LIST.replace("downloads", "../private"),
             READ.replace("262144", "-1"),
             READ.replace("0123456789abcdef0123456789abcdef", "C:/file.txt"),

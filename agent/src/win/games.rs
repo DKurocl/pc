@@ -186,6 +186,9 @@ fn launch(
     }
     super::mirror::available()?;
     if let Some(p) = profile {
+        if p.discord_mute {
+            super::game_tools::mute_discord()?;
+        }
         super::modes::stable(|| {
             if let Some(hz) = p.hz {
                 super::display::request("display.refresh", &json!({"hz":hz}))?;

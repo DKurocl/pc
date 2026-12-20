@@ -1,0 +1,17 @@
+{
+  "at": 1800000000,
+  "stops": [
+    {"at":1799699400,"source":"Microsoft-Windows-Kernel-Power","id":41,"level":1,"code":159,"app":null,"module":null}
+  ],
+  "crashes": [
+    {"at":1799995600,"source":"Application Error","id":1000,"level":2,"code":3221225477,"app":"Notes.exe","module":"Editor.dll"},
+    {"at":1799973600,"source":"Application Hang","id":1002,"level":2,"code":null,"app":"Player.exe","module":null}
+  ],
+  "system": [
+    {"at":1799997200,"source":"Display","id":4101,"level":3,"code":null,"app":null,"module":null},
+    {"at":1799994500,"source":"disk","id":153,"level":3,"code":null,"app":null,"module":null}
+  ],
+  "apps": [
+    {"at":1799995600,"source":"Application Error","id":1000,"level":2,"code":3221225477,"app":"Notes.exe","module":"Editor.dll"}
+  ]
+}

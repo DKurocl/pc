@@ -186,7 +186,7 @@ fn torrents(args: &Value) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
-fn elements(
+pub(super) fn elements(
     api: &IUIAutomation,
     root: &IUIAutomationElement,
     kind: UIA_CONTROLTYPE_ID,
@@ -206,7 +206,7 @@ fn elements(
     }
 }
 
-fn label(e: &IUIAutomationElement) -> String {
+pub(super) fn label(e: &IUIAutomationElement) -> String {
     unsafe {
         e.CurrentName()
             .map(|v| String::from_utf16_lossy(&v))
@@ -214,7 +214,7 @@ fn label(e: &IUIAutomationElement) -> String {
     }
 }
 
-fn available(e: &IUIAutomationElement, pid: u32) -> bool {
+pub(super) fn available(e: &IUIAutomationElement, pid: u32) -> bool {
     unsafe {
         e.CurrentProcessId().ok() == Some(pid as i32)
             && e.CurrentIsEnabled().is_ok_and(|v| v.as_bool())

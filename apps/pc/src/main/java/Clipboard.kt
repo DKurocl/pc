@@ -261,6 +261,7 @@ internal fun ClipboardPage(ui: Ui, actions: Actions, back: () -> Unit) {
             FamilyButton("Copy to phone", { tools?.toPhone(text) }, glyph = Glyph.CONTENT_COPY, enabled = enabled && fits)
             FamilyButton(if (view.speaking) "Stop reading" else "Read aloud", { tools?.speak(text) },
                 glyph = Glyph.VOLUME_UP, enabled = view.speaking || (enabled && fits))
+            TranslateButton(text, enabled)
         }
         FamilyGroup("History on this phone", listOf(
             { p -> FamilyRow(p, "Save text", "Only text you save is kept, up to 10 entries", enabled = enabled && fits) { tools?.history(text) } },

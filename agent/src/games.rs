@@ -9,6 +9,8 @@ pub struct Profile {
     pub hdr: Option<bool>,
     pub output: Option<String>,
     pub mic_muted: Option<bool>,
+    #[serde(default)]
+    pub discord_mute: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -105,6 +107,7 @@ mod tests {
         assert_eq!(body["games"][0]["id"], "100");
         for text in [
             include_str!("../../protocol/fixtures/game-launch.json"),
+            include_str!("../../protocol/fixtures/game-launch-discord.json"),
             include_str!("../../protocol/fixtures/game-time.json"),
             r#"{"action":"launch","id":"100"}"#,
         ] {

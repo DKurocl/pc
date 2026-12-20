@@ -24,6 +24,8 @@ pub struct Sample {
     pub batteries: Vec<Battery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mains: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_restart: Option<bool>,
 }
 
 /// CPU load in percent between two samples.
@@ -59,6 +61,7 @@ pub fn monitor(prev: &Sample, now: &Sample) -> Monitor {
         uptime: now.tick_ms / 1000,
         batteries: now.batteries.clone(),
         mains: now.mains,
+        update_restart: now.update_restart,
     }
 }
 
@@ -85,6 +88,19 @@ pub fn c_name(buf: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_restart_uses_the_latest_known_status() {
+        let states: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../protocol/fixtures/update-restart.json"))
+                .unwrap();
+        let (a, mut b) = recorded();
+        for state in states {
+            b.update_restart = state["updateRestart"].as_bool();
+            let json = serde_json::to_value(monitor(&a, &b)).unwrap();
+            assert_eq!(json.get("updateRestart"), state.get("updateRestart"));
+        }
+    }
 
     fn recorded() -> (Sample, Sample) {
         let v: Vec<Sample> =

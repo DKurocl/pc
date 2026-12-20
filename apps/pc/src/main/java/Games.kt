@@ -249,12 +249,16 @@ private fun SteamDetails(game: SteamGame, state: PcState, profile: GameProfile?,
         val issue = profile?.issue(state)
         FamilyButton(if (profile == null) "Play on PC" else "Play with profile", { action(GamesAction.Start) },
             Modifier.fillMaxWidth(), kind = ButtonKind.PRIMARY, glyph = Glyph.PLAY_ARROW, enabled = !busy && issue == null)
-        val current = GameProfile.current(state)
+        val current = GameProfile.current(state).copy(discordMute = profile?.discordMute == true)
         val rows = ArrayList<@Composable (RowPlace) -> Unit>()
         if (profile != null) rows += { place -> FamilyRow(place, issue ?: "Applied before launch", profile.description(state)) }
         if (!current.empty && current != profile) rows += { place ->
             FamilyRow(place, if (profile == null) "Save current settings" else "Replace with current settings",
                 current.description(state), enabled = !busy) { action(GamesAction.Profile(current)) }
+        }
+        if (profile != null) rows += { place ->
+            SwitchRow(place, "Mute Discord before launch", "Show the Discord microphone control on the PC. The game waits for mute.",
+                profile.discordMute, enabled = !busy) { action(GamesAction.Profile(profile.copy(discordMute = it))) }
         }
         if (profile != null) rows += { place ->
             FamilyRow(place, "Remove profile", "Play without changing PC settings", enabled = !busy) { action(GamesAction.Profile(null)) }

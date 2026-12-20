@@ -340,6 +340,11 @@ pub fn sample(nvml: Option<&Nvml>, with_batteries: bool) -> Sample {
         gpu: nvml.and_then(Nvml::read),
         batteries: if with_batteries { batteries() } else { vec![] },
         mains: mains(),
+        update_restart: if with_batteries {
+            super::updates::restart_required()
+        } else {
+            None
+        },
     }
 }
 

@@ -55,6 +55,8 @@ impl Handler for HelperHandler {
         };
         match op {
             "mirror" => return super::mirror::request(args),
+            "repairs.check" => return super::mirror::available().map(|_| Value::Null),
+            "repairs.explorer" => return super::repairs::explorer(),
             "privacy" => return super::privacy::read(),
             "cleanup" | "backup" => {
                 super::mirror::available()?;
@@ -111,6 +113,7 @@ impl Handler for HelperHandler {
             "keyboard" => {
                 return serde_json::to_value(super::input::keyboard()).map_err(|e| e.to_string());
             }
+            "game.tools" => return super::game_tools::request(args),
             "games" => return super::games::request(args, &self.audio),
             "processes" => return super::processes::request(args),
             "foreground" => {

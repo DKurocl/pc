@@ -192,6 +192,9 @@ class ProtocolTest {
         val file = SettingsFile(listOf(Scene("abc", "Evening", listOf(Step.Volume(30)))),
             mapOf("*" to listOf(Hotkey("Play", 0, 32))), 1.5f, true, false)
         assertEquals(file, SettingsFile.parse(file.encode().toByteArray()))
+        val extra = file.copy(health = true, profiles = mapOf("730" to GameProfile(144, true, null, false, true).json().toString()), steamAlerts = true)
+        assertEquals(extra, SettingsFile.parse(extra.encode().toByteArray()))
+        assertTrue(runCatching { SettingsFile.parse(extra.encode().replace("730", "-1").toByteArray()) }.isFailure)
         assertTrue(runCatching { SettingsFile.parse(file.encode().replace("volume", "unknown").toByteArray()) }.isFailure)
         assertTrue(runCatching { SettingsFile.parse(ByteArray(1024 * 1024 + 1)) }.isFailure)
     }
@@ -204,6 +207,7 @@ class ProtocolTest {
     }
 
     @Test fun desktopTools() {
+        assertEquals(fixture("focus.json").trim(), focusRule("quiet", true))
         assertEquals(fixture("omni-bridge/set.json").trim(), omniPreset("lighting", "Cinema"))
         assertEquals("Not paired", deskChecks(Json.state(fixture("state.json")), null).toMap()["PC Relay"])
     }

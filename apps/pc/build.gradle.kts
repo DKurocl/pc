@@ -19,8 +19,11 @@ android {
     buildFeatures { compose = true }
     sourceSets.getByName("test").kotlin.srcDir("../../relay/src/test/java/tls")
     testOptions { unitTests.isIncludeAndroidResources = true }
-    // Compress the native path library for each supported ABI in the universal APK.
-    packaging { jniLibs.useLegacyPackaging = true }
+    // Compress DEX for distribution. Android extracts it at install time.
+    packaging {
+        dex.useLegacyPackaging = true
+        jniLibs.useLegacyPackaging = true
+    }
     buildTypes {
         release {
             isMinifyEnabled = true

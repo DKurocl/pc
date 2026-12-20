@@ -95,6 +95,13 @@ class MainActivity : ComponentActivity() {
     private var scene: String? = null
 
     private fun asked(intent: Intent?) {
+        if (intent?.action == android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) {
+            // An exported activity can be launched by any app. Only the trusted car session can start the stream.
+            if (liveAudioQuery(intent.getStringExtra(android.app.SearchManager.QUERY))) remote.offerListening()
+            else messages.show("Try Live PC audio")
+            setIntent(Intent(this, MainActivity::class.java))
+            return
+        }
         if (intent?.action == Intent.ACTION_SEND) {
             remote.clips.share(intent)
             setIntent(Intent(this, MainActivity::class.java))

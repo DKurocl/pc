@@ -135,6 +135,7 @@ data class Monitor(
     val cpuLoad: Int, val memoryUsed: Long, val memoryTotal: Long, val gpu: Gpu?, val disks: List<Disk>,
     val netDown: Long, val netUp: Long, val uptime: Long, val batteries: List<Battery>,
     val mains: Boolean? = null,
+    val updateRestart: Boolean? = null,
 )
 data class Gpu(
     val name: String, val load: Int, val temp: Int, val vramUsed: Long, val vramTotal: Long,
@@ -348,6 +349,7 @@ object Json {
         var cpu = 0; var memUsed = 0L; var memTotal = 0L; var gpu: Gpu? = null; var disks = emptyList<Disk>()
         var down = 0L; var up = 0L; var uptime = 0L; var batteries = emptyList<Battery>()
         var mains: Boolean? = null
+        var updateRestart: Boolean? = null
         r.obj { when (it) {
             "cpuLoad" -> cpu = r.nextInt(); "memoryUsed" -> memUsed = r.nextLong(); "memoryTotal" -> memTotal = r.nextLong()
             "gpu" -> gpu = r.orNull {
@@ -365,13 +367,14 @@ object Json {
             }
             "netDown" -> down = r.nextLong(); "netUp" -> up = r.nextLong(); "uptime" -> uptime = r.nextLong()
             "mains" -> mains = r.orNull { r.nextBoolean() }
+            "updateRestart" -> updateRestart = r.orNull { r.nextBoolean() }
             "batteries" -> batteries = r.list {
                 var name = ""; var level = 0
                 r.obj { k -> when (k) { "name" -> name = r.nextString(); "level" -> level = r.nextInt(); else -> r.skipValue() } }
                 Battery(name, level)
             }
             else -> r.skipValue() } }
-        return Monitor(cpu, memUsed, memTotal, gpu, disks, down, up, uptime, batteries, mains)
+        return Monitor(cpu, memUsed, memTotal, gpu, disks, down, up, uptime, batteries, mains, updateRestart)
     }
 
     fun foreground(text: String): Foreground = org.json.JSONObject(text).let { Foreground(it.getString("exe"), it.getString("name"), it.optString("title")) }

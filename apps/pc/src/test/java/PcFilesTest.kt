@@ -14,6 +14,16 @@ import org.robolectric.annotation.Config
 class PcFilesTest {
     private fun fixture(name: String) = File("../../protocol/fixtures/$name.json").readText()
 
+    @Test fun cameraRequestContainsNoCaptureOrFileTarget() {
+        assertEquals(JSONObject(fixture("files-camera")).toString(), FilesWire.camera())
+        assertEquals(JSONObject(fixture("files-camera-list")).toString(),
+            FilesWire.list(cameraRoll.id, cameraRoll.sort, cameraRoll.page))
+        val photo = FileListing.parse(fixture("files-camera-roll")).items.single()
+        assertTrue(photo.mime.startsWith("image/"))
+        assertFalse(photo.folder)
+        assertFalse(photo.recycle)
+    }
+
     @Test fun onlyIssuedFileIdsGoOnTheWire() {
         val rows = FileListing.parse(fixture("files"))
         val file = rows.items.first()

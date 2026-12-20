@@ -32,7 +32,7 @@ internal const val FILE_BLOCK = 256 * 1024
 internal data class PcItem(val id: String, val name: String, val folder: Boolean, val size: Long, val modified: Long,
     val recycle: Boolean = false) {
     val mime get() = MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())
-        ?: "application/octet-stream"
+        ?: if (name.endsWith(".jpg", true) || name.endsWith(".jpeg", true)) "image/jpeg" else "application/octet-stream"
 }
 
 internal data class FileListing(val items: List<PcItem>, val more: Boolean) {
@@ -53,6 +53,7 @@ internal data class FileListing(val items: List<PcItem>, val more: Boolean) {
 }
 
 internal object FilesWire {
+    fun camera() = Json.obj("action" to "camera")
     fun list(folder: String, sort: String, page: Int) =
         Json.obj("action" to "list", "folder" to folder, "sort" to sort, "page" to page)
     fun read(id: String, offset: Long) = Json.obj("action" to "read", "id" to id, "offset" to offset)

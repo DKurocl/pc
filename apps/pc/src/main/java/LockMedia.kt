@@ -61,6 +61,10 @@ class LockMediaService : Service() {
         if (remote != null) return START_NOT_STICKY
         val s = MediaSession(this, "PC").apply {
             setCallback(object : MediaSession.Callback() {
+                override fun onPlayFromSearch(query: String?, extras: android.os.Bundle?) {
+                    val card = shown?.first ?: return
+                    if (!card.playing && card.canPlayPause && (liveAudioQuery(query) || card.title.equals(query?.trim(), true))) onPlay()
+                }
                 override fun onPlay() { remote?.media(MediaAction.PLAY_PAUSE, null) }
                 override fun onPause() { remote?.media(MediaAction.PLAY_PAUSE, null) }
                 override fun onSkipToNext() { remote?.media(MediaAction.NEXT, null) }

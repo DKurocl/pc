@@ -409,3 +409,31 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   from the game. No private driver settings are written.
 - On the Odyssey G5, Windows returned an empty profile list. The driver reported windowed and full-screen
   G-Sync, application-controlled V-Sync and active VRR. No display changes were made in the hardware tests.
+
+## Game tools
+
+- Launch Epic games through the [official protocol](https://dev.epicgames.com/docs/epic-games-store/protocol-activation).
+  The helper reads installed GOG games from the local registry and opens their main executable without extra arguments.
+  Games requiring Galaxy or a custom command line can instead use an owner-created Windows shortcut.
+- Use the [Windows Settings URI](https://learn.microsoft.com/windows/apps/develop/launch/launch-settings-app)
+  and UI Automation for Game Mode. Only the Settings executable and a recognized switch are accepted.
+- Use [PresentMon console](https://github.com/GameTechDev/PresentMon/blob/main/README-ConsoleApplication.md)
+  in the user session with its own trace name, a foreground process filter and bounded output. Never elevate it.
+  [Microsoft's recovery shortcut](https://support.microsoft.com/en-us/windows/hardware/display-graphics/troubleshooting-blank-screens-in-windows)
+  can briefly blank the display. The phone asks before sending it.
+- Item 140 remains open. No supported public Win32 standby-list purge operation was found.
+  [NtSetSystemInformation](https://learn.microsoft.com/windows/win32/sysinfo/ntsetsysteminformation) does not
+  document the standby purge operation. Do not use private class numbers or trim unrelated process working sets.
+
+## Combined Android and agent build
+
+- Use Android Gradle Plugin DEX and JNI compression for the universal APK. This keeps the package within
+  the existing pixel-apk size budget without dropping ABIs or changing the kit. Android extracts the code
+  at installation. The release workflow checks the packaged ART profile and verifies the signed artifact.
+- The network view uses the Windows neighbor cache and short opt-in measurements. The service does not
+  retain a browsing history. A speed test sends a fixed download request to Cloudflare from the PC.
+- Use the phone's existing scene scheduler for an optional lock on departure. Losing home Wi-Fi can
+  trigger a lock even while the owner is at home. Reaching the PC from outside still requires a paired route.
+- Watch controls use notification actions. Android Auto has one optional live media item through the
+  platform MediaBrowserService, restricted to the installed system Android Auto host. Both stay off until
+  enabled by the owner. Imported settings cannot enable either surface.

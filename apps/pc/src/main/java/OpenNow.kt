@@ -42,7 +42,7 @@ internal fun OpenNowPage(ui: Ui, actions: Actions, back: () -> Unit) {
         FamilyGroup("Settings", listOf({ row ->
             FamilyRow(row, "Game Mode", "Open Windows Settings on the PC") { place = "Game Mode" }
         }))
-        Text("To add a game or custom command, put its shortcut in the Windows Start menu. Choose Program when adding a launch button.",
+        Text("Game tools lists Epic Games, GOG and your own Windows shortcuts. To pin a Start menu shortcut, choose Program when adding a launch button.",
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     place?.let { name ->

@@ -1,4 +1,5 @@
 //! All filesystem access runs with the signed-in user's rights. Requests never carry a path.
+mod camera;
 use crate::files::{CHUNK, Command, PAGE, Sort};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -348,6 +349,12 @@ fn list(phone: &str, folder: &str, sort: Sort, page: u32) -> Result<Value, Strin
             return Ok(issue(phone, roots, false));
         }
         "recent" => recent()?,
+        "camera" => {
+            let path = known(&FOLDERID_CameraRoll).ok_or(UNAVAILABLE)?;
+            let mut photos = directory(&path, false)?;
+            photos.retain(|e| !e.folder && camera::photo(&e.path));
+            photos
+        }
         "downloads" | "screenshots" | "videos" => {
             let id = match folder {
                 "downloads" => FOLDERID_Downloads,
@@ -421,6 +428,10 @@ pub fn request(args: Value) -> Result<Value, String> {
         .filter(|s| !s.is_empty())
         .ok_or(CHANGED)?;
     let cmd: Command = serde_json::from_value(args["command"].clone()).map_err(|_| CHANGED)?;
+    if matches!(cmd, Command::Camera {}) {
+        camera::ask()?;
+        return Ok(json!({}));
+    }
     if let Command::Read { id, offset } = cmd {
         let data = resolve(phone, &id)?.read(offset)?;
         super::mirror::available()?;

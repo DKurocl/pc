@@ -10,8 +10,12 @@ import org.json.JSONObject
 import ua.olex.family.*
 
 const val DESK_AGENT = "1.17.0"
-internal val deskPages = linkedMapOf("maintenance" to "Windows tools", "audit" to "Recent requests", "desk" to "Connection check", "omni" to "Omni", "dashboard" to "Dashboard",
+internal val deskPages = linkedMapOf("recap" to "While you were away", "network" to "Network tests", "selfTest" to "Self-test", "maintenance" to "Windows tools", "audit" to "Recent requests", "desk" to "Connection check", "omni" to "Omni", "dashboard" to "Dashboard",
     "couch" to "Couch remote", "away" to "Away mode")
+
+internal fun focusRule(key: String, on: Boolean? = null) = if (on == null)
+    Json.obj("action" to "notifications", "setting" to key)
+else Json.obj("action" to "notifications", "setting" to key, "enabled" to on)
 
 internal fun omniPreset(group: String, value: String) = Json.obj("action" to "set", "group" to group, "value" to value)
 
@@ -52,16 +56,41 @@ internal fun DeskPage(page: String, ui: Ui, actions: Actions, back: () -> Unit) 
             return@PageScaffold
         }
         when (page) {
+            "recap" -> {
+                if (!agentAtLeast(state.version, DESK_AGENT)) Text("Update PC Agent to $DESK_AGENT or later")
+                else Recap(ui.recap, actions)
+            }
+            "network", "selfTest" -> {
+                if (!agentAtLeast(state.version, DESK_AGENT)) Text("Update PC Agent to $DESK_AGENT or later")
+                else if (page == "network") NetworkTests(ui.network, actions)
+                else SelfTest(ui.checks, actions)
+            }
             "maintenance" -> {
                 if (!enabled) {
                     Text("Unlock the PC and use PC Agent $DESK_AGENT or later")
                     return@PageScaffold
                 }
+                LocalInputTools(state, ui, actions)
                 FamilyGroup("Windows theme", listOf(
                     { row -> FamilyRow(row, "Dark", "Apps and system") { actions.desk(Json.obj("action" to "theme", "light" to false)) } },
                     { row -> FamilyRow(row, "Light", "Apps and system") { actions.desk(Json.obj("action" to "theme", "light" to true)) } },
                 ))
                 Text("Some apps need to reopen before they pick up the new theme.")
+                val focus = (ui.desk as? Fetch.Ready)?.value
+                FamilyGroup("Do not disturb", listOf("quiet" to "Silence notifications", "playing" to "When playing a game").map { (key, title) ->
+                    @Composable { row: RowPlace ->
+                        if (focus?.optString("setting") == key) {
+                            SwitchRow(row, title, "Windows Settings must stay visible", focus.optBoolean("enabled")) {
+                                actions.desk(focusRule(key, it))
+                            }
+                        } else {
+                            FamilyRow(row, title, "Open Windows Settings and read the switch", enabled = ui.desk != Fetch.Loading) {
+                                actions.desk(focusRule(key))
+                            }
+                        }
+                    }
+                })
+                Text("For games, expand the automatic rules in Notifications on the PC first.")
                 FamilyGroup("Open Windows Settings on the PC", listOf(
                     "update" to "Windows Update", "history" to "Update history", "drivers" to "Optional updates",
                     "focus" to "Focus assist", "notifications" to "Notifications"
@@ -119,6 +148,17 @@ internal fun DeskPage(page: String, ui: Ui, actions: Actions, back: () -> Unit) 
                     Text(when (link.via) { Via.HOME -> "Home network"; Via.RELAY -> "PC Relay"; Via.TAILSCALE -> "Tailscale" })
                     Text(if (state.logon.screen != null) "Locked or signed out" else "Desktop is open")
                 }
+                FamilyButton("Lock and mute now", actions::panic, enabled = state.signedIn && state.logon.screen == null)
+                val leaving = ui.scenes.firstOrNull { it.trigger == Trigger.LEAVE && it.steps == listOf(Step.Power(PowerAction.LOCK)) }
+                FamilyGroup("Home Wi-Fi", listOf({ row ->
+                    SwitchRow(row, "Lock when I leave", "Runs a scene when Android detects you left home. May take 15 minutes. Requires a connection to the PC.", leaving != null) {
+                        if (leaving == null) {
+                            val previous = ui.scenes.firstOrNull { it.trigger == null && it.at == null && it.name == "Lock when I leave" && it.steps == listOf(Step.Power(PowerAction.LOCK)) }
+                            actions.saveScene(previous?.copy(trigger = Trigger.LEAVE) ?: Scene(Scenes.newId(), "Lock when I leave", listOf(Step.Power(PowerAction.LOCK)), pinned = false, trigger = Trigger.LEAVE))
+                        }
+                        else actions.saveScene(leaving.copy(trigger = null))
+                    }
+                }))
                 FamilyButton("Lock PC", { actions.power(PowerAction.LOCK) }, enabled = state.signedIn && state.logon.screen == null)
                 FamilyButton("Turn off display", { actions.screen(false) }, enabled = state.display != null)
                 FamilyButton("Mute speakers", { actions.mute(true) }, enabled = state.sound != null)

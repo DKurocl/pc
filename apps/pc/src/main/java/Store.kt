@@ -43,6 +43,8 @@ class Store(context: Context) {
 
     fun save(code: PairCode, token: String, answered: String) {
         prefs.edit {
+            remove("watch_id")
+            remove("car_audio")
             putString("name", code.name).putString("home", code.home).putString("tailscale", code.tailscale)
             .putInt("port", code.port).putString("mac", code.mac).putString("broadcast", code.broadcast)
             .putString("fingerprint", code.fingerprint).putString("last", answered).remove("version")
@@ -75,6 +77,18 @@ class Store(context: Context) {
             else putString("clip_history", seal(org.json.JSONArray(entries).toString()))
         }
     }
+
+    fun lastRecap(pin: String) = prefs.getLong("recap:$pin", 0)
+    fun lastRecap(pin: String, stamp: Long) { prefs.edit { putLong("recap:$pin", stamp) } }
+
+    fun updateReminder() = prefs.getLong("update_reminder", 0L)
+    fun updateReminder(until: Long) { prefs.edit { putLong("update_reminder", until) } }
+
+    fun carAudio() = prefs.getBoolean("car_audio", false)
+    fun carAudio(on: Boolean) { prefs.edit { putBoolean("car_audio", on) } }
+
+    fun watchId() = prefs.getLong("watch_id", 0L)
+    fun watchId(id: Long) { prefs.edit { putLong("watch_id", id) } }
 
     fun healthAlerts() = prefs.getBoolean("health_alerts", false)
     fun healthAlerts(on: Boolean) { prefs.edit { putBoolean("health_alerts", on) } }

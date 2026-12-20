@@ -36,6 +36,18 @@ internal fun pollGames(refresh: () -> Unit): () -> Unit {
     return { handler.removeCallbacks(task) }
 }
 
+internal fun pollRepairs(refresh: () -> Unit): () -> Unit {
+    val handler = Handler(Looper.getMainLooper())
+    val task = object : Runnable {
+        override fun run() {
+            refresh()
+            handler.postDelayed(this, 4000L)
+        }
+    }
+    handler.postDelayed(task, 4000L)
+    return { handler.removeCallbacks(task) }
+}
+
 enum class Via { HOME, TAILSCALE, RELAY }
 
 /** Where the phone stands with the PC. */
@@ -88,6 +100,10 @@ data class Ui(
     /** What the Launch picker offers, read from the PC when the picker opens. */
     val choices: Fetch<LaunchChoices> = Fetch.Off,
     /** The PC info page, read when it opens. */
+    val listenRequest: Int = 0,
+    val recap: Fetch<RecapReport> = Fetch.Off,
+    val network: Fetch<org.json.JSONObject> = Fetch.Off,
+    val checks: Fetch<List<Pair<String, String?>>> = Fetch.Off,
     val audit: Fetch<org.json.JSONObject> = Fetch.Off,
     val desk: Fetch<org.json.JSONObject> = Fetch.Off,
     val storage: Fetch<org.json.JSONObject> = Fetch.Off,
@@ -96,6 +112,7 @@ data class Ui(
     val keyboard: KeyboardState? = null,
     val studio: Map<StudioApp, Fetch<List<StudioItem>>> = emptyMap(),
     val windowsLists: Map<WindowsList, Fetch<List<WindowsItem>>> = emptyMap(),
+    val repairs: Fetch<RepairReport> = Fetch.Off,
     val devices: Fetch<DeviceInventory> = Fetch.Off,
     val monitors: Fetch<List<PcMonitor>> = Fetch.Off,
     val monitorBusy: Boolean = false,
@@ -195,9 +212,14 @@ interface Actions {
     fun studio(app: StudioApp, change: StudioItem?)
     fun windowsList(list: WindowsList, change: WindowsItem?)
     fun restoreSettings(file: SettingsFile)
+    fun network(action: String, ip: String = "")
+    fun recap()
+    fun selfTest()
+    fun panic()
     fun audit()
     fun desk(command: String? = null)
     fun storage(backup: Boolean, command: String? = null)
+    fun repairs(change: RepairChoice?)
     fun devices(change: PcDevice?)
     fun loadMonitors()
     fun setMonitor(id: String, control: String, value: Int)
@@ -288,9 +310,14 @@ interface Actions {
         override fun studio(app: StudioApp, change: StudioItem?) {}
         override fun windowsList(list: WindowsList, change: WindowsItem?) {}
         override fun restoreSettings(file: SettingsFile) {}
+        override fun network(action: String, ip: String) {}
+        override fun recap() {}
+        override fun selfTest() {}
+        override fun panic() {}
         override fun audit() {}
         override fun desk(command: String?) {}
         override fun storage(backup: Boolean, command: String?) {}
+        override fun repairs(change: RepairChoice?) {}
         override fun devices(change: PcDevice?) {}
         override fun loadMonitors() {}
         override fun setMonitor(id: String, control: String, value: Int) {}
@@ -511,6 +538,8 @@ class Remote(
             }
         }
     }
+
+    fun offerListening() = update { it.copy(listenRequest = it.listenRequest + 1) }
 
     override fun scan() = onScan()
 
@@ -1008,10 +1037,42 @@ class Remote(
         store.speed(file.speed)
         store.lockMedia(file.lockMedia)
         store.muteListening(file.mute)
+        file.health?.let { healthAlerts(it) }
+        store.paired()?.let { p ->
+            val games = GameSettings(context, p.fingerprint)
+            file.profiles?.let(games::replaceProfiles)
+            file.steamAlerts?.let { enabled ->
+                if (!games.watch(SteamLibrary(false, emptyList(), false, emptyMap()), enabled))
+                    messages.show("Enable Steam alerts from Games")
+            }
+        }
         update { it.copy(scenes = list, hotkeys = file.keys, speed = file.speed, lockMedia = file.lockMedia) }
         Outside.refresh(context, list)
         Alarms.arm(context, list, before)
         HomeWatch.arm(context, list)
+    }
+
+    override fun network(action: String, ip: String) = fetch({ u, f -> u.copy(network = f) }) { pc ->
+        val body = if (action == "ping") Json.obj("action" to action, "ip" to ip) else Json.obj("action" to action)
+        org.json.JSONObject(String(pc.call("POST", "/v1/network", body, readMs = 26000)))
+    }
+
+    override fun recap() = fetch({ u, f -> u.copy(recap = f) }) { pc ->
+        val pin = checkNotNull(store.paired()).fingerprint
+        val data = org.json.JSONObject(String(pc.call("GET", "/v1/journal")))
+        val result = recentEvents(store.lastRecap(pin), data, pc.history().events)
+        if (store.paired()?.fingerprint == pin) store.lastRecap(pin, result.until)
+        result
+    }
+
+    override fun selfTest() = fetch({ u, f -> u.copy(checks = f) }) { pc ->
+        testCapabilities { path -> pc.call("GET", path, readMs = 4000) }
+    }
+
+    override fun panic() = control("lock the PC") { pc ->
+        val muted = runCatching { pc.mute(true) }.isSuccess
+        pc.power(PowerAction.LOCK)
+        if (!muted) messages.show("Lock requested. Could not mute speakers.")
     }
 
     override fun audit() = fetch({ u, f -> u.copy(audit = f) }) { pc ->
@@ -1027,6 +1088,33 @@ class Remote(
         fetch({ u, f -> u.copy(storage = f) }) { pc ->
             if (command != null) pc.call("POST", path, command)
             org.json.JSONObject(String(pc.call("GET", path)))
+        }
+    }
+
+    private var readingRepairs = false
+    override fun repairs(change: RepairChoice?) {
+        val link = ui.link as? Link.Online ?: return
+        val p = store.paired() ?: return
+        if (!running || readingRepairs || repairIssue(link.state) != null) return
+        val current = (ui.repairs as? Fetch.Ready)?.value
+        if (change != null && current?.allows(change) != true) return
+        readingRepairs = true
+        if (current?.active == null) ui = ui.copy(repairs = Fetch.Loading)
+        work.execute {
+            val result = try {
+                val pc = agent(p, link.address)
+                val call = pc.call(if (change == null) "GET" else "POST", "/v1/repairs", change?.confirmed(), readMs = 12000)
+                Fetch.Ready(parseRepairReport(String(call)))
+            } catch (e: AgentError) {
+                if (e.status == 401) update { it.copy(link = Link.Refused) }
+                Fetch.Failed(e.message)
+            } catch (_: Exception) {
+                Fetch.Failed("The PC may still be working. Refresh after it reconnects.")
+            }
+            main.post {
+                readingRepairs = false
+                if (ui.paired?.fingerprint == p.fingerprint) ui = ui.copy(repairs = result)
+            }
         }
     }
 
@@ -1384,6 +1472,8 @@ class Remote(
 
     override fun unpair() {
         ListenService.stop(context)
+        CarAudio.disable()
+        Watch.off(context)
         val link = ui.link as? Link.Online
         val p = store.paired()
         work.execute {

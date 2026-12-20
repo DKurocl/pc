@@ -81,9 +81,11 @@ internal data class SteamLibrary(val steam: Boolean, val games: List<SteamGame>,
     }
 }
 
-internal data class GameProfile(val hz: Int?, val hdr: Boolean?, val output: String?, val micMuted: Boolean?) {
-    val empty get() = hz == null && hdr == null && output == null && micMuted == null
+internal data class GameProfile(val hz: Int?, val hdr: Boolean?, val output: String?, val micMuted: Boolean?,
+    val discordMute: Boolean = false) {
+    val empty get() = hz == null && hdr == null && output == null && micMuted == null && !discordMute
     fun json() = JSONObject().put("hz", hz).put("hdr", hdr).put("output", output).put("micMuted", micMuted)
+        .apply { if (discordMute) put("discordMute", true) }
     fun issue(s: PcState) = when {
         hz != null && hz != s.display?.refresh && s.display?.rates?.contains(hz) != true -> "Refresh rate unavailable"
         hdr != null && s.display?.hdr == null -> "HDR unavailable"
@@ -93,7 +95,7 @@ internal data class GameProfile(val hz: Int?, val hdr: Boolean?, val output: Str
     }
     fun changes(s: PcState) = GameProfile(hz?.takeUnless { it == s.display?.refresh }, hdr?.takeUnless { it == s.display?.hdr },
         output?.takeUnless { id -> s.sound?.outputs?.any { it.isDefault && it.id == id } == true },
-        micMuted?.takeUnless { it == s.sound?.mic?.muted }).takeUnless { it.empty }
+        micMuted?.takeUnless { it == s.sound?.mic?.muted }, discordMute).takeUnless { it.empty }
 
     companion object {
         fun current(s: PcState) = GameProfile(s.display?.refresh?.takeIf { it > 0 }, s.display?.hdr,
@@ -101,7 +103,8 @@ internal data class GameProfile(val hz: Int?, val hdr: Boolean?, val output: Str
         fun parse(json: String): GameProfile {
             val o = JSONObject(json)
             return GameProfile(if (o.isNull("hz")) null else o.getInt("hz"), if (o.isNull("hdr")) null else o.getBoolean("hdr"),
-                if (o.isNull("output")) null else o.getString("output"), if (o.isNull("micMuted")) null else o.getBoolean("micMuted"))
+                if (o.isNull("output")) null else o.getString("output"), if (o.isNull("micMuted")) null else o.getBoolean("micMuted"),
+                o.optBoolean("discordMute"))
         }
     }
 }
@@ -120,6 +123,22 @@ internal class GameSettings(private val context: Context, private val pin: Strin
     fun profile(id: String) = prefs.getString("game:$pin:$id", null)?.let { runCatching { GameProfile.parse(it) }.getOrNull() }
     fun save(id: String, value: GameProfile?) {
         prefs.edit { putString("game:$pin:$id", value?.json()?.toString()) }
+    }
+
+    fun profiles(): Map<String, String> {
+        val prefix = "game:$pin:"
+        return prefs.all.keys.filter { it.startsWith(prefix) }.mapNotNull { key ->
+            val id = key.removePrefix(prefix)
+            profile(id)?.let { id to it.json().toString() }
+        }.toMap()
+    }
+
+    fun replaceProfiles(values: Map<String, String>) {
+        val old = profiles().keys
+        prefs.edit {
+            for (id in old) remove("game:$pin:$id")
+            for ((id, data) in values) putString("game:$pin:$id", data)
+        }
     }
 
     fun watch(library: SteamLibrary, enabled: Boolean): Boolean {

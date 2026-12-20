@@ -98,6 +98,11 @@ class GalleryTest {
             filesPreview = { FilesContent(folder, Fetch.Ready(shown), file, false, null, null, {}, {}) }
             capture(name, variant)
         }
+        val roll = FileListing.parse(File("../../protocol/fixtures/files-camera-roll.json").readText())
+        filesPreview = { FilesContent(cameraRoll, Fetch.Ready(roll), null, false, null, null, {}, {}) }
+        capture("files-camera-roll", variant)
+        filesPreview = { FilesContent(cameraRoll, Fetch.Ready(roll), roll.items.single(), false, null, null, {}, {}) }
+        capture("files-camera-photo", variant)
         filesShot("files-drives", filesHome)
         filesShot("files-downloads", downloads)
         filesShot("files-open", downloads, listing.items.first())
@@ -455,6 +460,27 @@ class GalleryTest {
         tab("System")
         compose.onNodeWithText("PC info").scrolled()
         capture("online-monitoring", variant)
+        val beforeRepairs = ui
+        val repairReport = parseRepairReport(File("../../protocol/fixtures/repairs.json").readText())
+        ui = ui.copy(link = Link.Online(online.copy(version = REPAIRS_AGENT), Via.HOME, "192.168.31.166"), repairs = Fetch.Ready(repairReport))
+        compose.onNodeWithText("Windows repairs").scrolled().performClick()
+        capture("repairs", variant)
+        compose.onNodeWithText("Ethernet").scrolled().performClick()
+        capture("repairs-adapter", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("NVIDIA Display 32.0").scrolled()
+        capture("repairs-updates", variant)
+        compose.onNodeWithText("NVIDIA Display 32.0").performClick()
+        capture("repairs-install", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Refresh").scrolled()
+        ui = ui.copy(repairs = Fetch.Ready(repairReport.copy(active = "Check Windows drive")))
+        compose.onNodeWithText("In progress on the PC. You can close this page.").scrolled()
+        capture("repairs-running", variant)
+        ui = ui.copy(repairs = Fetch.Failed("Unlock the PC before running a repair."))
+        capture("repairs-error", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        ui = beforeRepairs
         val beforeDevices = ui
         val devices = parseDevices(File("../../protocol/fixtures/devices.json").readText())
         ui = ui.copy(link = Link.Online(online.copy(version = DEVICES_AGENT), Via.HOME, "192.168.31.166"),
@@ -479,9 +505,28 @@ class GalleryTest {
         val desk = org.json.JSONObject(File("../../protocol/fixtures/desk.json").readText())
         for ((route, label) in deskPages) {
             ui = ui.copy(link = Link.Online(online.copy(version = DESK_AGENT), Via.HOME, "192.168.31.166"), desk = Fetch.Ready(desk),
+                recap = Fetch.Ready(recentEvents(0, org.json.JSONObject(File("../../protocol/fixtures/journal.json").readText()), listOf(PowerEvent(1799999999, EventKind.WAKE, By.PHONE, null)))),
+                network = Fetch.Ready(org.json.JSONObject(File("../../protocol/fixtures/network.json").readText())),
+                checks = Fetch.Ready(listOf("Secure connection" to null, "Performance" to null, "Monitor controls" to "No reply")),
                 audit = Fetch.Ready(org.json.JSONObject(File("../../protocol/fixtures/audit.json").readText())))
             compose.onNodeWithText(label).scrolled().performClick()
             capture("desktop-$route", variant)
+            if (route == "maintenance") {
+                for (tool in LocalInputTool.entries) {
+                    compose.onNodeWithText(tool.title).scrolled().performClick()
+                    capture("input-tool-${tool.id}", variant)
+                    compose.onNodeWithText("Cancel").performClick()
+                }
+                val waiting = org.json.JSONObject(desk.toString()).put("inputTool", "Press F8 in the PC window within 20 seconds. Esc cancels.")
+                ui = ui.copy(desk = Fetch.Ready(waiting))
+                compose.onNodeWithText("Check result").scrolled()
+                capture("input-tools-waiting", variant)
+            }
+            if (route == "maintenance") {
+                ui = ui.copy(desk = Fetch.Ready(org.json.JSONObject(File("../../protocol/fixtures/focus.json").readText())))
+                compose.onNodeWithText("Silence notifications").scrolled()
+                capture("desktop-focus", variant)
+            }
             if (route == "omni") {
                 val presets = org.json.JSONObject(File("../../protocol/fixtures/omni-bridge/state.json").readText())
                 ui = ui.copy(desk = Fetch.Ready(org.json.JSONObject().put("omni", presets)))
@@ -524,6 +569,11 @@ class GalleryTest {
         compose.onNodeWithContentDescription("Settings").performClick()
         capture("settings", variant)
         ui = ui.copy(lockMedia = true)
+        compose.onNodeWithText("PC media on the lock screen").scrolled()
+        compose.onNodeWithText("Pixel Watch controls").scrolled()
+        capture("settings-watch", variant)
+        compose.onNodeWithText("Android Auto audio").scrolled()
+        capture("settings-auto", variant)
         compose.onNodeWithText("PC media on the lock screen").scrolled()
         capture("settings-phone", variant)
         compose.onNodeWithText("Transfer settings").scrolled().performClick()
@@ -693,6 +743,48 @@ class GalleryTest {
         capture("scan-refused", variant)
     }
 
+    private fun journal(variant: String, dark: Boolean, scale: Float) {
+        val events = windowsReport(WindowsReport.JOURNAL, File("../../protocol/fixtures/journal.json").readText())
+        val updates = windowsReport(WindowsReport.UPDATES, File("../../protocol/fixtures/updates.json").readText())
+        val text = ClipText.reply(File("../../protocol/fixtures/clipboard.json").readText())
+        var screen by mutableStateOf("journal")
+        val state = fixture("state.json").copy(version = REPORTS_AGENT)
+        val ui = Ui(paired, Link.Online(state, Via.HOME, "192.168.31.166"), atHome = true, clips = ClipView(text))
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                FamilyTheme(dark = dark) {
+                    Surface(Modifier.fillMaxSize(), color = Surfaces.page) {
+                        when (screen) {
+                            "journal" -> WindowsReportContent(WindowsReport.JOURNAL, Fetch.Ready(events), {}, {})
+                            "updates" -> WindowsReportContent(WindowsReport.UPDATES, Fetch.Ready(updates), {}, {})
+                            else -> ClipboardPage(ui, Actions.None, {})
+                        }
+                    }
+                }
+            }
+        }
+        capture("event-log", variant)
+        compose.onNodeWithText("System").scrolled().performClick()
+        compose.onNodeWithText("Windows had to retry a disk operation").scrolled()
+        capture("event-log-system", variant)
+        screen = "updates"
+        compose.onNodeWithText("Restart now").scrolled()
+        capture("restart-required", variant)
+        compose.onNodeWithText("Restart now").performClick()
+        capture("restart-confirm", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        screen = "clipboard"
+        compose.onNodeWithText("Translate with").scrolled()
+        capture("translate", variant)
+    }
+
+    @Test fun journalLight() = journal("light", false, 1f)
+    @Test fun journalDark() = journal("dark", true, 1f)
+    @Test fun journalLargeLight() = journal("light-200", false, 2f)
+    @Test fun journalLargeDark() = journal("dark-200", true, 2f)
+
+
     private fun reports(variant: String, dark: Boolean, scale: Float) {
         val activity = windowsReport(WindowsReport.PRIVACY, File("../../protocol/fixtures/privacy.json").readText())
         val updates = windowsReport(WindowsReport.UPDATES, File("../../protocol/fixtures/updates.json").readText())
@@ -776,13 +868,17 @@ class GalleryTest {
     private fun games(variant: String, dark: Boolean, scale: Float) {
         val library = SteamLibrary.parse(File("../../protocol/fixtures/games.json").readText())
         val state = fixture("state.json").copy(version = GAMES_AGENT)
+        val tools = GameTools.parse(File("../../protocol/fixtures/game-tools.json").readText())
+        val sample = FrameSample.parse(File("../../protocol/fixtures/game-tools-frames.json").readText())
+        var showTools by mutableStateOf(false)
         var selected by mutableStateOf<String?>(null)
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
                 FamilyTheme(dark = dark) {
                     Surface(Modifier.fillMaxSize(), color = Surfaces.page) {
-                        GamesContent(state, library, selected, GameProfile.current(state).copy(hz = 120, micMuted = true),
+                        if (showTools) GameToolsContent(tools, sample, true, state.monitor?.gpu, false, null, {}, {})
+                        else GamesContent(state, library, selected, GameProfile.current(state).copy(hz = 120, micMuted = true, discordMute = true),
                             false, false, null, { selected = null }) { if (it is GamesAction.Pick) selected = it.id }
                     }
                 }
@@ -796,6 +892,17 @@ class GalleryTest {
         capture("game-downloads", variant)
         compose.onNodeWithText("Time").scrolled().performClick()
         capture("game-time", variant)
+        showTools = true
+        capture("game-tools", variant)
+        compose.onNodeWithText("Commands").scrolled().performClick()
+        capture("game-commands", variant)
+        compose.onNodeWithText("Set up my desk").scrolled().performClick()
+        capture("game-command-confirm", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Stats").scrolled().performClick()
+        capture("game-stats", variant)
+        compose.onNodeWithText("Reset graphics driver").scrolled().performClick()
+        capture("game-reset-confirm", variant)
     }
 
     @Test fun gamesLight() = games("light", false, 1f)

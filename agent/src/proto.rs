@@ -28,6 +28,42 @@ pub struct WindowsItemAction {
     pub confirmed: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RepairAction {
+    Explorer,
+    Audio,
+    Dns,
+    Restore,
+    Scan,
+    Trim,
+    Cycle,
+    Enable,
+    CheckUpdates,
+    Install,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepairRequest {
+    pub action: RepairAction,
+    pub confirmed: bool,
+    #[serde(default)]
+    pub id: String,
+}
+
+impl RepairRequest {
+    pub fn valid(&self) -> bool {
+        self.confirmed
+            && match self.action {
+                RepairAction::Install | RepairAction::Cycle | RepairAction::Enable => {
+                    self.id.len() == 16 && self.id.bytes().all(|b| b.is_ascii_hexdigit())
+                }
+                _ => self.id.is_empty(),
+            }
+    }
+}
+
 pub const PORT: u16 = 47600;
 pub const SERVICE_TYPE: &str = "_pcagent._tcp";
 pub const QR_SCHEME: &str = "pcagent";
@@ -382,6 +418,8 @@ pub struct Monitor {
     pub batteries: Vec<Battery>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mains: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_restart: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]

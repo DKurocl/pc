@@ -29,6 +29,7 @@ windows = { version = "0.101", features = [
   "Win32_Graphics_Printing",
   "Win32_Media_KernelStreaming",
   "Win32_Devices_Bluetooth",
+  "Win32_System_Wmi",
   "Win32_System_UpdateAgent",
   "Win32_Networking_WinHttp",
   "Win32_System_Services",

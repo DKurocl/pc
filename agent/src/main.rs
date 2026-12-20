@@ -7,6 +7,7 @@ mod agent;
 mod audio_stream;
 mod clipboard;
 mod files;
+mod game_tools;
 mod games;
 mod health;
 mod history;
@@ -93,6 +94,7 @@ pub fn log(line: &str) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
+        Some("restore-network") if args.len() == 2 => win::repairs::restore_adapter(&args[1]),
         Some("service") => win::service::dispatch(),
         Some("helper") => win::helper::run(),
         Some("install") => win::install::install(),

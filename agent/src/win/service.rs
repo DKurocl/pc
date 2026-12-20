@@ -84,6 +84,19 @@ impl System for WinSystem {
     fn set_wake_device(&self, name: &str, armed: bool) -> Result<(), String> {
         super::history::set_wake_device(name, armed)
     }
+    fn network(&self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        super::network_report::request(args)
+    }
+    fn journal(&self) -> serde_json::Value {
+        super::journal::read()
+    }
+    fn repairs(
+        &self,
+        command: Option<crate::proto::RepairRequest>,
+        helper: Arc<dyn crate::agent::HelperLink>,
+    ) -> Result<Value, String> {
+        super::repairs::request(command, helper)
+    }
     fn updates(&self) -> Result<serde_json::Value, String> {
         super::updates::read()
     }

@@ -65,6 +65,11 @@ class ListenService : Service() {
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
+        val car = intent?.getBooleanExtra("car", false) == true
+        if (car && (!CarAudio.requested() || !Store(this).carAudio())) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CHANNEL, "PC audio", NotificationManager.IMPORTANCE_LOW))
         startForeground(NOTE, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -73,10 +78,10 @@ class ListenService : Service() {
             return START_NOT_STICKY
         }
         running = true
-        status = Listening(active = true)
+        publish(Listening(active = true))
         Thread({
             val failure = try {
-                play(host)
+                play(host, car)
                 "The PC stopped sending audio"
             } catch (e: AgentError) {
                 e.message
@@ -88,10 +93,12 @@ class ListenService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun play(host: String) {
+    private fun play(host: String, car: Boolean) {
         val store = Store(this)
         val p = store.paired() ?: return
-        val agent = store.pc(p, host)
+        val address = if (car) CarAudio.address(this, store, p) else host
+        if (!running || (car && !store.carAudio())) return
+        val agent = store.pc(p, address)
         val c = agent.audio(store.muteListening())
         connection.set(c)
         var track: AudioTrack? = null
@@ -115,7 +122,7 @@ class ListenService : Service() {
                     track = output
                     output.play()
                     current = rate
-                    main.post { if (running) status = Listening(true, rate) }
+                    main.post { if (running) publish(Listening(true, rate)) }
                 }
                 var sent = 0
                 while (running && sent < pcm.size) {
@@ -141,7 +148,7 @@ class ListenService : Service() {
     }
 
     private fun finish(error: String? = null) {
-        status = Listening(failure = error)
+        publish(Listening(failure = error))
         release()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -155,7 +162,7 @@ class ListenService : Service() {
     }
 
     override fun onDestroy() {
-        if (running) status = Listening()
+        if (running) publish(Listening())
         release()
         super.onDestroy()
     }
@@ -166,9 +173,14 @@ class ListenService : Service() {
         internal var status by mutableStateOf(Listening())
             private set
 
-        fun start(context: Context, host: String) {
-            runCatching { context.startForegroundService(Intent(context, ListenService::class.java).putExtra("host", host)) }
-                .onFailure { status = Listening(failure = "Could not start playback") }
+        private fun publish(value: Listening) {
+            status = value
+            CarAudio.changed(value)
+        }
+
+        fun start(context: Context, host: String, car: Boolean = false) {
+            runCatching { context.startForegroundService(Intent(context, ListenService::class.java).putExtra("host", host).putExtra("car", car)) }
+                .onFailure { publish(Listening(failure = "Could not start playback")) }
         }
 
         fun stop(context: Context) { context.stopService(Intent(context, ListenService::class.java)) }

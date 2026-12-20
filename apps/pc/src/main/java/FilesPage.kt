@@ -28,13 +28,15 @@ import ua.olex.family.*
 
 internal data class PcFolder(val id: String, val title: String, val sort: String = "name", val page: Int = 0)
 internal val filesHome = PcFolder("home", "Files")
+internal val cameraRoll = PcFolder("camera", "Camera Roll", "newest")
 private val places = listOf(PcFolder("downloads", "Downloads", "newest"), PcFolder("recent", "Recent files", "newest"),
-    PcFolder("screenshots", "Screenshots", "newest"), PcFolder("videos", "Videos", "newest"))
+    PcFolder("screenshots", "Screenshots", "newest"), PcFolder("videos", "Videos", "newest"), cameraRoll)
 private val sorts = linkedMapOf("name" to "Name", "newest" to "Newest", "largest" to "Largest")
 
 internal sealed interface FileEvent {
     data class Browse(val folder: PcFolder, val push: Boolean) : FileEvent
     data class Pick(val file: PcItem) : FileEvent
+    data object Camera : FileEvent
     data object Open : FileEvent
     data object Save : FileEvent
     data object Recycle : FileEvent
@@ -108,13 +110,27 @@ internal fun FilesPage(ui: Ui, back: () -> Unit) {
                     }
                     is FileEvent.Pick -> selected = event.file
                     FileEvent.Refresh -> refresh++
+                    FileEvent.Camera -> if (folder.id == cameraRoll.id && file == null) {
+                        transfer = scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { agent.value.files(FilesWire.camera()) }
+                                note = "Answer the request on the PC. After taking a photo, refresh and select it."
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                note = (e as? AgentError)?.message ?: "Check the Camera request on the PC."
+                            } finally {
+                                transfer = null
+                            }
+                        }
+                    }
                     FileEvent.Open -> if (file != null) {
                         runCatching { PcFileProvider.open(context, paired, link.address, file) }
                             .onFailure { note = "No viewer available. Save the file to Downloads instead." }
                     }
                     FileEvent.Save, FileEvent.Recycle -> if (file != null) {
                         val saving = event == FileEvent.Save
-                        val photos = folder.id == "screenshots" && file.mime.startsWith("image/")
+                        val photos = (folder.id == "screenshots" || folder.id == cameraRoll.id) && file.mime.startsWith("image/")
                         progress = if (saving) 0L else null
                         transfer = scope.launch {
                             try {
@@ -164,7 +180,7 @@ internal fun FilesContent(folder: PcFolder, result: Fetch<FileListing>, file: Pc
     }) {
         if (note != null) HeroCard { Text(note, style = MaterialTheme.typography.bodyLarge) }
         if (file != null) {
-            val photos = folder.id == "screenshots" && file.mime.startsWith("image/")
+            val photos = (folder.id == "screenshots" || folder.id == cameraRoll.id) && file.mime.startsWith("image/")
             val video = file.mime.startsWith("video/")
             HeroCard {
                 Text(file.name, style = MaterialTheme.typography.titleLarge)
@@ -185,9 +201,15 @@ internal fun FilesContent(folder: PcFolder, result: Fetch<FileListing>, file: Pc
             ))
             return@PageScaffold
         }
+        if (folder.id == cameraRoll.id) {
+            if (note == null) Text("Approve on the PC and take the photo in Windows Camera. Refresh here to choose a photo.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            FamilyButton("Ask to open Camera", { send(FileEvent.Camera) }, Modifier.fillMaxWidth(),
+                glyph = Glyph.IMAGE, enabled = !busy)
+        }
         if (home) FamilyGroup("On the PC", places.map { location ->
             { place: RowPlace -> FamilyRow(place, location.title, null, leading = {
-                EntryIcon(when (location.id) { "recent" -> Glyph.HISTORY; "screenshots" -> Glyph.IMAGE
+                EntryIcon(when (location.id) { "recent" -> Glyph.HISTORY; "screenshots", "camera" -> Glyph.IMAGE
                     "videos" -> Glyph.MOVIE; else -> Glyph.DOWNLOAD })
             }) { send(FileEvent.Browse(location, true)) } }
         })

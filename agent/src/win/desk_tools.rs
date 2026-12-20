@@ -121,9 +121,14 @@ pub fn request(args: Value) -> Result<Value, String> {
             super::launch::open(page)?;
             omni(None).ok()
         }
+        Some("notifications") => return super::game_tools::mode::notifications(&args),
         Some("theme") => {
             theme(args["light"].as_bool().ok_or("Choose a theme")?)?;
             omni(None).ok()
+        }
+        Some("cleanInput" | "pointerDemo") => {
+            super::input_tools::start(&args)?;
+            None
         }
         Some("cursor") => {
             use windows::Win32::UI::WindowsAndMessaging::{
@@ -149,7 +154,7 @@ pub fn request(args: Value) -> Result<Value, String> {
             })
         })
         .collect::<Vec<_>>();
-    Ok(json!({"adapters":adapters,"omni":state}))
+    Ok(json!({"adapters":adapters,"omni":state,"inputTool":super::input_tools::last()}))
 }
 
 #[cfg(test)]

@@ -52,6 +52,9 @@ import ua.olex.family.*
 @Composable
 fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Modifier, now: () -> Long = { System.currentTimeMillis() / 1000 }) {
     var page by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(ui.listenRequest) {
+        if (ui.listenRequest > 0) page = "listen"
+    }
     LaunchedEffect(ui.clips.shared, ui.clips.serial) {
         if (ui.clips.shared && ui.paired != null) {
             page = "clipboard"
@@ -131,6 +134,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "refresh" -> RefreshPage(ui, actions, back)
                 "modes" -> ModesPage(ui, actions, back)
                 "games" -> GamesPage(ui, back)
+                "game-tools" -> GameToolsPage(ui, back)
                 "processes" -> ProcessesPage(ui, actions, back, null, selectProcess)
                 "process" -> ProcessesPage(ui, actions, back, processId, selectProcess, review = { page = "process-review" })
                 "process-review" -> ProcessesPage(ui, actions, back, processId, selectProcess, cleanup = true)
@@ -152,14 +156,16 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "studio-qbt" -> StudioPage(StudioApp.QBT, ui, actions, back)
                 "launch" -> LaunchPage(ui, actions, { page = "launch-add" }, back)
                 "launch-add" -> LaunchAddPage(ui, actions, back)
-                "maintenance", "audit", "desk", "omni", "dashboard", "couch", "away" -> DeskPage(key, ui, actions, back)
+                "recap", "network", "selfTest", "maintenance", "audit", "desk", "omni", "dashboard", "couch", "away" -> DeskPage(key, ui, actions, back)
                 "cleanup", "backup" -> StoragePage(ui, actions, key == "backup", back)
                 "files" -> FilesPage(ui, back)
                 "clipboard" -> ClipboardPage(ui, actions, back)
+                "repairs" -> RepairsPage(ui, actions, back)
                 "devices" -> DevicesPage(ui, actions, back)
                 "health" -> HealthPage(ui, actions, back)
                 "privacy" -> WindowsReportPage(WindowsReport.PRIVACY, ui, back)
-                "updates" -> WindowsReportPage(WindowsReport.UPDATES, ui, back)
+                "updates" -> WindowsReportPage(WindowsReport.UPDATES, ui, back, actions)
+                "journal" -> WindowsReportPage(WindowsReport.JOURNAL, ui, back)
                 "info" -> InfoPage(ui, actions, back)
                 "wake-other" -> WakeDevicePage(actions, back)
                 "transfer" -> SettingsFilePage(ui, actions, back)
@@ -255,6 +261,7 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
                             for (line in state.wake.missing) Text(line, color = warn.ink, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
+                    HomeUpdateWarning(state, actions, now)
                     PowerGroup(state, actions, open)
                     TimerGroup(state.timer, actions, now, open)
                 }
@@ -276,6 +283,7 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
             if (tabShown == Tab.SYSTEM) FamilyGroup(null, listOf(
                 { place -> FamilyRow(place, "Storage cleanup", "Large folders, temporary files and Recycle Bin", leading = { EntryIcon(Glyph.DELETE) }) { open("cleanup") } },
                 { place -> FamilyRow(place, "Daily backup", "Copy a folder to another drive", leading = { EntryIcon(Glyph.STORAGE) }) { open("backup") } },
+                { place -> FamilyRow(place, "Windows repairs", repairIssue(state) ?: "Explorer, audio, DNS, disks and updates", leading = { EntryIcon(Glyph.SETTINGS) }) { open("repairs") } },
                 { place -> FamilyRow(place, "PC devices", devicesIssue(state) ?: "Bluetooth, UPS, printers and displays", leading = { EntryIcon(Glyph.BLUETOOTH) }) { open("devices") } },
                 { place -> FamilyRow(place, "Files", "Drives, downloads, screenshots and videos", leading = { EntryIcon(Glyph.STORAGE) }) { open("files") } },
                 { place -> FamilyRow(place, "Clipboard", "Copy text between the PC and phone", leading = { EntryIcon(Glyph.CONTENT_PASTE) }) { open("clipboard") } },
@@ -704,6 +712,10 @@ internal fun uptime(s: Long): String = when {
 @Composable
 private fun MonitorGroup(state: PcState, open: (String) -> Unit) {
     val m = state.monitor
+    val journal = @Composable { place: RowPlace ->
+        FamilyRow(place, "Event log", WindowsReport.JOURNAL.issue(state) ?: "Crashes, blue screens and Windows warnings",
+            leading = { EntryIcon(Glyph.HISTORY) }) { open("journal") }
+    }
     val privacy = @Composable { place: RowPlace ->
         FamilyRow(place, "Camera and microphone", WindowsReport.PRIVACY.issue(state) ?: "Apps Windows reports as active",
             leading = { EntryIcon(Glyph.MIC) }) { open("privacy") }
@@ -721,7 +733,7 @@ private fun MonitorGroup(state: PcState, open: (String) -> Unit) {
         FamilyRow(place, "PC info", "Processor, graphics, board, memory and Windows", leading = { EntryIcon(Glyph.INFO) }) { open("info") }
     }
     if (m == null) {
-        FamilyGroup("Monitoring", listOf(health, privacy, updates, top, info))
+        FamilyGroup("Monitoring", listOf(health, journal, privacy, updates, top, info))
         return
     }
     GroupTitle("Monitoring")
@@ -744,7 +756,7 @@ private fun MonitorGroup(state: PcState, open: (String) -> Unit) {
         }
     } + m.batteries.map { b ->
         @Composable { place: RowPlace -> FamilyRow(place, b.name, "${b.level} % charged", leading = { EntryIcon(Glyph.BATTERY_FULL) }) }
-    } + health + privacy + updates + top + info
+    } + health + journal + privacy + updates + top + info
     FamilyGroup(null, rows)
 }
 
@@ -827,6 +839,9 @@ private fun LaunchGroup(state: PcState, actions: Actions, open: (String) -> Unit
     }))
     FamilyGroup(null, listOf({ place ->
         FamilyRow(place, "Games", "Steam, downloads and screen time", leading = { EntryIcon(Glyph.PLAY_ARROW) }) { open("games") }
+    }))
+    FamilyGroup(null, listOf({ place ->
+        FamilyRow(place, "Game tools", "Epic Games, GOG, commands and frame rate", leading = { EntryIcon(Glyph.SPEED) }) { open("game-tools") }
     }))
     FamilyGroup(null, listOf({ place -> ProcessEntry(place, "Processes", open) }))
     FamilyGroup(null, listOf({ place ->
@@ -1101,6 +1116,8 @@ private fun SettingsPage(ui: Ui, actions: Actions, open: (String) -> Unit, back:
         (ui.link as? Link.Online)?.state?.logon?.let { logon -> SignInGroup(logon, actions) { open("logon-password") } }
         FamilyGroup("Phone", listOf(
             { place -> FamilyRow(place, "Transfer settings", "Export or import scenes and shortcuts", leading = { EntryIcon(Glyph.STORAGE) }) { open("transfer") } },
+            { place -> WatchSetting(place) },
+            { place -> CarSetting(place) },
             { place -> SwitchRow(place, "PC media on the lock screen", "While the PC plays and PC is closed: what plays, with pause and skip",
                 ui.lockMedia) { actions.lockMedia(it) } },
         ))
