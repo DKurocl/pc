@@ -101,6 +101,7 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "hotkeys" -> HotkeysPage(ui, actions, { page = it }, back)
                 "hotkey-add" -> HotkeyAddPage(ui, actions, back)
                 "deck" -> DeckPage(ui, actions, { page = it }, back)
+                "presenter" -> PresenterPage(ui, actions, back)
                 "apps" -> AppsPage(ui, actions, back)
                 "launch" -> LaunchPage(ui, actions, { page = "launch-add" }, back)
                 "launch-add" -> LaunchAddPage(ui, actions, back)
@@ -208,6 +209,7 @@ private fun HomePage(ui: Ui, actions: Actions, messages: Messages, now: () -> Lo
                         { place -> FamilyRow(place, "Keyboard", "Type in any language, plus the keys a phone lacks", leading = { EntryIcon(Glyph.KEYBOARD) }) { open("keyboard") } },
                         { place -> FamilyRow(place, "Shortcuts", "For the app in front, and your own", leading = { EntryIcon(Glyph.ADS_CLICK) }) { open("hotkeys") } },
                         { place -> FamilyRow(place, "Deck", "Scenes and your shortcuts as big buttons", leading = { EntryIcon(Glyph.APPS) }) { open("deck") } },
+                        { place -> FamilyRow(place, "Presenter", "Turn slides, with the volume keys too", leading = { EntryIcon(Glyph.ARROW_FORWARD) }) { open("presenter") } },
                     ))
                 }
                 Tab.SCREEN -> DisplayGroup(state, actions, open)
@@ -827,6 +829,12 @@ private fun TouchpadPage(ui: Ui, actions: Actions, back: () -> Unit) {
     pad.speed = ui.speed
     pad.pinch = agentAtLeast((ui.link as? Link.Online)?.state?.version, HOLD_AGENT)
     var speed by remember { mutableFloatStateOf(ui.speed) }
+    var pointing by rememberSaveable { mutableStateOf(false) }
+    var volumeKeys by rememberSaveable { mutableStateOf(false) }
+    val ready = ui.input == InputStatus.Ready
+    GyroPointer(pointing && ready, speed, actions::input)
+    TakeVolumeKeys(volumeKeys) { up -> if (ready) actions.input(Input.Key(0, if (up) 0xaf else 0xae)) }
+    val gyro = hasGyro()
     PageScaffold("Touchpad", back) {
         InputStatusCard(ui, actions)
         TouchpadSurface("One finger moves, a tap clicks, hold then move drags. Two fingers scroll or pinch to zoom; a two-finger tap is a right click. Three fingers: up for Task view, down for the desktop, sideways to switch apps.",
@@ -839,6 +847,9 @@ private fun TouchpadPage(ui: Ui, actions: Actions, back: () -> Unit) {
         FamilyGroup(null, listOf(
             { place -> SliderRow(place, "Pointer speed", "%.1f x".format(speed), speed, { speed = (it * 10).roundToInt() / 10f },
                 range = 0.5f..4f, onChangeFinished = { actions.speed(speed) }) },
+            { place -> SwitchRow(place, "Point with the phone", if (gyro) "Turn the phone to move the pointer; tap the pad to click" else "This phone has no gyroscope",
+                pointing, enabled = gyro) { pointing = it } },
+            { place -> SwitchRow(place, "Volume keys", "The phone's volume keys turn the PC's volume", volumeKeys) { volumeKeys = it } },
         ))
     }
 }
@@ -878,6 +889,7 @@ private fun KeyboardPage(ui: Ui, actions: Actions, back: () -> Unit) {
             val t = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
             if (t.isNotEmpty()) actions.input(Input.Text(t))
         }, Modifier.fillMaxWidth(), kind = ButtonKind.TONAL, glyph = Glyph.CONTENT_PASTE, enabled = ready)
+        SpeakButton(ready) { actions.input(Input.Text(it)) }
         GroupTitle("Hold for the next key")
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((label, bit) in modifierKeys) FamilyChip(label, mods and bit != 0, { mods = mods xor bit })

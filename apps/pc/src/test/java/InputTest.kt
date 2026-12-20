@@ -127,6 +127,18 @@ class InputTest {
         assertEquals(emptyList<Input>(), sent)
     }
 
+    @Test fun theGyroDropsTremorAndCarriesParts() {
+        val g = Gyro(1f)
+        assertEquals(null, g.step(0.02f, -0.02f, 0.02f))
+        // Turning right (negative yaw) at 0.5 rad/s for 0.1 s moves the pointer 60 px right.
+        assertEquals(Input.Move(60, 0), g.step(-0.5f, 0f, 0.1f))
+        // 0.4 px three times carries over into one pixel on the third.
+        assertEquals(null, g.step(0f, -0.1f, 0.4f / 120f))
+        assertEquals(null, g.step(0f, -0.1f, 0.4f / 120f))
+        assertEquals(Input.Move(0, 1), g.step(0f, -0.1f, 0.4f / 120f))
+        assertEquals("1:05", showClock(65)); assertEquals("1:00:01", showClock(3601))
+    }
+
     @Test fun anOlderAgentGetsNoPinch() {
         val (p, sent) = pad()
         p.pinch = false

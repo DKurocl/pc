@@ -32,6 +32,19 @@ class MainActivity : ComponentActivity() {
         remote.stop(); remote.start()
     }
 
+    // A page that took the volume keys (Presenter, Touchpad) gets them before Android changes the phone's volume.
+    private fun volumeKey(code: Int) = VolumeKeys.handler != null &&
+        (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (!volumeKey(keyCode)) return super.onKeyDown(keyCode, event)
+        VolumeKeys.handler?.invoke(keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP)
+        return true
+    }
+
+    override fun onKeyUp(keyCode: Int, event: android.view.KeyEvent): Boolean =
+        volumeKey(keyCode) || super.onKeyUp(keyCode, event)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

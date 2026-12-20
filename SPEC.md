@@ -240,6 +240,15 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   `input-once.json`, at most 64 inputs; a key left held is let go). Recording on the Keyboard page turns what is
   pressed there and on Shortcuts into a new scene (typing runs into one step; Backspace takes back a character).
 
+### 1.20 Pointing, voice and slides (M12c)
+
+- Touchpad: Point with the phone moves the pointer with the gyroscope (turn sideways for left and right, tilt for
+  up and down; tremor is dropped); Volume keys sends the PC's own volume keys while the page is open.
+- Keyboard: Speak to type uses Android's speech recogniser and types the words on the PC.
+- Presenter: big Next and Previous (Page Down and Page Up, which every slide app takes), Start the show (F5), From
+  this slide (Shift+F5), End, black and white screen, and a clock from the start; the volume keys turn slides and the
+  phone's screen stays on while the page is open.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

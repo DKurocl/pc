@@ -135,7 +135,7 @@ owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS
   M11c history, wake reasons, sleep blockers (131-133).
 - M12 Input plus, in three releases: M12a gestures, full keyboard, paste, layout and lock keys (9, 11, 14, 144,
   145); M12b hotkey panels per app, Stream Deck grid, macros (12, 94, 95); M12c gyro mouse, voice typing,
-  presenter, lock screen media, volume keys (10, 13, 15-17).
+  presenter, volume keys (10, 13, 15, 17); M12d the PC's media on the phone's lock screen (16).
 - M13 Sound plus: output and mic, profiles, PC audio on the phone, night limit, media now playing, sleep timer,
   alarm, speak and message on the PC, reminders and countdowns (19-24, 96-101, 152, 153).
 - M14 Screen plus: mirror demo with tap control, one window, DDC/CI brightness, contrast and input, HDR, refresh,

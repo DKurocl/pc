@@ -298,3 +298,16 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   open; it goes through the same helper call and limits as the stream.
 - The deck is a page of large tiles, not a separate grid editor: its buttons are the scenes and shortcuts the owner
   already made, in the order they were made.
+
+## Pointing, voice and slides (M12c, 2026-12-20)
+
+- The gyro pointer uses rates, not the phone's orientation, so it never drifts towards an edge and needs no
+  calibration; it only runs while its switch is on and the page is open.
+- Voice typing uses Android's own recogniser (no microphone permission for PC, the words arrive as text), so it
+  types any language the phone knows.
+- Slides turn with Page Down and Page Up, which PowerPoint, Google Slides, Keynote in a browser and PDF viewers all
+  take, rather than per-app keys.
+- The volume keys are taken only while a page asks for them (Presenter always, Touchpad behind a switch); elsewhere
+  they stay the phone's.
+- Lock-screen media (16) moved to M12d: it needs a media session that lives outside the app's pages, which is its
+  own piece of work.
