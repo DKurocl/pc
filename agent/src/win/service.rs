@@ -54,6 +54,21 @@ impl System for WinSystem {
     fn logon_account(&self) -> Option<String> {
         super::logon::account()
     }
+    fn keep_awake(&self, on: bool) -> Result<(), String> {
+        super::power::keep_awake(on)
+    }
+    fn plans(&self) -> (Vec<crate::proto::PowerPlan>, Option<String>) {
+        super::power::plans()
+    }
+    fn set_plan(&self, id: &str) -> Result<(), String> {
+        super::power::set_plan(id)
+    }
+    fn session(&self, action: crate::proto::SessionAction) -> Result<(), String> {
+        super::power::session(action)
+    }
+    fn firmware(&self) -> Result<(), String> {
+        super::power::firmware()
+    }
     fn info(&self) -> crate::proto::Info {
         super::sensors::info()
     }
@@ -93,6 +108,8 @@ pub fn start(dir: PathBuf, supervise: bool) -> Result<Core, String> {
 
     let a = agent.clone();
     std::thread::spawn(move || a.run_timers());
+    let a = agent.clone();
+    std::thread::spawn(move || a.run_power());
 
     // PC_AGENT_DEV_BIND (a console check) listens on one address, such as 127.0.0.1, instead of every one.
     let bind = std::env::var("PC_AGENT_DEV_BIND").unwrap_or_else(|_| "0.0.0.0".into());

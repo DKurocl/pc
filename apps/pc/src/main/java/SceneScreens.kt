@@ -26,6 +26,7 @@ internal fun Step.glyph(): Glyph = when (this) {
     Step.SignIn -> Glyph.VPN_KEY
     is Step.Power -> when (action) {
         PowerAction.SLEEP -> Glyph.BEDTIME; PowerAction.RESTART -> Glyph.REFRESH; PowerAction.SHUTDOWN -> Glyph.POWER_SETTINGS_NEW; PowerAction.LOCK -> Glyph.LOCK
+        PowerAction.SIGN_OUT -> Glyph.PERSON; PowerAction.SWITCH_USER -> Glyph.GROUP; PowerAction.FIRMWARE -> Glyph.MEMORY
     }
     is Step.Volume -> Glyph.VOLUME_UP
     is Step.Mute -> if (on) Glyph.VOLUME_OFF else Glyph.VOLUME_UP
@@ -163,6 +164,7 @@ internal fun StepPage(ui: Ui, add: (Step) -> Unit, back: () -> Unit) {
             row(Step.Wake, "Skipped when the PC is already up"),
             row(Step.SignIn, "With the stored Windows password; skipped when signed in"),
             row(Step.Power(PowerAction.SLEEP)), row(Step.Power(PowerAction.RESTART)), row(Step.Power(PowerAction.SHUTDOWN)), row(Step.Power(PowerAction.LOCK)),
+            row(Step.Power(PowerAction.SIGN_OUT)), row(Step.Power(PowerAction.SWITCH_USER)),
             { place -> FamilyRow(place, "Wait", "A pause before the next step", leading = { EntryIcon(Glyph.SCHEDULE) }) { value = 10f; asking = "wait" } },
         ))
         val sound = mutableListOf<@Composable (RowPlace) -> Unit>(
@@ -219,7 +221,7 @@ internal fun SearchPage(ui: Ui, actions: Actions, open: (String) -> Unit, back: 
         })
     }
     asking?.let { f ->
-        FamilyDialog("${f.title} the PC?", { asking = null },
+        FamilyDialog(if (f.title == "Restart" || f.title == "Shut down") "${f.title} the PC?" else "${f.title}?", { asking = null },
             confirmButton = { FamilyButton(f.title, { asking = null; actions.runScene(Scene("search", f.title, listOf((f.go as Go.Run).step))) }, kind = ButtonKind.TEXT) },
             dismissButton = { FamilyButton("Cancel", { asking = null }, kind = ButtonKind.TEXT) }) {
             Text("Open apps close without saving.")

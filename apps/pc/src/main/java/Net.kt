@@ -139,6 +139,8 @@ class Agent(val host: String, val port: Int, private val fingerprint: String, pr
 
     fun unpair() { call("DELETE", "/v1/pair") }
     fun power(a: PowerAction) { call("POST", "/v1/power", Json.obj("action" to a.wire)) }
+    fun awake(minutes: Int) { call("PUT", "/v1/power/awake", Json.obj("minutes" to minutes)) }
+    fun plan(id: String) { call("PUT", "/v1/power/plan", Json.obj("id" to id)) }
     fun setTimer(a: TimerAction, dueUnix: Long) { call("PUT", "/v1/timer", Json.obj("action" to a.wire, "dueUnix" to dueUnix)) }
     fun cancelTimer() { call("DELETE", "/v1/timer") }
     fun extendTimer(minutes: Int) { call("POST", "/v1/timer/extend", Json.obj("minutes" to minutes)) }

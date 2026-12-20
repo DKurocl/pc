@@ -30,6 +30,15 @@ pub trait System: Send + Sync + 'static {
     fn logon_clear(&self);
     /// The account whose password is stored.
     fn logon_account(&self) -> Option<String>;
+    /// Holds Windows awake (a power request that names PC Agent), or lets it sleep as it is set to.
+    fn keep_awake(&self, on: bool) -> Result<(), String>;
+    /// Windows' power plans and the active one's id.
+    fn plans(&self) -> (Vec<PowerPlan>, Option<String>);
+    fn set_plan(&self, id: &str) -> Result<(), String>;
+    /// Signs the console user out, or shows the sign-in screen with the session left running.
+    fn session(&self, action: SessionAction) -> Result<(), String>;
+    /// Restarts into the UEFI settings.
+    fn firmware(&self) -> Result<(), String>;
 }
 
 /// Reads the counters; holds what reading needs open (the GPU library) while monitoring runs.
@@ -83,7 +92,12 @@ struct Inner {
     /// When Windows said it is going to sleep; cleared when it wakes (or after [`NAP_MAX`], should no wake come).
     napping: Option<std::time::Instant>,
     logon: crate::logon::Logons,
+    awake_until: Option<i64>,
+    plans: (Vec<PowerPlan>, Option<String>),
 }
+
+/// The longest keep awake the phone can ask for.
+pub const AWAKE_MAX_MINUTES: u32 = 24 * 60;
 
 /// How long the agent counts the PC as going to sleep without hearing that it woke.
 pub const NAP_MAX: Duration = Duration::from_secs(30);
@@ -153,6 +167,8 @@ impl Agent {
                 stopping: false,
                 napping: None,
                 logon,
+                awake_until: None,
+                plans: (Vec::new(), None),
             }),
             changed: Condvar::new(),
             timer_cv: Condvar::new(),
@@ -308,6 +324,11 @@ impl Agent {
             screen: g.logon.screen(),
             after_restart: g.logon.settings.after_restart,
         };
+        let power = PowerState {
+            awake_until: g.awake_until,
+            plans: g.plans.0.clone(),
+            plan: g.plans.1.clone(),
+        };
         let (timer, sound, media, display, launch, monitor) = (
             g.timers.current.clone(),
             g.sound.clone(),
@@ -332,6 +353,7 @@ impl Agent {
             launch,
             monitor,
             logon,
+            power,
         }
     }
 
@@ -534,6 +556,12 @@ impl Agent {
                 Ok(Response::empty(204))
             }
             ("POST", "/v1/power") => parse::<PowerRequest>(req).and_then(|r| self.power(r.action)),
+            ("PUT", "/v1/power/awake") => {
+                parse::<AwakeRequest>(req).and_then(|r| self.set_awake(r.minutes))
+            }
+            ("PUT", "/v1/power/plan") => {
+                parse::<PlanRequest>(req).and_then(|r| self.set_plan(&r.id))
+            }
             ("PUT", "/v1/timer") => parse::<Timer>(req).and_then(|t| self.set_timer(t)),
             ("DELETE", "/v1/timer") => {
                 self.cancel_timer();
@@ -771,9 +799,122 @@ impl Agent {
             PowerAction::Sleep => TimerAction::Sleep,
             PowerAction::Restart => TimerAction::Restart,
             PowerAction::Shutdown => TimerAction::Shutdown,
+            PowerAction::Signout | PowerAction::Switchuser => {
+                if self.helper().is_none() {
+                    return Err(not_signed_in());
+                }
+                let what = if action == PowerAction::Signout {
+                    SessionAction::SignOut
+                } else {
+                    SessionAction::Switch
+                };
+                self.later(move |me| me.sys.session(what), "session");
+                return Ok(Response::empty(204));
+            }
+            PowerAction::Firmware => {
+                self.later(|me| me.sys.firmware(), "firmware restart");
+                return Ok(Response::empty(204));
+            }
         };
         self.run_power_later(action);
         Ok(Response::empty(204))
+    }
+
+    /// Runs `f` a moment after the response is written, as [`Agent::run_power_later`] does.
+    fn later(
+        &self,
+        f: impl FnOnce(&Agent) -> Result<(), String> + Send + 'static,
+        what: &'static str,
+    ) {
+        let me = self.me.upgrade();
+        let delay = Duration::from_millis(
+            self.power_delay_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        );
+        std::thread::spawn(move || {
+            std::thread::sleep(delay);
+            if let Some(me) = me
+                && let Err(e) = f(&me)
+            {
+                crate::log(&format!("{what} failed: {e}"));
+            }
+        });
+    }
+
+    /// Keep awake for `minutes` from now, or stop with 0.
+    fn set_awake(&self, minutes: u32) -> Result<Response, Response> {
+        if minutes > AWAKE_MAX_MINUTES {
+            return Err(Response::error(400, "awake", "Up to 24 hours"));
+        }
+        let on = minutes > 0;
+        self.sys
+            .keep_awake(on)
+            .map_err(|e| Response::error(500, "awake_failed", &e))?;
+        let now = self.sys.now();
+        let mut g = self.lock();
+        g.awake_until = on.then(|| now + i64::from(minutes) * 60);
+        self.bump(&mut g);
+        self.timer_cv.notify_all();
+        Ok(Response::empty(204))
+    }
+
+    fn set_plan(&self, id: &str) -> Result<Response, Response> {
+        if !self.lock().plans.0.iter().any(|p| p.id == id) {
+            return Err(Response::error(
+                404,
+                "no_plan",
+                "Windows has no such power plan",
+            ));
+        }
+        self.sys
+            .set_plan(id)
+            .map_err(|e| Response::error(500, "plan_failed", &e))?;
+        self.power_tick();
+        Ok(Response::empty(204))
+    }
+
+    /// Reads the power plans again and ends a keep awake that ran out.
+    pub fn power_tick(&self) {
+        let plans = self.sys.plans();
+        let now = self.sys.now();
+        let mut g = self.lock();
+        let mut changed = g.plans != plans;
+        g.plans = plans;
+        let over = g.awake_until.is_some_and(|t| now >= t);
+        if over {
+            g.awake_until = None;
+            changed = true;
+        }
+        if changed {
+            self.bump(&mut g);
+        }
+        drop(g);
+        if over && let Err(e) = self.sys.keep_awake(false) {
+            crate::log(&format!("keep awake off failed: {e}"));
+        }
+    }
+
+    /// Looks at the power plans and keep awake every 30 s until [`Agent::stop`]; call on its own thread.
+    pub fn run_power(self: &Arc<Self>) {
+        loop {
+            self.power_tick();
+            let g = self.lock();
+            if g.stopping {
+                return;
+            }
+            let wait = match g.awake_until {
+                Some(t) => (t - self.sys.now()).clamp(1, 30) as u64,
+                None => 30,
+            };
+            let g = self
+                .timer_cv
+                .wait_timeout(g, Duration::from_secs(wait))
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+            if g.stopping {
+                return;
+            }
+        }
     }
 
     /// Sleep, Restart or Shut down now. A restart leaves a mark, so the agent that starts next knows the phone
@@ -1039,6 +1180,8 @@ const KNOWN: &[&str] = &[
     "/v1/input",
     "/v1/state",
     "/v1/power",
+    "/v1/power/awake",
+    "/v1/power/plan",
     "/v1/timer",
     "/v1/timer/extend",
     "/v1/sound/output",
@@ -1067,7 +1210,13 @@ pub mod tests {
     pub struct FakeSystem {
         pub now: Arc<AtomicI64>,
         pub powered: Arc<Mutex<Vec<TimerAction>>>,
+        /// Keep awake, plan, session and firmware calls, in order, as words.
+        pub calls: Arc<Mutex<Vec<String>>>,
     }
+
+    /// The plans in protocol/fixtures/state.json.
+    pub const BALANCED: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
+    pub const HIGH: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
 
     impl System for FakeSystem {
         fn pc_name(&self) -> String {
@@ -1100,6 +1249,43 @@ pub mod tests {
         }
         fn info(&self) -> Info {
             serde_json::from_str(include_str!("../../protocol/fixtures/info.json")).unwrap()
+        }
+        fn keep_awake(&self, on: bool) -> Result<(), String> {
+            self.calls.lock().unwrap().push(format!("awake {on}"));
+            Ok(())
+        }
+        fn plans(&self) -> (Vec<PowerPlan>, Option<String>) {
+            let active = self
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .rev()
+                .find_map(|c| c.strip_prefix("plan ").map(String::from))
+                .unwrap_or_else(|| BALANCED.into());
+            let plan = |id: &str, name: &str| PowerPlan {
+                id: id.into(),
+                name: name.into(),
+            };
+            (
+                vec![plan(BALANCED, "Balanced"), plan(HIGH, "High performance")],
+                Some(active),
+            )
+        }
+        fn set_plan(&self, id: &str) -> Result<(), String> {
+            self.calls.lock().unwrap().push(format!("plan {id}"));
+            Ok(())
+        }
+        fn session(&self, action: SessionAction) -> Result<(), String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("session {action:?}"));
+            Ok(())
+        }
+        fn firmware(&self) -> Result<(), String> {
+            self.calls.lock().unwrap().push("firmware".into());
+            Ok(())
         }
         fn logon_store(&self, password: &str) -> Result<String, crate::logon::VaultError> {
             match password {
@@ -1176,16 +1362,19 @@ pub mod tests {
         pub agent: Arc<Agent>,
         pub now: Arc<AtomicI64>,
         pub powered: Arc<Mutex<Vec<TimerAction>>>,
+        pub calls: Arc<Mutex<Vec<String>>>,
         pub token: String,
     }
 
     pub fn rig_in(dir: Option<PathBuf>) -> Rig {
         let now = Arc::new(AtomicI64::new(1_766_000_000));
         let powered = Arc::new(Mutex::new(Vec::new()));
+        let calls = Arc::new(Mutex::new(Vec::new()));
         let agent = Agent::new(
             Box::new(FakeSystem {
                 now: now.clone(),
                 powered: powered.clone(),
+                calls: calls.clone(),
             }),
             dir,
             "ab".repeat(32),
@@ -1195,6 +1384,7 @@ pub mod tests {
             agent,
             now,
             powered,
+            calls,
             token: String::new(),
         };
         let open = rig
@@ -1289,6 +1479,76 @@ pub mod tests {
             String::from_utf8_lossy(&bad(r#"{"secret":"00","name":"x"}"#).body)
                 .contains("pairing_closed")
         );
+    }
+
+    #[test]
+    fn keep_awake_runs_out_and_stops() {
+        let r = rig();
+        let awake = include_str!("../../protocol/fixtures/power-awake.json");
+        assert_eq!(r.ok("PUT", "/v1/power/awake", awake).status, 204);
+        let start = r.now.load(Ordering::SeqCst);
+        assert_eq!(r.agent.state().power.awake_until, Some(start + 3600));
+        assert_eq!(
+            r.ok("PUT", "/v1/power/awake", r#"{"minutes":1441}"#).status,
+            400
+        );
+        r.now.store(start + 3599, Ordering::SeqCst);
+        r.agent.power_tick();
+        assert_eq!(r.agent.state().power.awake_until, Some(start + 3600));
+        r.now.store(start + 3600, Ordering::SeqCst);
+        r.agent.power_tick();
+        assert_eq!(r.agent.state().power.awake_until, None);
+        assert_eq!(r.ok("PUT", "/v1/power/awake", awake).status, 204);
+        assert_eq!(
+            r.ok("PUT", "/v1/power/awake", r#"{"minutes":0}"#).status,
+            204
+        );
+        assert_eq!(r.agent.state().power.awake_until, None);
+        assert_eq!(
+            *r.calls.lock().unwrap(),
+            ["awake true", "awake false", "awake true", "awake false"]
+        );
+    }
+
+    #[test]
+    fn power_plan_matches_the_fixture_and_changes() {
+        let r = rig();
+        r.agent.power_tick();
+        let fixture: State =
+            serde_json::from_str(include_str!("../../protocol/fixtures/state.json")).unwrap();
+        let s = r.agent.state();
+        assert_eq!(
+            (s.power.plans, s.power.plan.clone()),
+            (fixture.power.plans, fixture.power.plan)
+        );
+        let plan = include_str!("../../protocol/fixtures/power-plan.json");
+        assert_eq!(r.ok("PUT", "/v1/power/plan", plan).status, 204);
+        assert_eq!(r.agent.state().power.plan.as_deref(), Some(HIGH));
+        assert_eq!(
+            r.ok("PUT", "/v1/power/plan", r#"{"id":"nope"}"#).status,
+            404
+        );
+    }
+
+    #[test]
+    fn sign_out_and_switch_need_someone_signed_in() {
+        let r = rig();
+        for a in ["signout", "switchuser"] {
+            let body = format!(r#"{{"action":"{a}"}}"#);
+            assert_eq!(r.ok("POST", "/v1/power", &body).status, 503);
+        }
+        r.agent.set_helper(Some(Arc::new(FakeHelper::default())));
+        for a in ["signout", "switchuser", "firmware"] {
+            let body = format!(r#"{{"action":"{a}"}}"#);
+            assert_eq!(r.ok("POST", "/v1/power", &body).status, 204);
+        }
+        let start = std::time::Instant::now();
+        while r.calls.lock().unwrap().len() < 3 && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut calls = r.calls.lock().unwrap().clone();
+        calls.sort();
+        assert_eq!(calls, ["firmware", "session SignOut", "session Switch"]);
     }
 
     #[test]
@@ -1791,6 +2051,7 @@ pub mod tests {
             Box::new(FakeSystem {
                 now: r.now.clone(),
                 powered: r.powered.clone(),
+                calls: r.calls.clone(),
             }),
             Some(dir.clone()),
             "ab".repeat(32),

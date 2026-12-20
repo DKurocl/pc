@@ -310,6 +310,18 @@ class GalleryTest {
         compose.onNodeWithText("Shut down").scrolled().performClick()
         capture("shutdown-confirm", variant)
         compose.onNodeWithText("Cancel").performClick()
+        // More power (M11a): keep awake, the plan, sign out, UEFI.
+        compose.onNodeWithText("Kept awake until 20:33").scrolled()
+        capture("online-awake", variant)
+        compose.onNodeWithText("More").scrolled().performClick()
+        capture("power", variant)
+        compose.onNodeWithText("Sign out").scrolled().performClick()
+        capture("power-sign-out", variant)
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Balanced").scrolled().performClick()
+        capture("power-plan", variant)
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         tab("Control")
         compose.onNodeWithText("Mute").scrolled().assertIsOff()
     }

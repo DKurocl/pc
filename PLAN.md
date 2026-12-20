@@ -130,8 +130,9 @@ owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS
   its scroll; M10b scenes, pinned actions and search (69, 75, 77, 170); M10c QS tiles, widgets, launcher shortcuts
   (73, 74, 76), which run scenes from outside the app; M10d schedules and NFC tags (71, 72); M10e triggers home and
   away (70).
-- M11 Power plus: schedule, smart off, off when asleep, reboot to BIOS or safe mode, sign out, keep awake, power
-  plan, warning with cancel, history, wake reasons, sleep blockers (1-8, 131-133).
+- M11 Power plus, in three releases: M11a keep awake, power plan, sign out, switch user, restart into UEFI, the
+  timer's warning with Cancel on the phone (4-8); M11b weekly power schedule and smart off (1-3); M11c history, wake
+  reasons, sleep blockers (131-133).
 - M12 Input plus: gestures, gyro mouse, full keyboard, hotkey panels, voice typing, paste, presenter, lock screen
   media, volume keys, layout and lock keys, Stream Deck grid, macros (9-17, 94, 95, 144, 145).
 - M13 Sound plus: output and mic, profiles, PC audio on the phone, night limit, media now playing, sleep timer,

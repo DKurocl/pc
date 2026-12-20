@@ -66,6 +66,12 @@ class Store(context: Context) {
     fun scenes(): List<Scene> = Scenes.decode(prefs.getString("scenes", null))
     fun scenes(list: List<Scene>) { prefs.edit { putString("scenes", Scenes.encode(list)) } }
 
+    /** The timer the phone set its warning for, as "action:due", so the same timer is not set again on every event. */
+    fun warned(): String? = prefs.getString("timer_warned", null)
+    fun warned(v: String?) { prefs.edit { putString("timer_warned", v) } }
+    fun warnedPc(): String? = prefs.getString("timer_pc", null)
+    fun warnedPc(v: String) { prefs.edit { putString("timer_pc", v) } }
+
     /** Whether the phone was at home at the last look, for home and away triggers; null before the first. */
     fun wasHome(): Boolean? = if (prefs.contains("was_home")) prefs.getBoolean("was_home", false) else null
     fun wasHome(v: Boolean) { prefs.edit { putBoolean("was_home", v) } }

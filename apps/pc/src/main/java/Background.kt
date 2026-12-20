@@ -202,3 +202,84 @@ class SceneJob : android.app.job.JobService() {
         return false
     }
 }
+
+/**
+ * The timer's warning on the phone (docs/IDEAS.md 8): a minute before the PC sleeps, restarts or shuts down by its
+ * timer, a notification offers Cancel and +15 min. Set whenever the app sees the PC's timer; works with PC closed.
+ */
+object TimerWarn {
+    const val BEFORE = 60
+    private const val SHOW = "ua.olex.pc.TIMER_WARN"
+    const val CANCEL = "ua.olex.pc.TIMER_CANCEL"
+    const val EXTEND = "ua.olex.pc.TIMER_EXTEND"
+    const val NOTE = 9
+
+    private fun show(context: Context) = PendingIntent.getBroadcast(context, NOTE, Intent(context, TimerWarnSeen::class.java).setAction(SHOW),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /** Sets the warning for [timer], moves it when the timer changed, and clears it when there is none. */
+    @android.annotation.SuppressLint("MissingPermission") // USE_EXACT_ALARM, as in Alarms.arm.
+    fun sync(context: Context, timer: Timer?, pc: String) {
+        val store = Store(context)
+        val key = timer?.let { "${it.action.wire}:${it.dueUnix}" }
+        if (key == store.warned()) return
+        store.warned(key)
+        val am = context.getSystemService(AlarmManager::class.java) ?: return
+        am.cancel(show(context))
+        if (timer == null) { context.getSystemService(NotificationManager::class.java)?.cancel(NOTE); return }
+        store.warnedPc(pc)
+        val at = (timer.dueUnix - BEFORE) * 1000
+        if (at > System.currentTimeMillis() && am.canScheduleExactAlarms()) runCatching { am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, show(context)) }
+    }
+
+    fun note(context: Context, title: String, text: String, buttons: Boolean) {
+        SceneService.channels(context)
+        fun act(action: String) = PendingIntent.getBroadcast(context, action.hashCode(), Intent(context, TimerWarnSeen::class.java).setAction(action),
+            PendingIntent.FLAG_IMMUTABLE)
+        val b = Notification.Builder(context, SceneService.RESULTS).setSmallIcon(R.drawable.ic_tile).setContentTitle(title).setContentText(text)
+            .setContentIntent(Outside.openApp(context)).setAutoCancel(true)
+        if (buttons) {
+            b.addAction(Notification.Action.Builder(null, "Cancel", act(CANCEL)).build())
+            b.addAction(Notification.Action.Builder(null, "+15 min", act(EXTEND)).build())
+        }
+        context.getSystemService(NotificationManager::class.java)?.notify(NOTE, b.build())
+    }
+}
+
+/** The warning's alarm, and its two buttons: each button asks the PC directly, the way the tile reaches it. */
+class TimerWarnSeen : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val store = Store(context)
+        val warned = store.warned() ?: return
+        val (wire, due) = warned.split(':').let { it[0] to (it.getOrNull(1)?.toLongOrNull() ?: return) }
+        val action = TimerAction.of(wire) ?: return
+        val pc = store.warnedPc() ?: "The PC"
+        when (intent.action) {
+            "ua.olex.pc.TIMER_WARN" -> TimerWarn.note(context, "$pc ${action.doing.lowercase()} in a minute", "By its timer", buttons = true)
+            TimerWarn.CANCEL, TimerWarn.EXTEND -> {
+                val cancel = intent.action == TimerWarn.CANCEL
+                val done = goAsync()
+                Thread {
+                    val ok = runCatching {
+                        val p = store.paired() ?: error("not paired")
+                        val token = store.token() ?: error("no token")
+                        val host = listOfNotNull(p.last, p.home, p.tailscale).distinct().first { h ->
+                            runCatching { Agent(h, p.port, p.fingerprint, token).state(connectMs = 1500) }.isSuccess
+                        }
+                        val agent = Agent(host, p.port, p.fingerprint, token)
+                        if (cancel) agent.cancelTimer() else agent.extendTimer(15)
+                    }.isSuccess
+                    TimerWarn.note(context, when {
+                        !ok -> "Could not reach $pc"
+                        cancel -> "Timer cancelled"
+                        else -> "$pc ${action.doing.lowercase()} 15 minutes later"
+                    }, if (ok) "On $pc" else "It ${action.doing.lowercase()} at its time", buttons = false)
+                    if (ok && cancel) store.warned(null)
+                    // The new time gets its own warning.
+                    if (ok && !cancel) { store.warned(null); TimerWarn.sync(context, Timer(action, due + 15 * 60), pc) }
+                    done.finish()
+                }.start()
+            }
+        }
+    }
+}

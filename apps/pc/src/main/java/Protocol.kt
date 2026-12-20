@@ -21,7 +21,12 @@ data class PcState(
     /** Read only while a phone listens on the events stream; null until the first reading. */
     val monitor: Monitor? = null,
     val logon: Logon = Logon(null, null, false),
+    val power: PowerState = PowerState(null, emptyList(), null),
 )
+
+/** Keep awake and Windows' power plans (M11a). */
+data class PowerState(val awakeUntil: Long?, val plans: List<PowerPlan>, val plan: String?)
+data class PowerPlan(val id: String, val name: String)
 
 /** Signing in from the phone (SPEC.md 1.13). */
 data class Logon(
@@ -81,7 +86,9 @@ enum class TimerAction(val wire: String, val label: String, val doing: String) {
 
 data class Timer(val action: TimerAction, val dueUnix: Long)
 
-enum class PowerAction(val wire: String) { SLEEP("sleep"), RESTART("restart"), SHUTDOWN("shutdown"), LOCK("lock") }
+enum class PowerAction(val wire: String) {
+    SLEEP("sleep"), RESTART("restart"), SHUTDOWN("shutdown"), LOCK("lock"), SIGN_OUT("signout"), SWITCH_USER("switchuser"), FIRMWARE("firmware")
+}
 enum class MediaAction(val wire: String) { PLAY_PAUSE("playpause"), NEXT("next"), PREVIOUS("previous") }
 
 /** A refusal from the agent: `{ "error": ..., "message": ... }` with its HTTP status. */
@@ -99,6 +106,7 @@ object Json {
         var launch = emptyList<LaunchItem>()
         var monitor: Monitor? = null
         var logon = Logon(null, null, false)
+        var power = PowerState(null, emptyList(), null)
         r.obj { key ->
             when (key) {
                 "pc" -> {
@@ -161,12 +169,24 @@ object Json {
                         "afterRestart" -> after = r.nextBoolean(); else -> r.skipValue() } }
                     Logon(account, screen, after)
                 } ?: logon
+                "power" -> power = r.orNull {
+                    var until: Long? = null; var plans = emptyList<PowerPlan>(); var plan: String? = null
+                    r.obj { when (it) {
+                        "awakeUntil" -> until = if (r.peek() == JsonToken.NULL) { r.nextNull(); null } else r.nextLong()
+                        "plans" -> plans = r.list {
+                            var id = ""; var name = ""
+                            r.obj { k -> when (k) { "id" -> id = r.nextString(); "name" -> name = r.nextString(); else -> r.skipValue() } }
+                            PowerPlan(id, name)
+                        }
+                        "plan" -> plan = r.stringOrNull(); else -> r.skipValue() } }
+                    PowerState(until, plans, plan)
+                } ?: power
                 else -> r.skipValue()
             }
         }
         val (name, version, signedIn) = pc ?: error("no pc")
         PcState(name, version, signedIn, wake ?: Wake(false, emptyList(), "", null), addresses ?: Addresses(null, null, PORT),
-            timer, sound, media, display, launch, monitor, logon)
+            timer, sound, media, display, launch, monitor, logon, power)
     }
 
     private fun monitor(r: JsonReader): Monitor {

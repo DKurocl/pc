@@ -26,6 +26,38 @@ pub struct State {
     /// Signing in from the phone (SPEC.md 1.13).
     #[serde(default)]
     pub logon: LogonState,
+    /// Keep awake and the power plan (M11a).
+    #[serde(default)]
+    pub power: PowerState,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PowerState {
+    /// Kept awake from the phone until then (Unix seconds); `None` when Windows sleeps as it is set to.
+    pub awake_until: Option<i64>,
+    /// Windows' power plans, as Windows names them.
+    pub plans: Vec<PowerPlan>,
+    /// The active plan's id.
+    pub plan: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PowerPlan {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AwakeRequest {
+    pub minutes: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanRequest {
+    pub id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -280,6 +312,19 @@ pub enum PowerAction {
     Restart,
     Shutdown,
     Lock,
+    /// Ends the signed-in user's session (open apps close).
+    Signout,
+    /// Leaves the session running and shows Windows' sign-in screen.
+    Switchuser,
+    /// Restarts into the UEFI settings.
+    Firmware,
+}
+
+/// What [`crate::agent::System::session`] does to the signed-in user's session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionAction {
+    SignOut,
+    Switch,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]

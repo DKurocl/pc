@@ -19,6 +19,17 @@ import org.robolectric.annotation.Config
 class ProtocolTest {
     private fun fixture(name: String) = File("../../protocol/fixtures/$name").readText()
 
+    @Test fun powerMatchesFixtures() {
+        val p = Json.state(fixture("state.json")).power
+        assertEquals(1766003600L, p.awakeUntil)
+        assertEquals(listOf("Balanced", "High performance"), p.plans.map { it.name })
+        assertEquals("381b4222-f694-41f0-9685-ff5bb260df2e", p.plan)
+        assertEquals(JSONObject(fixture("power-awake.json")).toString(), JSONObject(Json.obj("minutes" to 60)).toString())
+        assertEquals(JSONObject(fixture("power-plan.json")).toString(), JSONObject(Json.obj("id" to "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")).toString())
+        assertEquals(PowerState(null, emptyList(), null), Json.state(fixture("state-asleep-helper.json")).power)
+        assertEquals(listOf("signout", "switchuser", "firmware"), listOf(PowerAction.SIGN_OUT, PowerAction.SWITCH_USER, PowerAction.FIRMWARE).map { it.wire })
+    }
+
     @Test fun stateMatchesFixture() {
         val s = Json.state(fixture("state.json"))
         assertEquals("DESKTOP 7800X3D", s.name)

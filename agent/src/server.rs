@@ -277,6 +277,7 @@ mod tests {
         let sys = FakeSystem {
             now: Arc::new(AtomicI64::new(1_766_000_000)),
             powered: Arc::new(Mutex::new(vec![])),
+            calls: Arc::new(Mutex::new(vec![])),
         };
         let agent = Agent::new(Box::new(sys), None, id.fingerprint());
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

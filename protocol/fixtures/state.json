@@ -34,5 +34,13 @@
     { "id": "9a8b7c6d5e4f", "kind": "link", "name": "YouTube", "target": "https://www.youtube.com/" }
   ],
   "monitor": {"cpuLoad": 9, "memoryUsed": 14362431488, "memoryTotal": 33993494528, "gpu": {"name": "NVIDIA GeForce RTX 3070 Ti", "load": 100, "temp": 71, "vramUsed": 2478714880, "vramTotal": 8589934592}, "disks": [{"name": "C:", "label": "XOS", "used": 335932235776, "total": 498912456704}, {"name": "D:", "label": "Games", "used": 188865097728, "total": 512108785664}, {"name": "E:", "label": "Other", "used": 736300105728, "total": 998576746496}], "netDown": 5564, "netUp": 391, "uptime": 13672, "batteries": [{"name": "WH-1000XM4", "level": 70}]},
-  "logon": { "account": "dkurocl", "screen": null, "afterRestart": false }
+  "logon": { "account": "dkurocl", "screen": null, "afterRestart": false },
+  "power": {
+    "awakeUntil": 1766003600,
+    "plans": [
+      { "id": "381b4222-f694-41f0-9685-ff5bb260df2e", "name": "Balanced" },
+      { "id": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "name": "High performance" }
+    ],
+    "plan": "381b4222-f694-41f0-9685-ff5bb260df2e"
+  }
 }

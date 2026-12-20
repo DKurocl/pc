@@ -26,6 +26,12 @@ object Search {
         out += Found("Restart", null, Glyph.REFRESH, Go.Run(Step.Power(PowerAction.RESTART), ask = true), "power reboot")
         out += Found("Shut down", null, Glyph.POWER_SETTINGS_NEW, Go.Run(Step.Power(PowerAction.SHUTDOWN), ask = true), "power off turn off")
         out += Found("Lock", null, Glyph.LOCK, Go.Run(Step.Power(PowerAction.LOCK)), "power lock screen")
+        out += Found("Sign out", null, Glyph.PERSON, Go.Run(Step.Power(PowerAction.SIGN_OUT), ask = true), "log off logout session")
+        out += Found("Switch user", null, Glyph.GROUP, Go.Run(Step.Power(PowerAction.SWITCH_USER)), "account session")
+        out += Found("Restart into UEFI", "The BIOS settings", Glyph.MEMORY, Go.Run(Step.Power(PowerAction.FIRMWARE), ask = true), "bios firmware setup")
+        out += Found("Keep awake", "No sleep for a while", Glyph.SUNNY, Go.Open("power"), "power sleep stay awake caffeine")
+        out += Found("Power plan", state?.power?.let { p -> p.plans.firstOrNull { it.id == p.plan }?.name }, Glyph.SPEED, Go.Open("plan"),
+            "power balanced performance saver")
         out += Found("Timer", "Sleep, shut down or restart later", Glyph.TIMER, Go.Open("timer"), "schedule later")
         out += Found("Mute", null, Glyph.VOLUME_OFF, Go.Run(Step.Mute(true)), "sound volume audio silence")
         out += Found("Unmute", null, Glyph.VOLUME_UP, Go.Run(Step.Mute(false)), "sound volume audio")

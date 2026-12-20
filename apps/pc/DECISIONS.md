@@ -237,3 +237,16 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - The run itself is an expedited job (allowed from the background, unlike a foreground service started by a network
   event), with the same headless `Remote` as schedules.
 - The first look only records where the phone is; nothing fires until a real change.
+
+## More power (M11a, 2026-12-20)
+
+- Keep awake is a power request (`PowerCreateRequest`/`PowerSetRequest`), not `SetThreadExecutionState`: it is not
+  tied to a thread, and it names PC Agent in `powercfg /requests`. A 30 s loop in the service ends it on time and
+  reads the plans again, so a plan changed on the PC shows on the phone.
+- Plans through the Power API (`PowerEnumerate`, `PowerReadFriendlyName`), not `powercfg /list`, whose text is in the
+  console code page and Windows' language. Checked on the owner's PC: five plans read, the active one found.
+- Sign out and Switch user run in the service (`WTSLogoffSession`, `WTSDisconnectSession` on the console session).
+- Safe mode and another OS are left out (SPEC.md 1.15 says why). The warning with Cancel lives on the phone: the PC
+  already warns on its own screen.
+- The phone's warning reaches the PC from a broadcast with `goAsync` (about 10 s), trying the last, home and
+  Tailscale addresses with short timeouts.

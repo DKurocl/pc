@@ -41,6 +41,7 @@ sealed interface Step {
         SignIn -> "sign in"
         is Power -> when (action) {
             PowerAction.SLEEP -> "sleep"; PowerAction.RESTART -> "restart"; PowerAction.SHUTDOWN -> "shut down"; PowerAction.LOCK -> "lock"
+            PowerAction.SIGN_OUT -> "sign out"; PowerAction.SWITCH_USER -> "switch user"; PowerAction.FIRMWARE -> "restart into UEFI"
         }
         is Volume -> "volume $value %"
         is Mute -> if (on) "mute" else "unmute"

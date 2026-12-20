@@ -178,6 +178,20 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   scene has a trigger, Android reports each new network and a job looks every 15 minutes; a change runs the scenes
   for it in an expedited job and a notification says how it ended. Leaving shows within about 15 minutes.
 
+### 1.15 More power (M11a)
+
+- Keep awake 1, 3 or 8 hours (up to 24): a Windows power request named "PC Agent: kept awake from the phone", so
+  `powercfg /requests` shows who holds it; it ends by itself, and Home shows "Kept awake until" with a tap to stop.
+  `PUT /v1/power/awake {minutes}` (0 stops), fixture `power-awake.json`.
+- The power plan: Windows' own plans by Windows' names, `PUT /v1/power/plan {id}`, fixture `power-plan.json`; the
+  state carries `power: {awakeUntil, plans, plan}` (`state.json`).
+- Sign out and Switch user (`POST /v1/power` `signout`, `switchuser`; 503 when nobody is signed in), Restart into
+  UEFI (`firmware`, `shutdown /r /fw`). Sign out and UEFI ask first.
+- The timer's warning on the phone: a minute before the timer fires, a notification with Cancel and +15 min, which
+  reach the PC directly; set whenever the app sees the timer, so it works with PC closed.
+- Not built: safe mode (a flag left set keeps Windows in safe mode, where PC Agent does not run, so the phone could
+  not undo it) and another OS (only if the owner has one; Windows' boot list is read differently per language).
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

@@ -139,6 +139,8 @@ interface Actions {
     fun pinScene(scene: Scene)
     fun writeTag(scene: Scene)
     fun stopTag()
+    fun keepAwake(minutes: Int)
+    fun setPlan(id: String)
 
     object None : Actions {
         override fun scan() {}
@@ -184,6 +186,8 @@ interface Actions {
         override fun pinScene(scene: Scene) {}
         override fun writeTag(scene: Scene) {}
         override fun stopTag() {}
+        override fun keepAwake(minutes: Int) {}
+        override fun setPlan(id: String) {}
     }
 }
 
@@ -328,6 +332,7 @@ class Remote(
         fetchArt(link)
         resumeInput()
         signInAfterWake(link)
+        TimerWarn.sync(context, link.state.timer, link.state.name)
     }
 
     private val artWanted = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -618,7 +623,7 @@ class Remote(
                 agent.signIn(lock = false)
                 if (!waitFor(USER_WAIT) { it.signedIn && it.logon.screen == null }) throw SceneFailed("Windows did not sign in")
             }
-            is Step.Power -> if (step.action == PowerAction.LOCK) asUser { it.power(step.action) } else online().first.power(step.action)
+            is Step.Power -> if (step.action in USER_POWER) asUser { it.power(step.action) } else online().first.power(step.action)
             is Step.Volume -> asUser { it.volume(step.value) }
             is Step.Mute -> asUser { it.mute(step.on) }
             is Step.Media -> asUser { it.media(step.action, null) }
@@ -635,7 +640,9 @@ class Remote(
         }
     }
 
-    override fun power(action: PowerAction) = control(action.name.lowercase()) { it.power(action) }
+    override fun power(action: PowerAction) = control(Step.Power(action).label()) { it.power(action) }
+    override fun keepAwake(minutes: Int) = control("keep the PC awake") { it.awake(minutes) }
+    override fun setPlan(id: String) = control("change the power plan") { it.plan(id) }
 
     override fun storeLogon(password: String) {
         val link = ui.link as? Link.Online
@@ -905,6 +912,8 @@ class Remote(
         const val WAKE_WAIT = 60
         /** How long a scene waits for Windows to show the sign-in screen, sign in, or start the desktop. */
         const val USER_WAIT = 90
+        /** Power actions on the signed-in user's session. */
+        val USER_POWER = setOf(PowerAction.LOCK, PowerAction.SIGN_OUT, PowerAction.SWITCH_USER)
         const val ART_PX = 384
 
         fun sameSubnet(a: Inet4Address, b: Inet4Address, prefix: Int): Boolean {
