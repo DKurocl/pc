@@ -214,3 +214,16 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   in-app glyph exactly.
 - Two tiles, not one per scene: Android declares tiles in the manifest, so their number is fixed; they follow the
   first two scenes on Home.
+
+## Schedules and NFC tags (M10d, 2026-12-20)
+
+- Home and away triggers (70) are M10e: Android gives no reliable "left home" signal without location, and they
+  need their own check on the phone.
+- A scheduled scene runs in a `shortService` foreground service started by an exact alarm (an exemption from the
+  background start rules), with a headless `Remote`: the same runner as the app, so a step behaves the same. Three
+  minutes covers Wake (60 s) plus sign-in and desktop (90 s); `onTimeout` stops the scene.
+- `USE_EXACT_ALARM` (granted at install; PC is private, not on Play). Lint knows only `SCHEDULE_EXACT_ALARM`, so the
+  one call is suppressed with the reason, behind `canScheduleExactAlarms`.
+- A scene set for "once" loses its time when it fires, so it never repeats by surprise.
+- NFC: reader mode while the tag page is open; the tag carries only the id, so a lost tag reveals nothing and does
+  nothing on another phone.

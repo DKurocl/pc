@@ -71,7 +71,7 @@ internal fun ScenesPage(ui: Ui, edit: (Scene?) -> Unit, back: () -> Unit) {
         if (ui.scenes.isEmpty()) EmptyState(Glyph.AUTO_AWESOME, "No scenes", "A scene runs several steps with one tap, such as wake the PC, sign in and start a game.")
         else FamilyGroup(null, ui.scenes.map { scene ->
             @Composable { place: RowPlace ->
-                FamilyRow(place, scene.name, scene.summary() + if (scene.pinned) "" else ". Not on Home", leading = { EntryIcon(Glyph.AUTO_AWESOME) },
+                FamilyRow(place, scene.name, scene.summary() + (scene.at?.let { ". ${it.days()} at ${hhmm(it)}" } ?: "") + if (scene.pinned) "" else ". Not on Home", leading = { EntryIcon(Glyph.AUTO_AWESOME) },
                     trailing = { Symbol(Glyph.EDIT, size = 24.dp, color = MaterialTheme.colorScheme.onSurfaceVariant) }) { edit(scene) }
             }
         })
@@ -82,7 +82,7 @@ internal fun ScenesPage(ui: Ui, edit: (Scene?) -> Unit, back: () -> Unit) {
 }
 
 @Composable
-internal fun SceneEditPage(draft: Scene, change: (Scene) -> Unit, ui: Ui, actions: Actions, addStep: () -> Unit, back: () -> Unit) {
+internal fun SceneEditPage(draft: Scene, change: (Scene) -> Unit, ui: Ui, actions: Actions, open: (String) -> Unit, back: () -> Unit) {
     var name by remember(draft.id) { mutableStateOf(TextFieldValue(draft.name)) }
     var picked by remember { mutableStateOf<Int?>(null) }
     var deleting by remember { mutableStateOf(false) }
@@ -101,13 +101,19 @@ internal fun SceneEditPage(draft: Scene, change: (Scene) -> Unit, ui: Ui, action
         }
         val add = @Composable { place: RowPlace ->
             FamilyRow(place, "Add a step", if (draft.steps.isEmpty()) "Wake, sign in, sound, the display, a Launch button" else null,
-                leading = { EntryIcon(Glyph.ADD) }, enabled = draft.steps.size < MAX_STEPS) { change(current); addStep() }
+                leading = { EntryIcon(Glyph.ADD) }, enabled = draft.steps.size < MAX_STEPS) { change(current); open("scene-step") }
         }
         FamilyGroup("Steps", steps + add)
-        if (saved) FamilyGroup(null, listOf(
-            { place -> FamilyRow(place, "Add to home screen", "Or long-press PC's icon; Quick Settings has PC scene tiles too",
-                leading = { EntryIcon(Glyph.OPEN_IN_NEW) }) { actions.pinScene(current) } },
-        ))
+        val outside = mutableListOf<@Composable (RowPlace) -> Unit>(
+            { place -> FamilyRow(place, "Schedule", draft.at?.let { "${it.days()} at ${hhmm(it)}" } ?: "Off. Run it by itself at a time.",
+                leading = { EntryIcon(Glyph.SCHEDULE) }) { change(current); open("scene-time") } },
+        )
+        if (saved) {
+            outside += { place -> FamilyRow(place, "Write to an NFC tag", "Touch the tag to run the scene", leading = { EntryIcon(Glyph.SENSORS) }) { open("scene-nfc") } }
+            outside += { place -> FamilyRow(place, "Add to home screen", "Or long-press PC's icon; Quick Settings has PC scene tiles too",
+                leading = { EntryIcon(Glyph.OPEN_IN_NEW) }) { actions.pinScene(current) } }
+        }
+        FamilyGroup("Run it from", outside)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             if (saved) FamilyButton("Delete", { deleting = true }, kind = ButtonKind.TEXT)
             FamilyButton("Run", { actions.runScene(current) }, kind = ButtonKind.TONAL, glyph = Glyph.PLAY_ARROW,
@@ -216,5 +222,75 @@ internal fun SearchPage(ui: Ui, actions: Actions, open: (String) -> Unit, back: 
             dismissButton = { FamilyButton("Cancel", { asking = null }, kind = ButtonKind.TEXT) }) {
             Text("Open apps close without saving.")
         }
+    }
+}
+
+internal fun hhmm(at: At): String = "%02d:%02d".format(at.hour, at.minute)
+
+private val dayLetters = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+/** When the scene runs by itself (docs/IDEAS.md 71); it runs with PC closed and a notification says how it went. */
+@Composable
+internal fun SceneTimePage(draft: Scene, change: (Scene) -> Unit, now: () -> Long, back: () -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    val at = draft.at
+    val context = androidx.compose.ui.platform.LocalContext.current
+    PageScaffold("Schedule", back) {
+        FamilyGroup(null, listOf(
+            { place -> SwitchRow(place, "Run by itself", "With PC closed; a notification says how it went", at != null) {
+                change(draft.copy(at = if (it) At(7, 30, (1..5).toSet()) else null)) } },
+        ))
+        if (at != null) {
+            FamilyGroup(null, listOf(
+                { place -> FamilyRow(place, "Time", hhmm(at), leading = { EntryIcon(Glyph.SCHEDULE) }) { picking = true } },
+            ))
+            GroupTitle("Days")
+            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((i, d) in dayLetters.withIndex()) {
+                    val day = i + 1
+                    FamilyChip(d, day in at.days, { change(draft.copy(at = at.copy(days = if (day in at.days) at.days - day else at.days + day))) })
+                }
+            }
+            val next = at.next(java.time.Instant.ofEpochSecond(now()).atZone(java.time.ZoneId.systemDefault()))
+            Text("${at.days()}. Next: ${next.dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH)} at ${hhmm(at)}." +
+                (if (at.days.isEmpty()) " Then the schedule turns off." else "") + " Save the scene to set it.",
+                Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (picking && at != null) FamilyTimePickerDialog(at.hour, at.minute, android.text.format.DateFormat.is24HourFormat(context), { picking = false }) { h, m ->
+        change(draft.copy(at = at.copy(hour = h, minute = m))); picking = false
+    }
+}
+
+/** Writes the scene to an NFC tag while the page is open (docs/IDEAS.md 72). */
+@Composable
+internal fun SceneNfcPage(scene: Scene, ui: Ui, actions: Actions, back: () -> Unit) {
+    androidx.compose.runtime.DisposableEffect(scene.id) { actions.writeTag(scene); onDispose { actions.stopTag() } }
+    PageScaffold("NFC tag", back) {
+        when (val t = ui.tag) {
+            TagWrite.Off, TagWrite.Waiting -> HeroCard(container = Surfaces.card) {
+                Text("Hold a tag to the back of the phone", style = MaterialTheme.typography.titleLarge)
+                Text("Any writable NFC sticker or card. Touching it later opens PC and runs ${scene.name}.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TagWrite.Written -> {
+                val good = Status.good()
+                HeroCard(container = good.paper) {
+                    Text("Written", color = good.ink, style = MaterialTheme.typography.titleLarge)
+                    Text("Touch the tag with this phone to run ${scene.name}.", color = good.ink, style = MaterialTheme.typography.bodyMedium)
+                }
+                FamilyButton("Write another tag", { actions.writeTag(scene) }, kind = ButtonKind.TONAL, glyph = Glyph.SENSORS)
+            }
+            is TagWrite.Failed -> {
+                val bad = Status.bad()
+                HeroCard(container = bad.paper) {
+                    Text(t.message, color = bad.ink, style = MaterialTheme.typography.titleMedium)
+                    FamilyButton("Try again", { actions.writeTag(scene) }, Modifier.padding(top = 8.dp), kind = ButtonKind.TONAL, glyph = Glyph.REFRESH)
+                }
+            }
+        }
+        Text("The tag holds only the scene's number; the scene stays on this phone, so another phone touching it does nothing.",
+            Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

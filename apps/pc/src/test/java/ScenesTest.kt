@@ -17,7 +17,8 @@ class ScenesTest {
     )
 
     @Test fun scenesRoundTrip() {
-        val scenes = listOf(Scene("g1", "Game night", every), Scene("b1", "Bedtime", listOf(Step.Wait(5)), pinned = false))
+        val scenes = listOf(Scene("g1", "Game night", every, at = At(19, 30, setOf(5, 6))),
+            Scene("b1", "Bedtime", listOf(Step.Wait(5)), pinned = false, at = At(23, 0, emptySet())), Scene("n1", "N", listOf(Step.Wake)))
         assertEquals(scenes, Scenes.decode(Scenes.encode(scenes)))
     }
 
@@ -26,6 +27,30 @@ class ScenesTest {
         assertEquals(listOf(Scene("x", "X", listOf(Step.Wake, Step.Volume(100)))), Scenes.decode(text))
         assertEquals(emptyList<Scene>(), Scenes.decode("not json"))
         assertEquals(emptyList<Scene>(), Scenes.decode(null))
+    }
+
+    @Test fun nextTimeFollowsTheDays() {
+        val zone = java.time.ZoneId.of("Europe/Kyiv")
+        // Friday 2026-12-18 20:00.
+        val fri = java.time.ZonedDateTime.of(2026, 12, 18, 20, 0, 0, 0, zone)
+        assertEquals(java.time.ZonedDateTime.of(2026, 12, 19, 7, 30, 0, 0, zone), At(7, 30, emptySet()).next(fri))
+        assertEquals(java.time.ZonedDateTime.of(2026, 12, 21, 7, 30, 0, 0, zone), At(7, 30, (1..5).toSet()).next(fri))
+        assertEquals(java.time.ZonedDateTime.of(2026, 12, 18, 21, 0, 0, 0, zone), At(21, 0, setOf(5)).next(fri))
+        // The same minute is the next week, not now.
+        assertEquals(java.time.ZonedDateTime.of(2026, 12, 25, 20, 0, 0, 0, zone), At(20, 0, setOf(5)).next(fri))
+        assertEquals("Weekdays", At(7, 0, (1..5).toSet()).days())
+        assertEquals("Mon, Wed", At(7, 0, setOf(3, 1)).days())
+        assertEquals("Once", At(7, 0, emptySet()).days())
+    }
+
+    @Test fun tagsCarryOnlyTheSceneId() {
+        assertEquals("pc-scene://run/g1", Tags.message("g1").records[0].toUri().toString())
+        assertEquals("ua.olex.pc", String(Tags.message("g1").records[1].payload))
+        fun tag(uri: String) = Tags.id(android.content.Intent(android.nfc.NfcAdapter.ACTION_NDEF_DISCOVERED, android.net.Uri.parse(uri)))
+        assertEquals("g1", tag("pc-scene://run/g1"))
+        assertEquals(null, tag("https://run/g1"))
+        assertEquals(null, tag("pc-scene://run/a/b"))
+        assertEquals(null, tag("pc-scene://run/a%20b"))
     }
 
     @Test fun summarySaysTheSteps() {

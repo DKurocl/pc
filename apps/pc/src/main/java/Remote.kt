@@ -83,6 +83,7 @@ data class Ui(
     val scenes: List<Scene> = emptyList(),
     /** The scene running now and its step. */
     val sceneRun: SceneRun? = null,
+    val tag: TagWrite = TagWrite.Off,
 )
 
 /** Something a page asks the PC for once, when it opens. */
@@ -136,6 +137,8 @@ interface Actions {
     fun runScene(scene: Scene)
     fun stopScene()
     fun pinScene(scene: Scene)
+    fun writeTag(scene: Scene)
+    fun stopTag()
 
     object None : Actions {
         override fun scan() {}
@@ -179,6 +182,8 @@ interface Actions {
         override fun runScene(scene: Scene) {}
         override fun stopScene() {}
         override fun pinScene(scene: Scene) {}
+        override fun writeTag(scene: Scene) {}
+        override fun stopTag() {}
     }
 }
 
@@ -187,7 +192,11 @@ interface Actions {
  * DNS-SD, then Tailscale), follows its event stream, wakes it, and runs the controls. Nothing here runs once the
  * app leaves the screen ([stop]); there is no background work.
  */
-class Remote(private val context: Context, val messages: Messages, private val onScan: () -> Unit) : Actions {
+class Remote(
+    private val context: Context, val messages: Messages, private val onScan: () -> Unit,
+    /** Each scene's last word when it ends (done, stopped, or why it failed); the background runner shows it. */
+    private val sceneDone: (String) -> Unit = {},
+) : Actions {
     private val store = Store(context)
     private val main = Handler(Looper.getMainLooper())
     private val work = Executors.newCachedThreadPool()
@@ -478,20 +487,29 @@ class Remote(private val context: Context, val messages: Messages, private val o
     }
 
     override fun saveScene(scene: Scene) {
+        val before = ui.scenes
         val list = ui.scenes.toMutableList()
         val i = list.indexOfFirst { it.id == scene.id }
         if (i >= 0) list[i] = scene else list += scene
         store.scenes(list)
         update { it.copy(scenes = list) }
         Outside.refresh(context, list)
+        Alarms.arm(context, list, before)
     }
 
     override fun deleteScene(id: String) {
+        val before = ui.scenes
         val list = ui.scenes.filter { it.id != id }
         store.scenes(list)
         update { it.copy(scenes = list) }
         Outside.refresh(context, list)
+        Alarms.arm(context, list, before)
     }
+
+    /** NFC needs the activity; it overrides these two and reports through [tag]. */
+    override fun writeTag(scene: Scene) { tag(TagWrite.Failed("Open PC to write a tag")) }
+    override fun stopTag() { tag(TagWrite.Off) }
+    fun tag(state: TagWrite) { update { it.copy(tag = state) } }
 
     override fun pinScene(scene: Scene) {
         if (!Outside.pin(context, scene)) messages.show("This launcher cannot add shortcuts")
@@ -500,7 +518,7 @@ class Remote(private val context: Context, val messages: Messages, private val o
     /** A scene asked for from a shortcut, a tile or the widget: runs once the phone knows where the PC stands. */
     fun runFromOutside(id: String) {
         val scene = store.scenes().firstOrNull { it.id == id }
-        if (scene == null) { messages.show("This scene was deleted"); return }
+        if (scene == null) { messages.show("This scene was deleted"); sceneDone("This scene was deleted"); return }
         Outside.used(context, id)
         runScene(scene)
     }
@@ -510,7 +528,10 @@ class Remote(private val context: Context, val messages: Messages, private val o
 
     /** Runs the steps one after another while the app is in front; a step that fails stops the scene and says why. */
     override fun runScene(scene: Scene) {
-        if (ui.sceneRun != null || scene.steps.isEmpty() || store.paired() == null) return
+        if (ui.sceneRun != null || scene.steps.isEmpty() || store.paired() == null) {
+            sceneDone(if (store.paired() == null) "PC is not paired" else "Another scene is running")
+            return
+        }
         sceneStop = false
         update { it.copy(sceneRun = SceneRun(scene.id, 0)) }
         val signInLater = scene.steps.contains(Step.SignIn)
@@ -536,11 +557,13 @@ class Remote(private val context: Context, val messages: Messages, private val o
                 if (error != null) break
             }
             update { it.copy(sceneRun = null) }
-            messages.show(when {
+            val word = when {
                 sceneStop || !running -> "Stopped ${scene.name}"
                 error != null -> "${scene.name} stopped: $error"
                 else -> "Done: ${scene.name}"
-            })
+            }
+            messages.show(word)
+            sceneDone(word)
         }
     }
 

@@ -2,6 +2,7 @@ package ua.olex.pc
 
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.nfc.NfcAdapter
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,6 +21,7 @@ class MainActivity : ComponentActivity() {
     private var pendingPair = false
 
     private val scan = registerForActivityResult(ScanCode()) { text -> if (text != null) remote.scanned(text) }
+    private val notify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     // Android 17 asks before an app reaches the home network; pairing is the moment it is first needed.
     private val localNetwork = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -33,11 +35,39 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        remote = Remote(applicationContext, messages) { scan.launch(Unit) }
+        remote = Remote(applicationContext, messages, onScan = { scan.launch(Unit) })
         val actions = object : Actions by remote {
             override fun pair() {
                 if (checkSelfPermission(LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) remote.pair()
                 else { pendingPair = true; localNetwork.launch(LOCAL_NETWORK) }
+            }
+
+            override fun saveScene(scene: Scene) {
+                remote.saveScene(scene)
+                // A scheduled scene says how it went in a notification.
+                if (scene.at != null && checkSelfPermission(NOTIFY) != PackageManager.PERMISSION_GRANTED) notify.launch(NOTIFY)
+            }
+
+            override fun writeTag(scene: Scene) {
+                val nfc = NfcAdapter.getDefaultAdapter(this@MainActivity)
+                when {
+                    nfc == null -> remote.tag(TagWrite.Failed("This phone has no NFC"))
+                    !nfc.isEnabled -> remote.tag(TagWrite.Failed("Turn on NFC in Android settings, then try again"))
+                    else -> {
+                        remote.tag(TagWrite.Waiting)
+                        nfc.enableReaderMode(this@MainActivity, { tag ->
+                            val failed = Tags.write(tag, scene.id)
+                            remote.tag(if (failed == null) TagWrite.Written else TagWrite.Failed(failed))
+                            if (failed == null) runOnUiThread { nfc.disableReaderMode(this@MainActivity) }
+                        }, NfcAdapter.FLAG_READER_NFC_A or NfcAdapter.FLAG_READER_NFC_B or NfcAdapter.FLAG_READER_NFC_F or
+                            NfcAdapter.FLAG_READER_NFC_V or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS, null)
+                    }
+                }
+            }
+
+            override fun stopTag() {
+                runCatching { NfcAdapter.getDefaultAdapter(this@MainActivity)?.disableReaderMode(this@MainActivity) }
+                remote.tag(TagWrite.Off)
             }
         }
         val reveal = RevealState(start = 1f)
@@ -53,6 +83,7 @@ class MainActivity : ComponentActivity() {
 
     private fun asked(intent: Intent?) {
         if (intent?.action == Outside.RUN) scene = intent.getStringExtra(Outside.SCENE)
+        if (intent?.action == NfcAdapter.ACTION_NDEF_DISCOVERED) scene = Tags.id(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -73,5 +104,8 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private companion object { const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK" }
+    private companion object {
+        const val LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK"
+        const val NOTIFY = android.Manifest.permission.POST_NOTIFICATIONS
+    }
 }

@@ -62,11 +62,11 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
         { Scenes.encode(listOfNotNull(it)) }, { Scenes.decode(it).firstOrNull() })) { mutableStateOf(null) }
     val parent = { k: String? -> when (k) {
         "licences" -> if (ui.paired != null) "settings" else null
-        "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "scene-step" -> "scene"
+        "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "scene-step", "scene-time", "scene-nfc" -> "scene"
         else -> null
     } }
     val depth = { k: String? -> when (k) {
-        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene" -> 2; "scene-step" -> 3
+        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene" -> 2; "scene-step", "scene-time", "scene-nfc" -> 3
         else -> 1
     } }
     val back = { if (ui.pending != null) actions.cancelPair() else page = parent(page) }
@@ -75,7 +75,9 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
         PageHost(shown, parent, depth, back) { key ->
             when (key) {
                 "scenes" -> ScenesPage(ui, edit, back)
-                "scene" -> draft?.let { d -> SceneEditPage(d, { draft = it }, ui, actions, { page = "scene-step" }, back) }
+                "scene" -> draft?.let { d -> SceneEditPage(d, { draft = it }, ui, actions, { page = it }, back) }
+                "scene-time" -> draft?.let { d -> SceneTimePage(d, { draft = it }, now, back) }
+                "scene-nfc" -> draft?.let { d -> SceneNfcPage(d, ui, actions, back) }
                 "scene-step" -> draft?.let { d -> StepPage(ui, { draft = d.copy(steps = d.steps + it); back() }, back) }
                 "search" -> SearchPage(ui, actions, { page = it }, back)
                 "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }

@@ -7,7 +7,7 @@ import org.json.JSONObject
  * A scene (docs/IDEAS.md 69, 170): steps the phone runs one after another with one tap, such as wake the PC, sign
  * in and start a game. Scenes live on the phone, because the first step is often Wake, which the PC cannot do itself.
  */
-data class Scene(val id: String, val name: String, val steps: List<Step>, val pinned: Boolean = true) {
+data class Scene(val id: String, val name: String, val steps: List<Step>, val pinned: Boolean = true, val at: At? = null) {
     /** The steps in a few words, for the scene's row. */
     fun summary(): String = when {
         steps.isEmpty() -> "No steps yet"
@@ -90,7 +90,7 @@ sealed interface Step {
 
 object Scenes {
     fun encode(scenes: List<Scene>): String = JSONArray().apply {
-        for (s in scenes) put(JSONObject().put("id", s.id).put("name", s.name).put("pinned", s.pinned)
+        for (s in scenes) put(JSONObject().put("id", s.id).put("name", s.name).put("pinned", s.pinned).put("at", s.at?.json())
             .put("steps", JSONArray().apply { s.steps.forEach { put(it.json()) } }))
     }.toString()
 
@@ -102,12 +102,45 @@ object Scenes {
                 val o = a.getJSONObject(i)
                 val steps = o.getJSONArray("steps")
                 Scene(o.getString("id"), o.getString("name"), (0 until steps.length()).mapNotNull { Step.of(steps.getJSONObject(it)) },
-                    o.optBoolean("pinned", true))
+                    o.optBoolean("pinned", true), At.of(o.optJSONObject("at")))
             }
         }.getOrDefault(emptyList())
     }
 
     fun newId(): String = java.util.UUID.randomUUID().toString().take(8)
+}
+
+/**
+ * When a scene runs by itself (docs/IDEAS.md 71): at [hour]:[minute] on [days] (ISO numbers, Monday 1 to Sunday 7);
+ * no days means once, at the next such time.
+ */
+data class At(val hour: Int, val minute: Int, val days: Set<Int>) {
+    /** The next time at or after [from]'s next minute. */
+    fun next(from: java.time.ZonedDateTime): java.time.ZonedDateTime {
+        var t = from.withSecond(0).withNano(0).withHour(hour).withMinute(minute)
+        if (!t.isAfter(from)) t = t.plusDays(1)
+        if (days.isNotEmpty()) while (t.dayOfWeek.value !in days) t = t.plusDays(1)
+        return t
+    }
+
+    fun days(): String = when (days) {
+        emptySet<Int>() -> "Once"
+        (1..7).toSet() -> "Every day"
+        (1..5).toSet() -> "Weekdays"
+        setOf(6, 7) -> "Weekends"
+        else -> days.sorted().joinToString(", ") { java.time.DayOfWeek.of(it).getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH) }
+    }
+
+    fun json(): JSONObject = JSONObject().put("hour", hour).put("minute", minute).put("days", JSONArray(days.sorted()))
+
+    companion object {
+        fun of(j: JSONObject?): At? {
+            j ?: return null
+            val d = j.optJSONArray("days") ?: JSONArray()
+            return At(j.getInt("hour").coerceIn(0, 23), j.getInt("minute").coerceIn(0, 59),
+                (0 until d.length()).map { d.getInt(it) }.filter { it in 1..7 }.toSet())
+        }
+    }
 }
 
 /** A scene that is running: which one and the step it is on. */
