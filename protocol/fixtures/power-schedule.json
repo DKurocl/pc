@@ -1,0 +1,6 @@
+{
+  "rules": [
+    { "days": [1, 2, 3, 4, 5], "hour": 23, "minute": 30, "action": "sleep" },
+    { "days": [7], "hour": 2, "minute": 0, "action": "shutdown" }
+  ]
+}

@@ -41,6 +41,11 @@
       { "id": "381b4222-f694-41f0-9685-ff5bb260df2e", "name": "Balanced" },
       { "id": "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c", "name": "High performance" }
     ],
-    "plan": "381b4222-f694-41f0-9685-ff5bb260df2e"
+    "plan": "381b4222-f694-41f0-9685-ff5bb260df2e",
+    "schedule": [
+      { "days": [1, 2, 3, 4, 5], "hour": 23, "minute": 30, "action": "sleep" },
+      { "days": [7], "hour": 2, "minute": 0, "action": "shutdown" }
+    ],
+    "quiet": { "action": "sleep", "downloads": true, "work": false, "idleMinutes": 30 }
   }
 }

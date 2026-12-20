@@ -192,6 +192,19 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
 - Not built: safe mode (a flag left set keeps Windows in safe mode, where PC Agent does not run, so the phone could
   not undo it) and another OS (only if the owner has one; Windows' boot list is read differently per language).
 
+### 1.16 The PC's own schedule and "when it goes quiet" (M11b)
+
+- A weekly schedule (up to 14 times, each: sleep, shut down or restart at a time on chosen days), kept by PC Agent in
+  `schedule.json` and worked with the phone away. Ten minutes before a time it sets the ordinary timer, so the PC and
+  the phone warn a minute ahead and Cancel skips that one time. Times are by the PC's clock and time zone.
+  `PUT /v1/power/schedule {rules}`, fixture `power-schedule.json`; the state's `power.schedule`.
+- When it goes quiet: sleep or shut down once downloads finish (more than 1 MB/s received, then under 256 KB/s for 3
+  minutes), work finishes (processor over 40 %, then under 15 % for 3 minutes) and nobody has used the PC for 15 to
+  90 minutes (no mouse or keyboard; a video playing does not count, as falling asleep in front of one is the case).
+  Each chosen one must hold. It then sets the timer 90 s ahead and the watch ends. `PUT` and `DELETE
+  /v1/power/quiet`, fixture `power-quiet.json`; the state's `power.quiet`. The watch is not kept over a restart of
+  PC Agent.
+
 ### Later, at the owner's word
 
 Candidates not built until the owner picks them: sending the clipboard or a file both ways, a screenshot of the PC on

@@ -69,6 +69,9 @@ impl System for WinSystem {
     fn firmware(&self) -> Result<(), String> {
         super::power::firmware()
     }
+    fn utc_offset(&self) -> i64 {
+        super::power::utc_offset()
+    }
     fn info(&self) -> crate::proto::Info {
         super::sensors::info()
     }

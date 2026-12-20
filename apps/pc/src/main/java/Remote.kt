@@ -141,6 +141,8 @@ interface Actions {
     fun stopTag()
     fun keepAwake(minutes: Int)
     fun setPlan(id: String)
+    fun setSchedule(rules: List<PowerRule>)
+    fun watchQuiet(quiet: Quiet?)
 
     object None : Actions {
         override fun scan() {}
@@ -188,6 +190,8 @@ interface Actions {
         override fun stopTag() {}
         override fun keepAwake(minutes: Int) {}
         override fun setPlan(id: String) {}
+        override fun setSchedule(rules: List<PowerRule>) {}
+        override fun watchQuiet(quiet: Quiet?) {}
     }
 }
 
@@ -643,6 +647,8 @@ class Remote(
     override fun power(action: PowerAction) = control(Step.Power(action).label()) { it.power(action) }
     override fun keepAwake(minutes: Int) = control("keep the PC awake") { it.awake(minutes) }
     override fun setPlan(id: String) = control("change the power plan") { it.plan(id) }
+    override fun setSchedule(rules: List<PowerRule>) = control("save the schedule") { it.schedule(rules) }
+    override fun watchQuiet(quiet: Quiet?) = control(if (quiet == null) "stop watching" else "start watching") { it.quiet(quiet) }
 
     override fun storeLogon(password: String) {
         val link = ui.link as? Link.Online

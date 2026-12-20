@@ -40,6 +40,40 @@ pub struct PowerState {
     pub plans: Vec<PowerPlan>,
     /// The active plan's id.
     pub plan: Option<String>,
+    /// The weekly schedule (M11b), kept by the service.
+    #[serde(default)]
+    pub schedule: Vec<PowerRule>,
+    /// Watching for the PC to go quiet, when the phone asked.
+    #[serde(default)]
+    pub quiet: Option<Quiet>,
+}
+
+/// Sleep, shut down or restart at a time on some days (ISO weekdays, Monday 1).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PowerRule {
+    pub days: Vec<u8>,
+    pub hour: u8,
+    pub minute: u8,
+    pub action: TimerAction,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScheduleRequest {
+    pub rules: Vec<PowerRule>,
+}
+
+/// What "quiet" means and what then: downloads finished, work finished, nobody touched the PC for some minutes
+/// (each chosen one must hold).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Quiet {
+    pub action: TimerAction,
+    pub downloads: bool,
+    pub work: bool,
+    /// Minutes without mouse or keyboard; `None` when that does not matter.
+    pub idle_minutes: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]

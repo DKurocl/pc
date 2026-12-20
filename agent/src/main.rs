@@ -12,6 +12,7 @@ mod logon;
 mod nightlight;
 mod pairing;
 mod proto;
+mod quiet;
 mod sensors;
 mod server;
 mod timer;

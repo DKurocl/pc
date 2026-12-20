@@ -27,6 +27,12 @@ class ProtocolTest {
         assertEquals(JSONObject(fixture("power-awake.json")).toString(), JSONObject(Json.obj("minutes" to 60)).toString())
         assertEquals(JSONObject(fixture("power-plan.json")).toString(), JSONObject(Json.obj("id" to "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")).toString())
         assertEquals(PowerState(null, emptyList(), null), Json.state(fixture("state-asleep-helper.json")).power)
+        assertEquals(listOf(PowerRule(At(23, 30, (1..5).toSet()), TimerAction.SLEEP), PowerRule(At(2, 0, setOf(7)), TimerAction.SHUTDOWN)), p.schedule)
+        assertEquals(Quiet(TimerAction.SLEEP, downloads = true, work = false, idleMinutes = 30), p.quiet)
+        assertEquals(JSONObject(fixture("power-schedule.json")).toString(), JSONObject(Json.schedule(p.schedule)).toString())
+        assertEquals(JSONObject(fixture("power-quiet.json")).toString(), JSONObject(Json.quiet(p.quiet!!)).toString())
+        assertEquals("Sleeps when downloads finish and nobody has used it for 30 min", p.quiet!!.line())
+        assertEquals("Sleep at 23:30 and 1 more", scheduleLine(p.schedule))
         assertEquals(listOf("signout", "switchuser", "firmware"), listOf(PowerAction.SIGN_OUT, PowerAction.SWITCH_USER, PowerAction.FIRMWARE).map { it.wire })
     }
 

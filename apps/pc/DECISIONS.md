@@ -250,3 +250,15 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
   already warns on its own screen.
 - The phone's warning reaches the PC from a broadcast with `goAsync` (about 10 s), trying the last, home and
   Tailscale addresses with short timeouts.
+
+## Schedule and quiet (M11b, 2026-12-20)
+
+- Both end in the ordinary timer instead of acting themselves, so the PC's warning, the phone's warning with Cancel
+  and +15 min, and the cancel itself are one path. A cancelled schedule time is remembered and not set again.
+- The schedule lives on the PC, not as phone alarms: it must work with the phone off or away, and the PC is the one
+  that acts. Times use Windows' current UTC offset (`GetTimeZoneInformation`; checked on the owner's PC: +2 h).
+- "Off when I fall asleep" is "nobody used the PC for N minutes", read by the tray helper with `GetLastInputInfo`
+  (checked on the owner's PC). A playing video does not hold it off: that is the case it exists for. Reading the
+  phone's own sleep (bedtime mode, sleep tracking) is left out: it needs a sleep app's data on the phone.
+- "Finished" needs to have seen busy first, so a watch started on a calm PC does not fire at once; thresholds are in
+  SPEC.md 1.16 and `agent/src/quiet.rs`, tested with readings.

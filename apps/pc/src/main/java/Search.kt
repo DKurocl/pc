@@ -30,6 +30,9 @@ object Search {
         out += Found("Switch user", null, Glyph.GROUP, Go.Run(Step.Power(PowerAction.SWITCH_USER)), "account session")
         out += Found("Restart into UEFI", "The BIOS settings", Glyph.MEMORY, Go.Run(Step.Power(PowerAction.FIRMWARE), ask = true), "bios firmware setup")
         out += Found("Keep awake", "No sleep for a while", Glyph.SUNNY, Go.Open("power"), "power sleep stay awake caffeine")
+        out += Found("Power schedule", "Sleep or shut down at set times", Glyph.SCHEDULE, Go.Open("power-schedule"), "weekly weekday timer bedtime")
+        out += Found("When it goes quiet", "After downloads, work or when nobody uses it", Glyph.BEDTIME, Go.Open("power-quiet"),
+            "smart off download finished render asleep idle fall asleep")
         out += Found("Power plan", state?.power?.let { p -> p.plans.firstOrNull { it.id == p.plan }?.name }, Glyph.SPEED, Go.Open("plan"),
             "power balanced performance saver")
         out += Found("Timer", "Sleep, shut down or restart later", Glyph.TIMER, Go.Open("timer"), "schedule later")

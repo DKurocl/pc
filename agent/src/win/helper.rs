@@ -71,6 +71,7 @@ impl Handler for HelperHandler {
                 return Ok(json!({ "taken": super::input::apply(&events) }));
             }
             "lock" => super::power::lock(),
+            "idle" => return Ok(json!({ "seconds": super::power::idle_seconds()? })),
             op if op.starts_with("display.") => super::display::request(op, &args),
             op if op.starts_with("launch.") => return super::launch::request(op, &args),
             _ => Err(format!("unknown request {op}")),

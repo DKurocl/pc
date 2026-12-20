@@ -24,9 +24,31 @@ data class PcState(
     val power: PowerState = PowerState(null, emptyList(), null),
 )
 
-/** Keep awake and Windows' power plans (M11a). */
-data class PowerState(val awakeUntil: Long?, val plans: List<PowerPlan>, val plan: String?)
+/** Keep awake and Windows' power plans (M11a), the weekly schedule and the watch for quiet (M11b). */
+data class PowerState(
+    val awakeUntil: Long?, val plans: List<PowerPlan>, val plan: String?,
+    val schedule: List<PowerRule> = emptyList(), val quiet: Quiet? = null,
+)
 data class PowerPlan(val id: String, val name: String)
+
+/** The PC sleeps, shuts down or restarts at [at] (its days are never empty here). */
+data class PowerRule(val at: At, val action: TimerAction) {
+    fun title() = "${action.label} at ${"%02d:%02d".format(at.hour, at.minute)}"
+}
+
+/** Sleep or shut down when downloads finish, work finishes and nobody touched the PC for [idleMinutes]. */
+data class Quiet(val action: TimerAction, val downloads: Boolean, val work: Boolean, val idleMinutes: Int?) {
+    fun line(): String {
+        val parts = listOfNotNull("downloads finish".takeIf { downloads }, "work finishes".takeIf { work },
+            idleMinutes?.let { "nobody has used it for ${minutes(it)}" })
+        val joined = if (parts.size <= 1) parts.joinToString() else parts.dropLast(1).joinToString(", ") + " and " + parts.last()
+        return "${action.doing} when $joined"
+    }
+
+    companion object {
+        fun minutes(m: Int) = if (m % 60 == 0) "${m / 60} h" else "$m min"
+    }
+}
 
 /** Signing in from the phone (SPEC.md 1.13). */
 data class Logon(
@@ -171,6 +193,7 @@ object Json {
                 } ?: logon
                 "power" -> power = r.orNull {
                     var until: Long? = null; var plans = emptyList<PowerPlan>(); var plan: String? = null
+                    var schedule = emptyList<PowerRule>(); var quiet: Quiet? = null
                     r.obj { when (it) {
                         "awakeUntil" -> until = if (r.peek() == JsonToken.NULL) { r.nextNull(); null } else r.nextLong()
                         "plans" -> plans = r.list {
@@ -178,8 +201,25 @@ object Json {
                             r.obj { k -> when (k) { "id" -> id = r.nextString(); "name" -> name = r.nextString(); else -> r.skipValue() } }
                             PowerPlan(id, name)
                         }
-                        "plan" -> plan = r.stringOrNull(); else -> r.skipValue() } }
-                    PowerState(until, plans, plan)
+                        "plan" -> plan = r.stringOrNull()
+                        "schedule" -> schedule = r.list {
+                            var days = emptySet<Int>(); var hour = 0; var minute = 0; var action: TimerAction? = null
+                            r.obj { k -> when (k) {
+                                "days" -> days = r.list { r.nextInt() }.toSet(); "hour" -> hour = r.nextInt(); "minute" -> minute = r.nextInt()
+                                "action" -> action = TimerAction.of(r.nextString()); else -> r.skipValue() } }
+                            action?.let { PowerRule(At(hour, minute, days), it) }
+                        }.filterNotNull()
+                        "quiet" -> quiet = r.orNull {
+                            var action: TimerAction? = null; var downloads = false; var work = false; var idle: Int? = null
+                            r.obj { k -> when (k) {
+                                "action" -> action = TimerAction.of(r.nextString()); "downloads" -> downloads = r.nextBoolean()
+                                "work" -> work = r.nextBoolean()
+                                "idleMinutes" -> idle = if (r.peek() == JsonToken.NULL) { r.nextNull(); null } else r.nextInt()
+                                else -> r.skipValue() } }
+                            action?.let { Quiet(it, downloads, work, idle) }
+                        }
+                        else -> r.skipValue() } }
+                    PowerState(until, plans, plan, schedule, quiet)
                 } ?: power
                 else -> r.skipValue()
             }
@@ -295,6 +335,22 @@ object Json {
             w.endObject()
         }
     }.toString()
+
+    /** The body of PUT /v1/power/schedule (protocol/fixtures/power-schedule.json). */
+    fun schedule(rules: List<PowerRule>): String = StringWriter().also { out ->
+        JsonWriter(out).use { w ->
+            w.beginObject().name("rules").beginArray()
+            for (r in rules) {
+                w.beginObject().name("days").beginArray()
+                r.at.days.sorted().forEach { w.value(it) }
+                w.endArray().name("hour").value(r.at.hour).name("minute").value(r.at.minute).name("action").value(r.action.wire).endObject()
+            }
+            w.endArray().endObject()
+        }
+    }.toString()
+
+    /** The body of PUT /v1/power/quiet (protocol/fixtures/power-quiet.json). */
+    fun quiet(q: Quiet): String = obj("action" to q.action.wire, "downloads" to q.downloads, "work" to q.work, "idleMinutes" to q.idleMinutes)
 }
 
 /**

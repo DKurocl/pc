@@ -60,13 +60,16 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
     // The scene being edited, kept while its step picker is open and across a rotation.
     var draft by rememberSaveable(stateSaver = androidx.compose.runtime.saveable.Saver<Scene?, String>(
         { Scenes.encode(listOfNotNull(it)) }, { Scenes.decode(it).firstOrNull() })) { mutableStateOf(null) }
+    // The schedule's time being edited; -1 adds one.
+    var rule by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(-1) }
     val parent = { k: String? -> when (k) {
         "licences" -> if (ui.paired != null) "settings" else null
-        "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "plan" -> "power"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
+        "launch-add" -> "launch"; "relay-address", "logon-password" -> "settings"; "scene" -> "scenes"; "plan", "power-schedule", "power-quiet" -> "power"; "power-rule" -> "power-schedule"; "scene-step", "scene-time", "scene-nfc", "scene-when" -> "scene"
         else -> null
     } }
     val depth = { k: String? -> when (k) {
-        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan" -> 2; "scene-step", "scene-time", "scene-nfc", "scene-when" -> 3
+        null -> 0; "licences" -> if (ui.paired != null) 2 else 1; "launch-add", "relay-address", "logon-password", "scene", "plan", "power-schedule", "power-quiet" -> 2
+        "scene-step", "scene-time", "scene-nfc", "scene-when", "power-rule" -> 3
         else -> 1
     } }
     val back = { if (ui.pending != null) actions.cancelPair() else page = parent(page) }
@@ -83,6 +86,9 @@ fun PcApp(ui: Ui, actions: Actions, messages: Messages, modifier: Modifier = Mod
                 "search" -> SearchPage(ui, actions, { page = it }, back)
                 "power" -> PowerPage(ui, actions, { page = it }, back)
                 "plan" -> PlanPage(ui, actions, back)
+                "power-schedule" -> SchedulePage(ui, { page = it }, { rule = it }, back)
+                "power-rule" -> RulePage(ui, actions, rule, back)
+                "power-quiet" -> QuietPage(ui, actions, back)
                 "confirm" -> ui.pending?.let { ConfirmPage(it, ui, actions, back) }
                 "timer" -> TimerPage(actions, now, back)
                 "output" -> OutputPage(ui, actions, back)
@@ -284,9 +290,11 @@ private fun StatusCard(ui: Ui, actions: Actions) {
 private fun PowerGroup(state: PcState, actions: Actions, open: (String) -> Unit) {
     var asking by remember { mutableStateOf<PowerAction?>(null) }
     val awake = state.power.awakeUntil
-    if (awake != null) FamilyGroup(null, listOf(
-        { place -> FamilyRow(place, "Kept awake until ${clock(awake)}", "Tap to let it sleep as Windows is set to", leading = { EntryIcon(Glyph.SUNNY) }) {
-            actions.keepAwake(0) } },
+    val quiet = state.power.quiet
+    FamilyGroup(null, listOfNotNull(
+        awake?.let { { place: RowPlace -> FamilyRow(place, "Kept awake until ${clock(it)}", "Tap to let it sleep as Windows is set to",
+            leading = { EntryIcon(Glyph.SUNNY) }) { actions.keepAwake(0) } } },
+        quiet?.let { { place: RowPlace -> FamilyRow(place, it.line(), "Watching", leading = { EntryIcon(Glyph.BEDTIME) }) { open("power-quiet") } } },
     ))
     FamilyGroup("Power", listOf(
         { place -> FamilyRow(place, "Sleep", null, leading = { EntryIcon(Glyph.BEDTIME) }) { actions.power(PowerAction.SLEEP) } },
@@ -294,7 +302,7 @@ private fun PowerGroup(state: PcState, actions: Actions, open: (String) -> Unit)
         { place -> FamilyRow(place, "Shut down", null, leading = { EntryIcon(Glyph.POWER_SETTINGS_NEW) }) { asking = PowerAction.SHUTDOWN } },
         { place -> FamilyRow(place, "Lock", if (state.signedIn) null else "Sign in on the PC", enabled = state.signedIn,
             leading = { EntryIcon(Glyph.LOCK) }) { actions.power(PowerAction.LOCK) } },
-        { place -> FamilyRow(place, "More", "Keep awake, power plan, sign out, UEFI", leading = { EntryIcon(Glyph.MORE_HORIZ) }) { open("power") } },
+        { place -> FamilyRow(place, "More", "Keep awake, schedule, power plan, sign out, UEFI", leading = { EntryIcon(Glyph.MORE_HORIZ) }) { open("power") } },
     ))
     asking?.let { a ->
         val verb = if (a == PowerAction.RESTART) "Restart" else "Shut down"
@@ -443,6 +451,11 @@ private fun PowerPage(ui: Ui, actions: Actions, open: (String) -> Unit, back: ()
                 leading = { EntryIcon(Glyph.PERSON) }) { asking = PowerAction.SIGN_OUT } },
             { place -> FamilyRow(place, "Switch user", if (state.signedIn) "Apps keep running; Windows shows its sign-in screen" else "Nobody is signed in",
                 enabled = state.signedIn, leading = { EntryIcon(Glyph.GROUP) }) { actions.power(PowerAction.SWITCH_USER) } },
+        ))
+        FamilyGroup("By itself", listOf(
+            { place -> FamilyRow(place, "Schedule", scheduleLine(p.schedule), leading = { EntryIcon(Glyph.SCHEDULE) }) { open("power-schedule") } },
+            { place -> FamilyRow(place, "When it goes quiet", p.quiet?.line() ?: "After downloads, work, or when nobody uses it",
+                leading = { EntryIcon(Glyph.BEDTIME) }) { open("power-quiet") } },
         ))
         FamilyGroup("Start up", listOf(
             { place -> FamilyRow(place, "Restart into UEFI", "The BIOS settings, on the PC's screen", leading = { EntryIcon(Glyph.MEMORY) }) {

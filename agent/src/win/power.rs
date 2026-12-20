@@ -241,6 +241,34 @@ pub fn firmware() -> Result<(), String> {
     }
 }
 
+/// Windows' offset from UTC now, in seconds east, daylight saving included.
+pub fn utc_offset() -> i64 {
+    use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+    let mut tz = TIME_ZONE_INFORMATION::default();
+    // 2 is TIME_ZONE_ID_DAYLIGHT; 0 and 1 use the standard bias.
+    let id = unsafe { GetTimeZoneInformation(&mut tz) };
+    let extra = if id == 2 {
+        tz.DaylightBias
+    } else {
+        tz.StandardBias
+    };
+    -i64::from(tz.Bias + extra) * 60
+}
+
+/// Seconds since the user of this session last touched the mouse or keyboard (in the user's session).
+pub fn idle_seconds() -> Result<u64, String> {
+    use windows::Win32::System::SystemInformation::GetTickCount;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    if !unsafe { GetLastInputInfo(&mut info) }.as_bool() {
+        return Err("GetLastInputInfo failed".into());
+    }
+    Ok(u64::from(unsafe { GetTickCount() }.wrapping_sub(info.dwTime)) / 1000)
+}
+
 #[cfg(test)]
 mod tests {
     /// On a real Windows: the plans read, the active one among them, and keep awake shows in `powercfg /requests`.
@@ -259,5 +287,11 @@ mod tests {
             .unwrap();
         println!("{}", String::from_utf8_lossy(&out.stdout));
         super::keep_awake(false).unwrap();
+        println!(
+            "offset {} idle {:?}",
+            super::utc_offset(),
+            super::idle_seconds()
+        );
+        assert!(super::idle_seconds().is_ok());
     }
 }

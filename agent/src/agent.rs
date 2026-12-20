@@ -39,6 +39,8 @@ pub trait System: Send + Sync + 'static {
     fn session(&self, action: SessionAction) -> Result<(), String>;
     /// Restarts into the UEFI settings.
     fn firmware(&self) -> Result<(), String>;
+    /// Windows' offset from UTC now, in seconds east (daylight saving included).
+    fn utc_offset(&self) -> i64;
 }
 
 /// Reads the counters; holds what reading needs open (the GPU library) while monitoring runs.
@@ -94,6 +96,10 @@ struct Inner {
     logon: crate::logon::Logons,
     awake_until: Option<i64>,
     plans: (Vec<PowerPlan>, Option<String>),
+    schedule: Vec<PowerRule>,
+    /// The schedule's time last turned into a timer, so a cancelled one is not set again.
+    schedule_armed: Option<i64>,
+    quiet: Option<crate::quiet::Watch>,
 }
 
 /// The longest keep awake the phone can ask for.
@@ -109,6 +115,7 @@ pub struct Agent {
     me: std::sync::Weak<Agent>,
     power_delay_ms: std::sync::atomic::AtomicU64,
     monitor_ms: std::sync::atomic::AtomicU64,
+    quiet_ms: std::sync::atomic::AtomicU64,
     inner: Mutex<Inner>,
     changed: Condvar,
     timer_cv: Condvar,
@@ -136,6 +143,7 @@ impl Agent {
         let timer: Option<Timer> = load(&dir, "timer.json").unwrap_or_default();
         let launch = load(&dir, "launch.json").unwrap_or_default();
         let relay = load(&dir, "relay.json");
+        let schedule = load(&dir, "schedule.json").unwrap_or_default();
         let restarted = dir
             .as_ref()
             .is_some_and(|d| std::fs::remove_file(d.join(crate::logon::RESTART_MARK)).is_ok());
@@ -151,6 +159,7 @@ impl Agent {
             me: me.clone(),
             power_delay_ms: std::sync::atomic::AtomicU64::new(400),
             monitor_ms: std::sync::atomic::AtomicU64::new(MONITOR_MS),
+            quiet_ms: std::sync::atomic::AtomicU64::new(crate::quiet::QUIET_EVERY_MS),
             inner: Mutex::new(Inner {
                 version: 1,
                 phones,
@@ -169,6 +178,9 @@ impl Agent {
                 logon,
                 awake_until: None,
                 plans: (Vec::new(), None),
+                schedule,
+                schedule_armed: None,
+                quiet: None,
             }),
             changed: Condvar::new(),
             timer_cv: Condvar::new(),
@@ -179,6 +191,13 @@ impl Agent {
     #[cfg(test)]
     pub fn with_power_delay(self: Arc<Self>, d: Duration) -> Arc<Self> {
         self.power_delay_ms
+            .store(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        self
+    }
+
+    #[cfg(test)]
+    pub fn with_quiet_every(self: Arc<Self>, d: Duration) -> Arc<Self> {
+        self.quiet_ms
             .store(d.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
         self
     }
@@ -328,6 +347,8 @@ impl Agent {
             awake_until: g.awake_until,
             plans: g.plans.0.clone(),
             plan: g.plans.1.clone(),
+            schedule: g.schedule.clone(),
+            quiet: g.quiet.as_ref().map(|w| w.want.clone()),
         };
         let (timer, sound, media, display, launch, monitor) = (
             g.timers.current.clone(),
@@ -562,6 +583,11 @@ impl Agent {
             ("PUT", "/v1/power/plan") => {
                 parse::<PlanRequest>(req).and_then(|r| self.set_plan(&r.id))
             }
+            ("PUT", "/v1/power/schedule") => {
+                parse::<ScheduleRequest>(req).and_then(|r| self.set_schedule(r.rules))
+            }
+            ("PUT", "/v1/power/quiet") => parse::<Quiet>(req).and_then(|q| self.set_quiet(Some(q))),
+            ("DELETE", "/v1/power/quiet") => self.set_quiet(None),
             ("PUT", "/v1/timer") => parse::<Timer>(req).and_then(|t| self.set_timer(t)),
             ("DELETE", "/v1/timer") => {
                 self.cancel_timer();
@@ -873,11 +899,107 @@ impl Agent {
         Ok(Response::empty(204))
     }
 
-    /// Reads the power plans again and ends a keep awake that ran out.
+    fn set_schedule(&self, rules: Vec<PowerRule>) -> Result<Response, Response> {
+        crate::quiet::check(&rules).map_err(|m| Response::error(400, "schedule", m))?;
+        let mut g = self.lock();
+        self.save("schedule.json", &rules);
+        g.schedule = rules;
+        g.schedule_armed = None;
+        self.bump(&mut g);
+        drop(g);
+        self.power_tick();
+        Ok(Response::empty(204))
+    }
+
+    /// Starts watching for the PC to go quiet, or stops.
+    fn set_quiet(&self, want: Option<Quiet>) -> Result<Response, Response> {
+        if let Some(q) = &want {
+            crate::quiet::check_quiet(q).map_err(|m| Response::error(400, "quiet", m))?;
+        }
+        let mut g = self.lock();
+        let start = g.quiet.is_none() && want.is_some();
+        g.quiet = want.map(crate::quiet::Watch::new);
+        self.bump(&mut g);
+        drop(g);
+        if start && let Some(me) = self.me.upgrade() {
+            std::thread::spawn(move || me.quiet_loop());
+        }
+        Ok(Response::empty(204))
+    }
+
+    /// Reads the PC every few seconds while a watch for quiet is on; when it has gone quiet, sets the timer a
+    /// little ahead, so the warning and Cancel work as for any timer.
+    fn quiet_loop(&self) {
+        let mut sampler = self.sys.sampler();
+        let mut prev = sampler.sample(false);
+        loop {
+            std::thread::sleep(Duration::from_millis(
+                self.quiet_ms.load(std::sync::atomic::Ordering::Relaxed),
+            ));
+            if self.lock().quiet.is_none() || self.lock().stopping {
+                return;
+            }
+            let now_sample = sampler.sample(false);
+            let m = crate::sensors::monitor(&prev, &now_sample);
+            prev = now_sample;
+            let idle = self
+                .helper()
+                .and_then(|h| h.call("idle", json!({})).ok())
+                .and_then(|v| v["seconds"].as_u64());
+            let reading = crate::quiet::Reading {
+                net_down: m.net_down,
+                cpu: m.cpu_load,
+                idle,
+            };
+            let now = self.sys.now();
+            let mut g = self.lock();
+            let Some(w) = g.quiet.as_mut() else { return };
+            if !w.step(reading, now) {
+                continue;
+            }
+            let action = w.want.action;
+            g.quiet = None;
+            let timer = Timer {
+                action,
+                due_unix: now + crate::quiet::QUIET_TIMER,
+            };
+            if g.timers.set(timer, now).is_ok() {
+                crate::log(&format!("the PC went quiet: {action:?} by the timer"));
+                self.timer_changed(&mut g);
+            } else {
+                self.bump(&mut g);
+            }
+            drop(g);
+            self.notify_helper("timer.clear", json!({}));
+            return;
+        }
+    }
+
+    /// Reads the power plans again, ends a keep awake that ran out, and turns the schedule's next time into a
+    /// timer [`crate::quiet::ARM_LEAD`] ahead of it.
     pub fn power_tick(&self) {
         let plans = self.sys.plans();
         let now = self.sys.now();
+        let offset = self.sys.utc_offset();
         let mut g = self.lock();
+        if let Some((at, action)) = crate::quiet::next(&g.schedule, now, offset)
+            && at - now <= crate::quiet::ARM_LEAD
+            && g.timers.current.is_none()
+            && g.schedule_armed != Some(at)
+            && g.timers
+                .set(
+                    Timer {
+                        action,
+                        due_unix: at,
+                    },
+                    now,
+                )
+                .is_ok()
+        {
+            g.schedule_armed = Some(at);
+            crate::log(&format!("the schedule set the timer: {action:?}"));
+            self.timer_changed(&mut g);
+        }
         let mut changed = g.plans != plans;
         g.plans = plans;
         let over = g.awake_until.is_some_and(|t| now >= t);
@@ -1182,6 +1304,8 @@ const KNOWN: &[&str] = &[
     "/v1/power",
     "/v1/power/awake",
     "/v1/power/plan",
+    "/v1/power/schedule",
+    "/v1/power/quiet",
     "/v1/timer",
     "/v1/timer/extend",
     "/v1/sound/output",
@@ -1214,6 +1338,8 @@ pub mod tests {
         pub calls: Arc<Mutex<Vec<String>>>,
     }
 
+    /// Kyiv in winter, UTC+2.
+    pub const KYIV: i64 = 7200;
     /// The plans in protocol/fixtures/state.json.
     pub const BALANCED: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
     pub const HIGH: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
@@ -1286,6 +1412,9 @@ pub mod tests {
         fn firmware(&self) -> Result<(), String> {
             self.calls.lock().unwrap().push("firmware".into());
             Ok(())
+        }
+        fn utc_offset(&self) -> i64 {
+            KYIV
         }
         fn logon_store(&self, password: &str) -> Result<String, crate::logon::VaultError> {
             match password {
@@ -1528,6 +1657,70 @@ pub mod tests {
             r.ok("PUT", "/v1/power/plan", r#"{"id":"nope"}"#).status,
             404
         );
+    }
+
+    #[test]
+    fn the_schedule_sets_the_timer_ten_minutes_ahead_once() {
+        let r = rig();
+        // Friday 2026-12-18 20:00 in Kyiv; the weekday rule fires at 23:30.
+        let fri_20 = 1_797_616_800;
+        let at = fri_20 + 3 * 3600 + 1800;
+        r.now.store(fri_20, Ordering::SeqCst);
+        let rules = include_str!("../../protocol/fixtures/power-schedule.json");
+        assert_eq!(r.ok("PUT", "/v1/power/schedule", rules).status, 204);
+        let fixture: State =
+            serde_json::from_str(include_str!("../../protocol/fixtures/state.json")).unwrap();
+        assert_eq!(r.agent.state().power.schedule, fixture.power.schedule);
+        assert_eq!(r.agent.state().timer, None);
+        r.now
+            .store(at - crate::quiet::ARM_LEAD - 1, Ordering::SeqCst);
+        r.agent.power_tick();
+        assert_eq!(r.agent.state().timer, None);
+        r.now.store(at - crate::quiet::ARM_LEAD, Ordering::SeqCst);
+        r.agent.power_tick();
+        let sleep_at = Timer {
+            action: TimerAction::Sleep,
+            due_unix: at,
+        };
+        assert_eq!(r.agent.state().timer, Some(sleep_at));
+        // Cancelled from the phone: that time is not set again.
+        assert!(r.agent.cancel_timer());
+        r.now.store(at - 60, Ordering::SeqCst);
+        r.agent.power_tick();
+        assert_eq!(r.agent.state().timer, None);
+        let bad = r#"{"rules":[{"days":[],"hour":1,"minute":0,"action":"sleep"}]}"#;
+        assert_eq!(r.ok("PUT", "/v1/power/schedule", bad).status, 400);
+        let unknown = r#"{"rules":[{"days":[1],"hour":1,"minute":0,"action":"nap"}]}"#;
+        assert_eq!(r.ok("PUT", "/v1/power/schedule", unknown).status, 400);
+    }
+
+    #[test]
+    fn a_quiet_pc_gets_the_timer_and_the_watch_ends() {
+        let r = rig();
+        let agent = r.agent.clone().with_quiet_every(Duration::from_millis(5));
+        let fixture: State =
+            serde_json::from_str(include_str!("../../protocol/fixtures/state.json")).unwrap();
+        let quiet = include_str!("../../protocol/fixtures/power-quiet.json");
+        assert_eq!(r.ok("PUT", "/v1/power/quiet", quiet).status, 204);
+        assert_eq!(agent.state().power.quiet, fixture.power.quiet);
+        assert_eq!(r.ok("DELETE", "/v1/power/quiet", "").status, 204);
+        assert_eq!(agent.state().power.quiet, None);
+        let nothing = r#"{"action":"sleep","downloads":false,"work":false,"idleMinutes":null}"#;
+        assert_eq!(r.ok("PUT", "/v1/power/quiet", nothing).status, 400);
+        // Nobody signed in counts as nobody at the PC.
+        let idle = r#"{"action":"shutdown","downloads":false,"work":false,"idleMinutes":30}"#;
+        assert_eq!(r.ok("PUT", "/v1/power/quiet", idle).status, 204);
+        wait_for(|| agent.state().timer.is_some());
+        let now = r.now.load(Ordering::SeqCst);
+        let s = agent.state();
+        assert_eq!(
+            s.timer,
+            Some(Timer {
+                action: TimerAction::Shutdown,
+                due_unix: now + crate::quiet::QUIET_TIMER
+            })
+        );
+        assert_eq!(s.power.quiet, None);
     }
 
     #[test]
