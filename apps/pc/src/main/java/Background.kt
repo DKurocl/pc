@@ -53,6 +53,7 @@ class AlarmsBack : BroadcastReceiver() {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_TIME_CHANGED)) return
         Alarms.arm(context, Store(context).scenes())
         HomeWatch.arm(context, Store(context).scenes())
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) ua.olex.pc.camera.CameraService.remind(context)
     }
 }
 

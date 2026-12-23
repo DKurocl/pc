@@ -22,6 +22,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import ua.olex.family.Messages
+import ua.olex.pc.camera.CameraService
+import ua.olex.pc.camera.offered
 
 /** Refresh an open games page while Steam is busy or the owner is tracking screen time. */
 internal fun pollGames(refresh: () -> Unit): () -> Unit {
@@ -499,6 +501,25 @@ class Remote(
         resumeInput()
         signInAfterWake(link)
         TimerWarn.sync(context, link.state.timer, link.state.name)
+        learnCamera(link)
+    }
+
+    /** The [generation] that asked Omni for the camera's pairing: once each time the app comes to the front. */
+    @Volatile private var cameraAsked = -1
+
+    /** Omni on the PC gives the phone what it needs to be its camera (SPEC.md 1.54), with nothing for the owner to do. */
+    private fun learnCamera(link: Link.Online) {
+        val s = link.state
+        if (cameraAsked == generation || link.via != Via.HOME || !s.signedIn || s.logon.screen != null || !agentAtLeast(s.version, DESK_AGENT)) return
+        cameraAsked = generation
+        work.execute {
+            val p = store.paired() ?: return@execute
+            val desk = runCatching { org.json.JSONObject(String(agent(p, link.address).call("GET", "/v1/desk"))) }.getOrNull() ?: return@execute
+            val pair = offered(desk) ?: return@execute
+            if (pair == store.camera()) return@execute
+            store.camera(pair)
+            CameraService.follow(context)
+        }
     }
 
     private val artWanted = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -1479,6 +1500,7 @@ class Remote(
         work.execute {
             if (link != null && p != null) runCatching { agent(p, link.address).unpair() }
             store.forget()
+            CameraService.follow(context)
             synchronized(GameWatch) { GameWatch.stop(context) }
             stop()
             update { Ui(null, Link.Checking, atHome = false) }

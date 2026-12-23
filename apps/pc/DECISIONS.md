@@ -437,3 +437,10 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - Watch controls use notification actions. Android Auto has one optional live media item through the
   platform MediaBrowserService, restricted to the installed system Android Auto host. Both stay off until
   enabled by the owner. Imported settings cannot enable either surface.
+
+## The phone's camera for Omni
+
+- The pairing goes through the PC that is paired already. A second QR code would ask the owner to prove the same thing twice.
+- Lenses are chosen by zoom on the camera Android puts together from them, not by opening each one by itself: that is the way every
+  maker supports, and focus and colour stay the same from lens to lens. The longer lens begins at the next whole number of its reach.
+- H.264 by the phone's own encoder, 1920x1080 at 30 pictures a second with 10 Mbit/s: what a webcam in a Windows program shows.

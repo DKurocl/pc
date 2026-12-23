@@ -165,6 +165,9 @@ owner's PC where it touches the PC, then a release. Item numbers are `docs/IDEAS
   peripheral battery; Pixel Watch, Android Auto, second phone, dashboard, couch and away modes, self-test, agent
   update, settings export (78-80, 128-130, 163-165).
 
+- M22 The phone's camera for Omni (SPEC 1.54). Proof: the link's numbers are tested the same here and in Omni, the lenses on a
+  made-up phone with three; on the owner's Pixel: every lens, focus, screen off, after a restart.
+
 ## M15 to M21 delivery notes
 
 - M15 includes Epic, GOG, Steam, local Windows shortcuts, Game Mode and Task Scheduler. A supported API

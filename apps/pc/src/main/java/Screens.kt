@@ -1116,6 +1116,7 @@ private fun SettingsPage(ui: Ui, actions: Actions, open: (String) -> Unit, back:
         (ui.link as? Link.Online)?.state?.logon?.let { logon -> SignInGroup(logon, actions) { open("logon-password") } }
         FamilyGroup("Phone", listOf(
             { place -> FamilyRow(place, "Transfer settings", "Export or import scenes and shortcuts", leading = { EntryIcon(Glyph.STORAGE) }) { open("transfer") } },
+            { place -> ua.olex.pc.camera.CameraSetting(place) },
             { place -> WatchSetting(place) },
             { place -> CarSetting(place) },
             { place -> SwitchRow(place, "PC media on the lock screen", "While the PC plays and PC is closed: what plays, with pause and skip",

@@ -31,6 +31,7 @@ data class RelayPaired(val name: String, val lan: String, val port: Int, val pub
 /** Keeps the pairing in private preferences (excluded from backup and transfer) and the token sealed by a Keystore key. */
 class Store(context: Context) {
     private val prefs = context.getSharedPreferences("pc", Context.MODE_PRIVATE)
+    private val resolver = context.contentResolver
 
     fun paired(): Paired? {
         val fp = prefs.getString("fingerprint", null) ?: return null
@@ -120,6 +121,20 @@ class Store(context: Context) {
 
     fun lockMedia(): Boolean = prefs.getBoolean("lock_media", false)
     fun lockMedia(on: Boolean) { prefs.edit { putBoolean("lock_media", on) } }
+
+    /** What Omni gave this phone to be its camera (SPEC.md 1.54); null until the paired PC has passed it on. */
+    fun camera(): String? = prefs.getString("camera_pair", null)?.let { runCatching { open(it) }.getOrNull() }
+    fun camera(pair: String) { prefs.edit { putString("camera_pair", seal(pair)) } }
+
+    fun cameraOn(): Boolean = prefs.getBoolean("camera_on", true)
+    fun cameraOn(on: Boolean) { prefs.edit { putBoolean("camera_on", on) } }
+
+    /** Tells this phone from another one of the same model. */
+    fun cameraId(): ByteArray = Base64.decode(prefs.getString("camera_id", null)
+        ?: Base64.encodeToString(ua.olex.pc.camera.random(8), Base64.NO_WRAP).also { prefs.edit { putString("camera_id", it) } }, Base64.NO_WRAP)
+
+    /** The name the owner gave this phone. */
+    fun phone(): String = (android.provider.Settings.Global.getString(resolver, android.provider.Settings.Global.DEVICE_NAME) ?: android.os.Build.MODEL).take(60)
 
     fun speed(): Float = prefs.getFloat("speed", 1.5f)
     fun speed(v: Float) { prefs.edit { putFloat("speed", v) } }

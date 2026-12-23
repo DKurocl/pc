@@ -14,6 +14,7 @@ import ua.olex.family.Messages
 import ua.olex.family.RevealState
 import ua.olex.family.SplashHandoff
 import ua.olex.family.splashReveal
+import ua.olex.pc.camera.CameraService
 
 class MainActivity : ComponentActivity() {
     private val messages = Messages()
@@ -123,6 +124,12 @@ class MainActivity : ComponentActivity() {
         remote.start()
         scene?.let { scene = null; remote.runFromOutside(it) }
         if (remote.ui.paired != null && checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) localNetwork.launch(LOCAL_NETWORK)
+    }
+
+    // Not in onStart: Android gives the camera only to a service that began while the app was already in front.
+    override fun onResume() {
+        super.onResume()
+        CameraService.follow(this)
     }
 
     override fun onStop() {

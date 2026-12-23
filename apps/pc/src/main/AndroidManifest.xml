@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- The phone's camera for Omni on the paired PC, with the screen off as well. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Scenes on NFC tags: written from a scene's page, read when a tag touches the phone. -->
@@ -75,6 +79,7 @@
             </intent-filter>
         </service>
         <service android:name=".ListenService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+        <service android:name=".camera.CameraService" android:exported="false" android:foregroundServiceType="camera" />
         <service android:name=".LockMediaService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <receiver android:name=".AlarmsBack" android:exported="false">
             <intent-filter>

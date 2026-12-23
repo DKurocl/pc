@@ -677,6 +677,24 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   requests. The optional inputTool field reports the latest local status on refresh. Requires PC Agent
   1.17.0. Fixtures are clean-input.json and pointer-demo.json.
 
+### 1.54 The phone's camera for Omni (owner, 2026-12-23)
+
+- Every lens of the phone (ultrawide, main, telephoto, front) is a camera in Omni on the paired PC, and through Omni one for every
+  Windows program. The owner pairs nothing for it: Omni puts a pairing (`camera.pair`, a 256-bit key and the PC's name) into its
+  bridge state (1.12), the phone reads it with GET /v1/desk over the pinned connection each time the app comes to the front at home,
+  and keeps it sealed like the token. An older Omni, or none, changes nothing on the phone.
+- The app has no page for it. Settings > Phone > Camera for the PC says how it stands and turns it off. Everything else is in Omni:
+  lens, size, zoom, brightness, light and where to focus.
+- The camera is on only while Omni watches. A foreground service waits meanwhile, with the app closed and the screen off, on TCP and
+  UDP port 47650, and answers only a caller that proves the key. It holds no wake lock while it waits; on a charger it also listens
+  for Omni's search with the screen off. Everything on the line is sealed with AES-256-GCM. It never leaves the home network.
+- Android lets only a service that began while the app was in front have the camera. So after a restart of the phone or an update of
+  the app the owner opens the app once; a quiet notification says so. This cannot be avoided by an app from outside the system.
+- A camera of several lenses is opened as one and shared out by zoom, as Android and the makers do it: changing the lens is at once
+  and keeps the picture. Near by or in the dark a phone may take the main lens for the telephoto one; the phone tells Omni which
+  lens really sees. Focus is always automatic; a place chosen in Omni's picture is what it then keeps sharp.
+- No agent change: any agent from 1.17.0 passes Omni's state on as it is. Fixture: omni-bridge/state.json.
+
 ### Later, at the owner's word
 
 The remaining multitool features follow PLAN.md. The virtual display driver needs the owner to approve the demo. Anything with a desktop interface (peripherals,

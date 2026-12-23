@@ -41,6 +41,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ua.olex.family.*
+import ua.olex.pc.camera.CameraRow
+import ua.olex.pc.camera.State
 
 /** Every screen and state of SPEC.md section 2, light, dark and at 200 % text, for the design gallery. */
 @RunWith(RobolectricTestRunner::class)
@@ -570,6 +572,8 @@ class GalleryTest {
         capture("settings", variant)
         ui = ui.copy(lockMedia = true)
         compose.onNodeWithText("PC media on the lock screen").scrolled()
+        compose.onNodeWithText("Camera for the PC").scrolled()
+        capture("settings-camera", variant)
         compose.onNodeWithText("Pixel Watch controls").scrolled()
         capture("settings-watch", variant)
         compose.onNodeWithText("Android Auto audio").scrolled()
@@ -844,6 +848,35 @@ class GalleryTest {
     @Test fun healthLargeLight() = health("light-200", false, 2f)
     @Test fun healthLargeDark() = health("dark-200", true, 2f)
 
+
+    private fun camera(variant: String, dark: Boolean, scale: Float) {
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, scale)) {
+                FamilyTheme(dark = dark) {
+                    Surface(Modifier.fillMaxSize(), color = Surfaces.page) {
+                        PageScaffold("Settings", {}) {
+                            // Every state of the one row, in the order the owner can meet them.
+                            FamilyGroup("Phone", listOf(
+                                { CameraRow(it, false, true, true, State.Off) {} },
+                                { CameraRow(it, true, false, true, State.Off) {} },
+                                { CameraRow(it, true, true, true, State.Ready) {} },
+                                { CameraRow(it, true, true, true, State.Watched("Telephoto")) {} },
+                                { CameraRow(it, true, true, true, State.Failed("The network did not let PC wait for Omni. Switch it off and on.")) {} },
+                                { CameraRow(it, true, true, false, State.Off) {} },
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+        capture("settings-camera-states", variant)
+    }
+
+    @Test fun cameraLight() = camera("light", false, 1f)
+    @Test fun cameraDark() = camera("dark", true, 1f)
+    @Test fun cameraLargeLight() = camera("light-200", false, 2f)
+    @Test fun cameraLargeDark() = camera("dark-200", true, 2f)
 
     private fun wallpaper(variant: String, dark: Boolean, scale: Float) {
         val photo = WallpaperPhoto(byteArrayOf(), art, 64, 64)
