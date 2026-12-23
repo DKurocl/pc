@@ -21,6 +21,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.Handler
 import android.os.HandlerThread
+import android.util.Log
 import android.util.Size
 import android.view.OrientationEventListener
 import android.view.Surface
@@ -87,9 +88,16 @@ class Eye(context: Context, @Volatile private var lens: Lens, private var wish: 
                 try { codec.releaseOutputBuffer(index, false) } catch (_: IllegalStateException) {}
             }
         }, Handler(output.looper))
-        encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        surface = encoder.createInputSurface()
-        encoder.start()
+        surface = try {
+            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            encoder.createInputSurface().also { encoder.start() }
+        } catch (e: RuntimeException) {
+            // This phone's encoder does not take it: nothing may stay behind.
+            encoder.release()
+            output.quitSafely()
+            thread.quitSafely()
+            throw IllegalStateException("encoder", e)
+        }
         if (level.canDetectOrientation()) level.enable()
         handler.post(::open)
     }
@@ -157,7 +165,11 @@ class Eye(context: Context, @Volatile private var lens: Lens, private var wish: 
     /** The camera may be taken away between any two calls. */
     private fun guarded(work: () -> Unit) {
         if (over) return
-        try { work() } catch (_: CameraAccessException) { end("The phone's camera ended.") } catch (_: IllegalStateException) { end("The phone's camera ended.") }
+        try { work() } catch (e: Exception) {
+            if (e !is CameraAccessException && e !is IllegalStateException && e !is IllegalArgumentException) throw e
+            Log.w(CameraService.TAG, e)
+            end("The phone's camera ended.")
+        }
     }
 
     private fun end(why: String) { if (!over) { over = true; ended(why) } }

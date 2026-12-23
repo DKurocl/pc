@@ -243,6 +243,9 @@ private class Visit(private val service: CameraService, private val socket: Sock
         } catch (e: CameraAccessException) {
             Log.w(CameraService.TAG, e)
             fail("The phone's camera did not start.")
+        } catch (e: IllegalStateException) {
+            Log.w(CameraService.TAG, e)
+            fail("The phone could not press the video together.")
         } finally {
             // Awake until the camera is off.
             try {
