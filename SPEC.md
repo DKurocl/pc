@@ -690,8 +690,9 @@ Decided with the owner on 2026-12-19. Sections 1.1 to 1.4 are the first release;
   for Omni's search with the screen off. Everything on the line is sealed with AES-256-GCM. It never leaves the home network.
 - Android lets only a service that began while the app was in front have the camera. So after a restart of the phone or an update of
   the app the owner opens the app once; a quiet notification says so. This cannot be avoided by an app from outside the system.
-- A camera of several lenses is opened as one and shared out by zoom, as Android and the makers do it: changing the lens is at once
-  and keeps the picture. Near by or in the dark a phone may take the main lens for the telephoto one; the phone tells Omni which
+- A camera of several lenses is opened as one and shared out by zoom, as Android and the makers do it. Another lens begins the camera
+  anew, about half a second: with the zoom alone the owner's Pixel went on seeing through the main one. The middle of a sensor, which
+  phones list as a camera of its own, is no lens. Near by or in the dark a phone may take the main lens for the telephoto one; the phone tells Omni which
   lens really sees. Focus is always automatic; a place chosen in Omni's picture is what it then keeps sharp.
 - No agent change: any agent from 1.17.0 passes Omni's state on as it is. Fixture: omni-bridge/state.json.
 

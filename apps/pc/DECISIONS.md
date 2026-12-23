@@ -443,4 +443,5 @@ Library: com.google.zxing:core:3.5.4 | Pairing scans the QR code PC Agent shows 
 - The pairing goes through the PC that is paired already. A second QR code would ask the owner to prove the same thing twice.
 - Lenses are chosen by zoom on the camera Android puts together from them, not by opening each one by itself: that is the way every
   maker supports, and focus and colour stay the same from lens to lens. The longer lens begins at the next whole number of its reach.
+  Measured on the Pixel 10 Pro XL (2026-12-23): 29 to 30 pictures a second from every lens at both sizes; a lens is there after 0.4 to 0.5 s.
 - H.264 by the phone's own encoder, 1920x1080 at 30 pictures a second with 10 Mbit/s: what a webcam in a Windows program shows.

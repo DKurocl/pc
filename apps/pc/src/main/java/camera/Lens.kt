@@ -90,11 +90,20 @@ fun lenses(manager: CameraManager): List<Lens> {
     }
 }
 
+private fun focal(c: CameraCharacteristics): Float = c.get(LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: 0f
+
 private fun reach(c: CameraCharacteristics): Float {
-    val focal = c.get(LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull() ?: return 0f
+    val focal = focal(c)
     val width = c.get(SENSOR_INFO_PHYSICAL_SIZE)?.width ?: return 0f
     return if (width > 0f) focal / width else 0f
 }
+
+/**
+ * The reach of each lens, given its focal length and reach, and 0 for what is no lens: phones also list the middle of a sensor as a camera of
+ * its own, with the same glass in front of it (a Pixel 10 Pro has three lenses behind and five such cameras).
+ */
+internal fun real(all: List<Pair<Float, Float>>): List<Float> =
+    all.map { (focal, reach) -> if (all.any { abs(it.first - focal) < focal * 0.03f && it.second < reach * 0.9f && it.second > 0f }) 0f else reach }
 
 private fun split(manager: CameraManager, id: String): List<Lens> {
     val c = manager.getCameraCharacteristics(id)
@@ -106,7 +115,7 @@ private fun split(manager: CameraManager, id: String): List<Lens> {
     fun lens(name: String, inside: String?, zoom: Range<Float>) = Lens(if (inside == null) id else "$id/$inside", name, id, inside, front, c.get(SENSOR_ORIENTATION) ?: 0, sizes, zoom,
         c.get(CONTROL_AE_COMPENSATION_RANGE) ?: Range(0, 0), c.get(CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f, c.get(FLASH_INFO_AVAILABLE) == true, (c.get(CONTROL_MAX_REGIONS_AF) ?: 0) > 0)
     val inside = c.physicalCameraIds.sorted()
-    val shares = if (inside.size < 2 || front) emptyList() else shares(inside.map { reach(manager.getCameraCharacteristics(it)) }, reach(c), zoom)
+    val shares = if (inside.size < 2 || front) emptyList() else shares(real(inside.map(manager::getCameraCharacteristics).map { focal(it) to reach(it) }), reach(c), zoom)
     return if (shares.isEmpty()) listOf(lens(if (front) "Front" else "Back", null, zoom)) else shares.map { (at, name, zoom) -> lens(name, inside[at], zoom) }
 }
 

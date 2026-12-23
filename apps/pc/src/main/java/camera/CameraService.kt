@@ -267,8 +267,8 @@ private class Visit(private val service: CameraService, private val socket: Sock
         lens = to
         if (from != to) service.say(State.Watched(to.name))
         val now = eye
-        // Another lens of the same camera is only another zoom.
-        if (now != null && from?.camera == to.camera && wish.size == old.size) return now.set(to, wish)
+        // Another lens begins anew, though it is only another zoom to Android: on the owner's Pixel the main one went on seeing for the telephoto.
+        if (now != null && from == to && wish.size == old.size) return now.set(wish)
         now?.close()
         eye = Eye(service, to, wish, { bytes, whole, turn ->
             try { line.send('F', byteArrayOf(if (whole) 1 else 0, turn.toByte()), bytes) } catch (_: IOException) { close() }

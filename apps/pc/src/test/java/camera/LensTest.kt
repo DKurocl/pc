@@ -46,12 +46,12 @@ class LensTest {
         assertEquals(emptyList<String>(), told(listOf(0f, 0f), 0f, Range(0.5f, 8f)))
     }
 
-    private fun camera(id: String, focal: Float, front: Boolean = false, zoom: Range<Float> = Range(1f, 1f), inside: List<String> = emptyList(), listed: Boolean = true): CameraCharacteristics {
+    private fun camera(id: String, focal: Float, front: Boolean = false, zoom: Range<Float> = Range(1f, 1f), inside: List<String> = emptyList(), listed: Boolean = true, sensor: Float = 36f): CameraCharacteristics {
         val c = ShadowCameraCharacteristics.newCameraCharacteristics()
         shadowOf(c).run {
             set(CameraCharacteristics.LENS_FACING, if (front) CameraMetadata.LENS_FACING_FRONT else CameraMetadata.LENS_FACING_BACK)
             set(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS, floatArrayOf(focal))
-            set(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, SizeF(36f, 27f))
+            set(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE, SizeF(sensor, sensor * 0.75f))
             set(CameraCharacteristics.SENSOR_ORIENTATION, if (front) 270 else 90)
             set(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE, zoom)
             set(CameraCharacteristics.CONTROL_MAX_REGIONS_AF, 1)
@@ -81,6 +81,14 @@ class LensTest {
         assertEquals("[5,30]", all[2].json().getJSONArray("zoom").toString())
         assertEquals("[[1920,1080],[1280,720]]", all[0].json().getJSONArray("sizes").toString())
         assertTrue(all.all { it.aims })
+    }
+
+    /** The owner's Pixel 10 Pro XL: 5 is the middle of 2, and 6 that of 4. */
+    @Test fun theMiddleOfASensorIsNoLens() {
+        camera("0", 24f, zoom = Range(0.51f, 30f), inside = listOf("2", "3", "4", "5", "6"))
+        camera("2", 24f); camera("3", 13f); camera("4", 106f); camera("5", 24f, sensor = 18f); camera("6", 106f, sensor = 18f)
+        val all = lenses(RuntimeEnvironment.getApplication().getSystemService(CameraManager::class.java))
+        assertEquals(listOf("0/2 Main 4.9", "0/3 Ultrawide 0.9", "0/4 Telephoto 30.0"), all.map { "${it.id} ${it.name} ${it.zoom.upper}" })
     }
 
     @Test fun ordersChangeOnlyWhatTheySay() {

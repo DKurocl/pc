@@ -32,7 +32,7 @@ import java.nio.ByteBuffer
  * itself, and how it is held. While [frame] is busy the encoder waits and the camera leaves pictures out: nothing piles up. [through] gets
  * the lens inside the camera that really sees, whenever it changes: near by or in the dark a phone may take another than the zoom says.
  */
-class Eye(context: Context, @Volatile private var lens: Lens, private var wish: Wish, private val frame: (ByteBuffer, Boolean, Int) -> Unit,
+class Eye(context: Context, private val lens: Lens, private var wish: Wish, private val frame: (ByteBuffer, Boolean, Int) -> Unit,
     private val through: (String) -> Unit, private val ended: (String) -> Unit) : AutoCloseable {
     private val manager = context.getSystemService(CameraManager::class.java)
     private val thread = HandlerThread("eye").apply { start() }
@@ -159,8 +159,8 @@ class Eye(context: Context, @Volatile private var lens: Lens, private var wish: 
         session.setRepeatingRequest(request, told, handler)
     }
 
-    /** Zoom, brightness, light and focus, or another lens of the same camera, while it goes on. */
-    fun set(lens: Lens, wish: Wish) { handler.post { this.lens = lens; this.wish = wish; look() } }
+    /** Zoom, brightness, light and focus, while it goes on. */
+    fun set(wish: Wish) { handler.post { this.wish = wish; look() } }
 
     /** The camera may be taken away between any two calls. */
     private fun guarded(work: () -> Unit) {
